@@ -7,16 +7,21 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/lablabs/cost-collector/internal/cliutil"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
+	"github.com/lablabs/cost-collector/internal/collector/natsserver"
 	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/version"
 )
@@ -38,7 +43,9 @@ func NewRootCommand() *cobra.Command {
 		Use:   "serve",
 		Short: "Start the HTTP health server and the optional gRPC listeners",
 		Long: "Start the HTTP server with /healthz and /readyz.\n" +
-			"Start one gRPC listener for each --grpc-listen flag. No flag means no gRPC listeners.\n\n" +
+			"Start one gRPC listener for each --grpc-listen flag. No flag means no gRPC listeners.\n" +
+			"Start the embedded NATS server and consume the ingest stream when --nats-enabled is set.\n" +
+			"Then /readyz returns 503 until the ingest stream exists.\n\n" +
 			cliutil.EnvUsage(EnvPrefix, "listen-address"),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -138,24 +145,169 @@ func newDevIssuerSeedCommand() *cobra.Command {
 func newVerifier(log logr.Logger, o *Options) identity.Verifier {
 	needed := slices.ContainsFunc(o.GRPCListenSpecs(), func(s ingest.ListenSpec) bool { return s.Auth == ingest.AuthToken })
 	// Add each new consumer of the verifier here, for example: needed = needed || <condition>.
+	needed = needed || o.NATS.Enabled
 	if !needed {
 		return nil
 	}
 	return identity.NewDevVerifier(log)
 }
 
-// serve runs the HTTP server and the gRPC listeners until ctx is done or one of them fails.
-// The first error stops both. Then it shuts both down gracefully.
+// readyHandler answers 200 when ready returns true, else 503.
+func readyHandler(ready func() bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		if !ready() {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}
+}
+
+// natsRuntime is the embedded NATS server with its callout service and its stream consumer.
+type natsRuntime struct {
+	srv          *natsserver.Embedded
+	conns        []*nats.Conn
+	ready        atomic.Bool
+	stopConsumer context.CancelFunc
+	stopCallout  context.CancelFunc
+	consumerDone chan error
+	calloutDone  chan error
+}
+
+// startNATS starts the embedded server, the callout service and the stream consumer.
+// An error of the callout service or the consumer calls stop.
+func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.Verifier, stop func()) (*natsRuntime, error) {
+	seed, err := os.ReadFile(n.IssuerSeedFile)
+	if err != nil {
+		return nil, fmt.Errorf("read NATS issuer seed file: %w", err)
+	}
+	issuer, err := natsserver.ParseIssuerSeed(seed)
+	if err != nil {
+		return nil, err
+	}
+	srv, err := natsserver.Start(natsserver.Config{
+		ServerName:      n.ServerName,
+		ClientListen:    n.ClientListen,
+		WebsocketListen: n.WebsocketListen,
+		ClusterName:     n.ClusterName,
+		ClusterListen:   n.ClusterListen,
+		Routes:          n.Routes,
+		StoreDir:        n.StoreDir,
+		StreamReplicas:  n.StreamReplicas,
+		IssuerSeed:      seed,
+		MonitorListen:   n.MonitorListen,
+	}, log)
+	if err != nil {
+		return nil, err
+	}
+	r := &natsRuntime{srv: srv,
+		consumerDone: make(chan error, 1), calloutDone: make(chan error, 1)}
+	co, err := srv.ConnectCallout()
+	if err != nil {
+		srv.Shutdown()
+		return nil, fmt.Errorf("connect NATS callout user: %w", err)
+	}
+	r.conns = append(r.conns, co)
+	nc, err := srv.ConnectCollector()
+	if err != nil {
+		co.Close()
+		srv.Shutdown()
+		return nil, fmt.Errorf("connect NATS collector user: %w", err)
+	}
+	r.conns = append(r.conns, nc)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		r.closeConns()
+		srv.Shutdown()
+		return nil, fmt.Errorf("JetStream context: %w", err)
+	}
+
+	// Each part has its own context, so shutdown can stop them in order.
+	base := context.WithoutCancel(ctx)
+	calloutCtx, stopCallout := context.WithCancel(base)
+	consumerCtx, stopConsumer := context.WithCancel(base)
+	r.stopCallout, r.stopConsumer = stopCallout, stopConsumer
+	go func() {
+		err := natsserver.RunCallout(calloutCtx, co, issuer, v, log)
+		if err != nil {
+			stop()
+		}
+		r.calloutDone <- err
+	}()
+	go func() {
+		err := r.consume(consumerCtx, js, n.StreamReplicas, log)
+		if err != nil && consumerCtx.Err() == nil {
+			stop()
+		} else {
+			err = nil
+		}
+		r.consumerDone <- err
+	}()
+	return r, nil
+}
+
+// consume waits for the ingest stream, marks the runtime ready and consumes the stream until ctx is done.
+func (r *natsRuntime) consume(ctx context.Context, js jetstream.JetStream, replicas int, log logr.Logger) error {
+	s, err := natsserver.WaitForStream(ctx, js, replicas, natsserver.StreamRetryInterval, log)
+	if err != nil {
+		return err
+	}
+	r.ready.Store(true)
+	return natsserver.Consume(ctx, s, log)
+}
+
+// closeConns closes the in-process connections.
+func (r *natsRuntime) closeConns() {
+	for _, c := range r.conns {
+		c.Close()
+	}
+}
+
+// shutdown stops the consumer, then the callout service, then the server. It returns when ctx is done.
+func (r *natsRuntime) shutdown(ctx context.Context) error {
+	var errs []error
+	wait := func(name string, done <-chan error) {
+		select {
+		case err := <-done:
+			if err != nil {
+				errs = append(errs, fmt.Errorf("NATS %s: %w", name, err))
+			}
+		case <-ctx.Done():
+			errs = append(errs, fmt.Errorf("NATS %s: %w", name, ctx.Err()))
+		}
+	}
+	r.stopConsumer()
+	wait("consumer", r.consumerDone)
+	r.stopCallout()
+	wait("callout", r.calloutDone)
+	r.closeConns()
+	stopped := make(chan error, 1)
+	go func() { r.srv.Shutdown(); stopped <- nil }()
+	wait("server shutdown", stopped)
+	return errors.Join(errs...)
+}
+
+// serve runs the HTTP server, the gRPC listeners and the embedded NATS server until ctx is done
+// or one of them fails. The first error stops all. Then it shuts all down gracefully.
 func serve(ctx context.Context, o *Options) error {
 	log := o.Logger()
 	verifier := newVerifier(log, o)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
+	ready := func() bool { return true }
+	var nr *natsRuntime
+	if o.NATS.Enabled {
+		var err error
+		if nr, err = startNATS(ctx, log, o.NATS, verifier, stop); err != nil {
+			return err
+		}
+		ready = nr.ready.Load
+	}
+
 	mux := http.NewServeMux()
-	ok := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }
-	mux.HandleFunc("GET /healthz", ok)
-	mux.HandleFunc("GET /readyz", ok)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /readyz", readyHandler(ready))
 
 	srv := &http.Server{
 		Addr:              o.ListenAddress,
@@ -199,6 +351,11 @@ func serve(ctx context.Context, o *Options) error {
 	}
 	if err := <-grpcErr; err != nil {
 		errs = append(errs, err)
+	}
+	if nr != nil {
+		if err := nr.shutdown(sctx); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }

@@ -59,10 +59,16 @@ type calloutEnv struct {
 // startCallout starts a node, runs RunCallout with the dev verifier and creates the stream "DATA".
 func startCallout(t *testing.T) *calloutEnv {
 	t.Helper()
-	return startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, identity.NewDevVerifier)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.js.CreateStream(ctx, jetstream.StreamConfig{Name: "DATA", Subjects: []string{"cost.agent.v1.data.>"}}); err != nil {
+		t.Fatalf("CreateStream: %v", err)
+	}
+	return c
 }
 
-// startCalloutWith is startCallout with a verifier built by newVerifier.
+// startCalloutWith starts a node and runs RunCallout with a verifier built by newVerifier. It creates no stream.
 func startCalloutWith(t *testing.T, newVerifier func(logr.Logger) identity.Verifier) *calloutEnv {
 	t.Helper()
 	cfg := testConfig(t)
@@ -101,11 +107,6 @@ func startCalloutWith(t *testing.T, newVerifier func(logr.Logger) identity.Verif
 	js, err := jetstream.New(nc)
 	if err != nil {
 		t.Fatal(err)
-	}
-	sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer scancel()
-	if _, err := js.CreateStream(sctx, jetstream.StreamConfig{Name: "DATA", Subjects: []string{"cost.agent.v1.data.>"}}); err != nil {
-		t.Fatalf("CreateStream: %v", err)
 	}
 	return &calloutEnv{e: e, logs: logs, js: js}
 }

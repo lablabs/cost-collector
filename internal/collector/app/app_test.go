@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/nats-io/nkeys"
 
 	"github.com/lablabs/cost-collector/internal/identity"
@@ -315,4 +320,102 @@ func TestDevIssuerSeedCommand(t *testing.T) {
 		t.Fatalf("prefix = %v, err = %v", prefix, err)
 	}
 	_ = kp
+}
+
+func TestReadyzWaitsForReady(t *testing.T) {
+	var ready atomic.Bool
+	h := readyHandler(ready.Load)
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("not ready: status = %d, want 503", rec.Code)
+	}
+	ready.Store(true)
+	rec = httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ready: status = %d, want 200", rec.Code)
+	}
+}
+
+// writeSeed writes a new account seed to a file and returns its path.
+func writeSeed(t *testing.T) string {
+	t.Helper()
+	kp, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := kp.Seed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "seed")
+	if err := os.WriteFile(path, seed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestServeWithNATSBecomesReadyAndStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() {
+		_, err := execute(ctx, t, "--log-level", "error", "serve", "--listen-address", "127.0.0.1:18090",
+			"--nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
+			"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", writeSeed(t))
+		errc <- err
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp, err := http.Get("http://127.0.0.1:18090/readyz")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("serve did not become ready: %v", err)
+		}
+		select {
+		case err := <-errc:
+			t.Fatalf("serve returned early: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+
+	cancel()
+	select {
+	case err := <-errc:
+		if err != nil {
+			t.Fatalf("serve returned %v, want nil after cancel", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+}
+
+func TestServeWithNATSRejectsBadSeed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "seed")
+	if err := os.WriteFile(path, []byte("garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, seed := range []string{path, filepath.Join(t.TempDir(), "missing")} {
+		_, err := execute(context.Background(), t, "--log-level", "error", "serve", "--listen-address", "127.0.0.1:18091",
+			"--nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
+			"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", seed)
+		if err == nil || !strings.Contains(err.Error(), "seed") {
+			t.Errorf("seed file %s: error = %v, want a seed error", seed, err)
+		}
+	}
+}
+
+func TestNewVerifierForNATS(t *testing.T) {
+	o := NewOptions()
+	o.NATS.Enabled = true
+	if v := newVerifier(logr.Discard(), o); v == nil {
+		t.Fatal("want a verifier when NATS is enabled")
+	}
 }
