@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
@@ -27,6 +28,10 @@ func (s *Server) Send(stream costv1.IngestService_SendServer) error {
 	id, ok := identity.FromContext(ctx)
 	if !ok {
 		return status.Error(codes.Internal, "missing identity")
+	}
+	// Send the headers first. A client then knows that the call passed the checks.
+	if err := stream.SendHeader(metadata.MD{}); err != nil {
+		return err
 	}
 	listener := listenerName(ctx)
 	var received uint64

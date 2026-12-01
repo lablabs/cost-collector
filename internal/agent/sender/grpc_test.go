@@ -11,7 +11,9 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
@@ -245,5 +247,45 @@ func TestGRPCSenderRejectedGrowsBackoff(t *testing.T) {
 	}
 	if got := gs.currentBackoff(); got != 80*time.Millisecond {
 		t.Fatalf("backoff = %v, want 80ms (max)", got)
+	}
+}
+
+// blockingServer accepts a stream, sends the headers and then waits until the stream ends.
+type blockingServer struct {
+	costv1.UnimplementedIngestServiceServer
+}
+
+func (blockingServer) Send(stream costv1.IngestService_SendServer) error {
+	if err := stream.SendHeader(metadata.MD{}); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	return stream.Context().Err()
+}
+
+func TestGRPCSenderCloseTimeout(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := grpc.NewServer()
+	costv1.RegisterIngestServiceServer(gs, blockingServer{})
+	go func() { _ = gs.Serve(l) }()
+	defer gs.Stop()
+
+	s, err := NewGRPCSender(GRPCConfig{
+		Endpoint: l.Addr().String(), ClusterID: "c1", CloseTimeout: 200 * time.Millisecond,
+	}, logr.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Send(context.Background(), msg("1")); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_ = s.Close()
+	d := time.Since(start)
+	if d < 150*time.Millisecond || d > time.Second {
+		t.Fatalf("Close took %v, want about the 200ms CloseTimeout", d)
 	}
 }

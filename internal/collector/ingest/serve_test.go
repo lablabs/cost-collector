@@ -236,3 +236,38 @@ func TestHealthAndReflectionStayOpen(t *testing.T) {
 		})
 	}
 }
+
+func TestServerSendsHeadersFirst(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ParseListenSpec("tcp://" + l.Addr().String() + "?auth=none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, nil, time.Second) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+
+	conn := dial(t, l.Addr().String())
+	cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
+	defer ccancel()
+	cctx = metadata.AppendToOutgoingContext(cctx, MDClusterID, "c1")
+	stream, err := costv1.NewIngestServiceClient(conn).Send(cctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The client has sent no message. The headers must still arrive.
+	md, err := stream.Header()
+	if err != nil || md == nil {
+		t.Fatalf("Header() = %v, %v; want headers before any message", md, err)
+	}
+	_, _ = stream.CloseAndRecv()
+}

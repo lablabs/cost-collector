@@ -32,10 +32,6 @@ const (
 	defaultCloseTimeout   = 5 * time.Second
 
 	// The collector allows a ping every 5 minutes by default. A shorter period makes it close the connection.
-	// rejectProbe is how long a new stream waits for a rejection before the first write.
-	// The collector rejects a call before the handler runs. An accepted call sends no headers early.
-	rejectProbe = 100 * time.Millisecond
-
 	keepaliveTime    = 6 * time.Minute
 	keepaliveTimeout = 20 * time.Second
 )
@@ -150,26 +146,24 @@ func (g *grpcSender) openStream(ctx context.Context) (stop func() bool, err erro
 		return nil, err
 	}
 	g.stream, g.cancel, g.sent = st, cancel, 0
-	return stop, g.probeRejection(ctx, st)
+	return stop, awaitAccepted(st)
 }
 
-// probeRejection waits a short time for a status that the collector sends before the handler runs.
-// It returns that status as an error. It returns nil when no status arrives in time.
-func (g *grpcSender) probeRejection(ctx context.Context, st costv1.IngestService_SendClient) error {
-	done := make(chan error, 1)
-	go func() {
-		_, err := st.Header() // Ends when the stream ends or when the stream context is cancelled.
-		done <- err
-	}()
-	t := time.NewTimer(rejectProbe)
-	defer t.Stop()
-	select {
-	case err := <-done:
-		return err
-	case <-t.C:
-	case <-ctx.Done():
+// awaitAccepted waits for the headers of a new stream. The collector sends them first on an accepted call.
+// A stream that ends without headers was rejected: it returns the status of the call.
+// The caller ctx and the stream context end the wait.
+func awaitAccepted(st costv1.IngestService_SendClient) error {
+	md, err := st.Header()
+	if err == nil && md != nil {
+		return nil
 	}
-	return nil
+	if _, rerr := st.CloseAndRecv(); rerr != nil {
+		return rerr
+	}
+	if err == nil {
+		err = errors.New("stream ended without headers")
+	}
+	return err
 }
 
 // discardStream drops the open stream. The caller holds mu.
