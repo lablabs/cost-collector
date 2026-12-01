@@ -69,13 +69,14 @@ agent:
   transport:
     # gRPC target of the collector (remote-grpc only), for example dns:///cost.example.com:443.
     collectorEndpoint: ""
-    # Use TLS for the collector connection (remote-grpc only). In remote-nats, use a tls:// or wss:// natsUrl.
+    # Use TLS for the collector connection (remote-grpc only). In remote-nats, use a wss:// natsUrl.
     tls: false
-    # NATS URL of the collector (remote-nats only), for example
-    # nats://cost-collector-collector-nats.cost:4222 or wss://nats.example.com:443.
+    # NATS URL of the collector (remote-nats only): nats://, ws:// or wss://<host>:<port>, without user info.
+    # For example nats://cost-collector-collector-nats.cost:4222 or wss://nats.example.com:443.
+    # The embedded NATS server has no tls:// listener. For TLS, use wss:// through an Ingress.
     natsUrl: ""
     # Secret with a CA bundle that verifies the collector certificate. It needs
-    # tls (remote-grpc) or a tls:// or wss:// natsUrl (remote-nats). Empty name means the system CAs.
+    # tls (remote-grpc) or a wss:// natsUrl (remote-nats). Empty name means the system CAs.
     caSecret:
       name: ""
       key: ca.crt

@@ -105,11 +105,24 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- if not (or .Values.agent.token.value .Values.agent.token.existingSecret) }}
 {{- fail "mode remote-nats with agent.enabled=true needs agent.token.value or agent.token.existingSecret." }}
 {{- end }}
-{{- if .Values.agent.transport.tls }}
-{{- fail "agent.transport.tls is not used in mode remote-nats: use a tls:// or wss:// agent.transport.natsUrl." }}
+{{- $allWss := true }}
+{{- range $u := splitList "," $url }}
+{{- $u = trim $u }}
+{{- if contains "@" $u }}
+{{- fail "agent.transport.natsUrl must not contain user info: the agent sends agent.token as the NATS token." }}
 {{- end }}
-{{- if and .Values.agent.transport.caSecret.name (not (or (hasPrefix "tls://" $url) (hasPrefix "wss://" $url))) }}
-{{- fail "agent.transport.caSecret in mode remote-nats needs a tls:// or wss:// agent.transport.natsUrl." }}
+{{- if not (regexMatch "^(nats|ws|wss)://[^/:]+" $u) }}
+{{- fail "agent.transport.natsUrl must use nats://, ws:// or wss://<host>:<port>. The embedded NATS server has no tls:// listener." }}
+{{- end }}
+{{- if not (hasPrefix "wss://" $u) }}
+{{- $allWss = false }}
+{{- end }}
+{{- end }}
+{{- if .Values.agent.transport.tls }}
+{{- fail "agent.transport.tls is not used in mode remote-nats: use a wss:// agent.transport.natsUrl." }}
+{{- end }}
+{{- if and .Values.agent.transport.caSecret.name (not $allWss) }}
+{{- fail "agent.transport.caSecret in mode remote-nats needs a wss:// agent.transport.natsUrl." }}
 {{- end }}
 {{- end }}
 {{- else if eq $mode "local-grpc" }}

@@ -130,8 +130,23 @@ func TestValidateNATSTransport(t *testing.T) {
 		{"no url", func(o *Options) { o.NATSURL = "" }, "--nats-url"},
 		{"no token file", func(o *Options) { o.CollectorTokenFile = "" }, "--collector-token-file"},
 		{"collector tls", func(o *Options) { o.CollectorTLS = true }, "--collector-tls"},
-		{"ca file with tls url", func(o *Options) { o.NATSURL, o.CollectorCAFile = "tls://nats:4222", "/ca" }, ""},
+		{"ws url", func(o *Options) { o.NATSURL = "ws://nats:8080" }, ""},
+		{"wss url", func(o *Options) { o.NATSURL = "wss://nats.example.com:443" }, ""},
+		{"url list", func(o *Options) { o.NATSURL = "nats://a:4222, nats://b:4222" }, ""},
+		{"tls url", func(o *Options) { o.NATSURL = "tls://nats:4222" }, "--nats-url"},
+		{"no scheme", func(o *Options) { o.NATSURL = "nats:4222" }, "--nats-url"},
+		{"userinfo without scheme", func(o *Options) { o.NATSURL = "user:pass@nats:4222" }, "--nats-url"},
+		{"user and password", func(o *Options) { o.NATSURL = "nats://user:pass@nats:4222" }, "--nats-url"},
+		{"token user", func(o *Options) { o.NATSURL = "wss://tok@nats.example.com:443" }, "--nats-url"},
+		{"no host", func(o *Options) { o.NATSURL = "nats://:4222" }, "--nats-url"},
+		{"http url", func(o *Options) { o.NATSURL = "https://nats.example.com" }, "--nats-url"},
+		{"bad list item", func(o *Options) { o.NATSURL = "nats://a:4222,tls://b:4222" }, "--nats-url"},
 		{"ca file with wss url", func(o *Options) { o.NATSURL, o.CollectorCAFile = "wss://nats.example.com:443", "/ca" }, ""},
+		{"ca file with tls url", func(o *Options) { o.NATSURL, o.CollectorCAFile = "tls://nats:4222", "/ca" }, "--collector-ca-file"},
+		{"ca file with ws url", func(o *Options) { o.NATSURL, o.CollectorCAFile = "ws://nats:8080", "/ca" }, "--collector-ca-file"},
+		{"ca file with mixed list", func(o *Options) {
+			o.NATSURL, o.CollectorCAFile = "wss://a:443,nats://b:4222", "/ca"
+		}, "--collector-ca-file"},
 		{"ca file with plain url", func(o *Options) { o.CollectorCAFile = "/ca" }, "--collector-ca-file"},
 		{"collector endpoint", func(o *Options) { o.CollectorEndpoint = "dns:///x:443" }, "--collector-endpoint"},
 	}
@@ -151,5 +166,19 @@ func TestValidateNATSTransport(t *testing.T) {
 				t.Fatalf("Validate() = %v, want error that contains %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestValidateNATSURLHidesSecrets(t *testing.T) {
+	for _, u := range []string{"nats://user:secret@nats:4222", "secret@nats:4222", "user:secret@nats:4222", "tls://user:secret@nats:4222"} {
+		o := NewOptions()
+		o.Transport, o.NATSURL, o.CollectorTokenFile = "nats", u, "/token"
+		err := o.Validate()
+		if err == nil {
+			t.Fatalf("Validate(%q) = nil, want an error", u)
+		}
+		if strings.Contains(err.Error(), "secret") {
+			t.Errorf("Validate(%q) = %v, want no secret in the error", u, err)
+		}
 	}
 }

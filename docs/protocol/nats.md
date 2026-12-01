@@ -174,8 +174,12 @@ The agent connects with one URL in `agent.transport.natsUrl`:
 | URL | Use |
 |---|---|
 | `nats://<service>.<namespace>:4222` | Same Kubernetes cluster. Plaintext. |
-| `tls://<host>:<port>` | TLS on the NATS client protocol. |
+| `ws://<host>:<port>` | NATS over plaintext WebSocket. |
 | `wss://<host>:443` | NATS over WebSocket through an Ingress that ends TLS. |
+
+The embedded NATS server has no TLS on the client port. The agent and the chart reject a `tls://` URL.
+For TLS, use `wss://` through an Ingress. The URL must not contain user info: the agent sends the token from `--collector-token-file`.
+`--collector-ca-file` works only with `wss://` URLs.
 
 ### WebSocket on port 443
 

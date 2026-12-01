@@ -171,11 +171,13 @@ func errString(err error) string {
 }
 
 // RedactURL returns the NATS URL list s without user info, so a log line shows no token or password.
+// It returns "<invalid URL>" when an item has no scheme or no host.
 func RedactURL(s string) string {
 	parts := strings.Split(s, ",")
 	for i, p := range parts {
 		u, err := url.Parse(strings.TrimSpace(p))
-		if err != nil {
+		// A URL without scheme or host can hold a secret in its opaque part or its path.
+		if err != nil || u.Scheme == "" || u.Opaque != "" || u.Host == "" {
 			return "<invalid URL>"
 		}
 		u.User = nil

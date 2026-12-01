@@ -90,7 +90,7 @@ Rules:
 - In `local-grpc`, both components must be enabled. The chart fails otherwise.
 - In `local-grpc`, the pod uses the agent ServiceAccount. Pod-level settings (security context, `nodeSelector`, `tolerations`, `affinity`) come from the `collector` values. `collector.service.port`, `agent.health.port` and `agent.metrics.port` must differ.
 - In `remote-grpc`, an enabled agent needs `agent.transport.collectorEndpoint` and a token (`agent.token.value` or `agent.token.existingSecret`). The chart mounts the token at `/var/run/cost-agent/token`.
-- In `remote-nats`, an enabled agent needs `agent.transport.natsUrl` and a token. A `tls://` or `wss://` URL enables TLS. `agent.transport.tls` is not used.
+- In `remote-nats`, an enabled agent needs `agent.transport.natsUrl` and a token. The URL must use `nats://`, `ws://` or `wss://` and must not contain user info. A `wss://` URL enables TLS. The embedded NATS server has no `tls://` listener, so the chart rejects a `tls://` URL. `agent.transport.tls` is not used.
 - In `remote-nats`, an enabled collector needs the callout issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). All pods use the same seed.
 - In `remote-nats`, the chart computes one `--nats-routes` for each pod from `collector.replicaCount` and the headless Service. With one pod, the chart sets no routes. `collector.nats.streamReplicas` must be 1, 3 or 5 and not larger than `collector.replicaCount`.
 - In `remote-nats`, an even `collector.replicaCount` works, but it gives no extra fault tolerance. The install notes print a warning.
@@ -138,9 +138,9 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `agent.metrics.port` | `8082` | Prometheus metrics port of the agent. |
 | `agent.clusterName` | `""` | Display name of the cluster (`--cluster-name`). |
 | `agent.transport.collectorEndpoint` | `""` | gRPC target of the collector (`remote-grpc`), for example `dns:///cost.example.com:443`. |
-| `agent.transport.tls` | `false` | Use TLS for the collector connection (`remote-grpc`). In `remote-nats`, use a `tls://` or `wss://` `natsUrl`. |
-| `agent.transport.natsUrl` | `""` | NATS URL of the collector (`remote-nats`), for example `nats://cost-collector-collector-nats.cost:4222` or `wss://nats.example.com:443`. |
-| `agent.transport.caSecret.name` | `""` | Secret with a CA bundle for the collector certificate. Needs `agent.transport.tls=true` (`remote-grpc`) or a `tls://` or `wss://` `natsUrl` (`remote-nats`). |
+| `agent.transport.tls` | `false` | Use TLS for the collector connection (`remote-grpc`). In `remote-nats`, use a `wss://` `natsUrl`. |
+| `agent.transport.natsUrl` | `""` | NATS URL of the collector (`remote-nats`): `nats://`, `ws://` or `wss://<host>:<port>`, without user info. For example `nats://cost-collector-collector-nats.cost:4222` or `wss://nats.example.com:443`. |
+| `agent.transport.caSecret.name` | `""` | Secret with a CA bundle for the collector certificate. Needs `agent.transport.tls=true` (`remote-grpc`) or a `wss://` `natsUrl` (`remote-nats`). |
 | `agent.transport.caSecret.key` | `ca.crt` | Key of the CA bundle in the Secret. |
 | `agent.transport.sendInterval` | `30s` | Time between two sends to the collector. For now the agent sends example messages. |
 | `agent.token.value` | `""` | JWT for the collector (`remote-grpc`, `remote-nats`). The chart creates a Secret from it. |
@@ -205,10 +205,10 @@ Env prefix: `COST_AGENT_`.
 | `--metrics-bind-address` | `0` | Prometheus metrics address. `0` disables it. |
 | `--kubeconfig` | in-cluster | Path to a kubeconfig. Only for out-of-cluster runs. |
 | `--transport` | `none` | How the agent sends data: `none`, `grpc` or `nats`. |
-| `--nats-url` | empty | NATS URL of the collector, for example `nats://collector-nats:4222` or `wss://nats.example.com:443`. Required for `--transport=nats`. Not allowed with `--transport=grpc`. A `tls://` or `wss://` URL enables TLS. |
+| `--nats-url` | empty | NATS URL of the collector, for example `nats://collector-nats:4222` or `wss://nats.example.com:443`. Required for `--transport=nats`. Not allowed with `--transport=grpc`. Allowed schemes: `nats://`, `ws://` and `wss://`. A `wss://` URL enables TLS. A URL with user info is not allowed; the agent sends the token from `--collector-token-file`. |
 | `--collector-endpoint` | empty | gRPC target of the collector. Required for `--transport=grpc`. Not allowed with `--transport=nats`. |
-| `--collector-tls` | `false` | Use TLS for the gRPC collector connection (`--transport=grpc` only). Not allowed with a `unix://` endpoint. For NATS, use a `tls://` or `wss://` `--nats-url`. |
-| `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls` (gRPC) or a `tls://` or `wss://` `--nats-url` (NATS). |
+| `--collector-tls` | `false` | Use TLS for the gRPC collector connection (`--transport=grpc` only). Not allowed with a `unix://` endpoint. For NATS, use a `wss://` `--nats-url`. |
+| `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls` (gRPC) or a `wss://` `--nats-url` (NATS). Every URL in the list must use `wss://`. |
 | `--collector-token-file` | empty | File that holds the JWT for the collector. Required for `--transport=nats`. |
 | `--cluster-name` | empty | Display name of the cluster. |
 | `--send-interval` | `30s` | Time between two sends to the collector. For now the agent sends example messages. |

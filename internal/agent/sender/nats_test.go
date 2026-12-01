@@ -403,6 +403,9 @@ func TestRedactURL(t *testing.T) {
 		"nats://a:4222,nats://b:4222":   "nats://a:4222,nats://b:4222",
 		"nats://u:p@a:1,nats://u:p@b:2": "nats://a:1,nats://b:2",
 		"%zz":                           "<invalid URL>",
+		"user:secret@nats:4222":         "<invalid URL>",
+		"secret@nats:4222":              "<invalid URL>",
+		"nats://a:1,user:secret@b:2":    "<invalid URL>",
 	}
 	for in, want := range tests {
 		if got := RedactURL(in); got != want {

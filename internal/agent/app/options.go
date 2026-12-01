@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -73,10 +74,10 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.LeaderElectionID, "leader-election-id", o.LeaderElectionID, "Name of the leader election lease.")
 	fs.StringVar(&o.LeaderElectionNS, "leader-election-namespace", o.LeaderElectionNS, "Namespace of the leader election lease. Empty means the pod namespace.")
 	fs.StringVar(&o.Transport, "transport", o.Transport, "How the agent sends data to the collector: none, grpc or nats.")
-	fs.StringVar(&o.NATSURL, "nats-url", o.NATSURL, "NATS URL of the collector, for example nats://collector-nats:4222 or wss://nats.example.com:443. Required for --transport=nats.")
+	fs.StringVar(&o.NATSURL, "nats-url", o.NATSURL, "NATS URL of the collector: nats://, ws:// or wss://<host>:<port>, without user info. For example nats://collector-nats:4222 or wss://nats.example.com:443. Required for --transport=nats.")
 	fs.StringVar(&o.CollectorEndpoint, "collector-endpoint", o.CollectorEndpoint, "gRPC target of the collector, for example dns:///collector:9090 or unix:///run/collector.sock. Required for --transport=grpc.")
-	fs.BoolVar(&o.CollectorTLS, "collector-tls", o.CollectorTLS, "Use TLS for the gRPC collector connection (--transport=grpc only). Not allowed with a unix:// endpoint. For NATS, use a tls:// or wss:// --nats-url.")
-	fs.StringVar(&o.CollectorCAFile, "collector-ca-file", o.CollectorCAFile, "Path of a CA bundle that verifies the collector certificate. Requires --collector-tls, or a tls:// or wss:// --nats-url.")
+	fs.BoolVar(&o.CollectorTLS, "collector-tls", o.CollectorTLS, "Use TLS for the gRPC collector connection (--transport=grpc only). Not allowed with a unix:// endpoint. For NATS, use a wss:// --nats-url.")
+	fs.StringVar(&o.CollectorCAFile, "collector-ca-file", o.CollectorCAFile, "Path of a CA bundle that verifies the collector certificate. Requires --collector-tls, or a wss:// --nats-url.")
 	fs.StringVar(&o.CollectorTokenFile, "collector-token-file", o.CollectorTokenFile, "Path of the file that holds the JWT for the collector. Required for --transport=nats.")
 	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster. The cluster ID comes from the kube-system namespace UID.")
 	fs.DurationVar(&o.SendInterval, "send-interval", o.SendInterval, "Time between two sends to the collector. For now the agent sends example messages.")
@@ -128,7 +129,7 @@ func (o *Options) Validate() error {
 }
 
 // validateNATS returns the problems of the --transport=nats settings.
-// The --nats-url scheme selects TLS, so --collector-tls is not allowed, and --collector-ca-file needs a TLS scheme.
+// The --nats-url scheme selects TLS, so --collector-tls is not allowed, and --collector-ca-file needs wss://.
 func (o *Options) validateNATS() []error {
 	var errs []error
 	if o.NATSURL == "" {
@@ -141,12 +142,44 @@ func (o *Options) validateNATS() []error {
 		errs = append(errs, errors.New("--collector-endpoint is not allowed when --transport is nats; use --nats-url"))
 	}
 	if o.CollectorTLS {
-		errs = append(errs, errors.New("--collector-tls is not allowed when --transport is nats; use a tls:// or wss:// --nats-url"))
+		errs = append(errs, errors.New("--collector-tls is not allowed when --transport is nats; use a wss:// --nats-url"))
 	}
-	if o.CollectorCAFile != "" && !strings.HasPrefix(o.NATSURL, "tls://") && !strings.HasPrefix(o.NATSURL, "wss://") {
-		errs = append(errs, errors.New("--collector-ca-file requires a tls:// or wss:// --nats-url when --transport is nats"))
+	allWSS := true
+	if o.NATSURL != "" {
+		for i, raw := range strings.Split(o.NATSURL, ",") {
+			scheme, err := checkNATSURL(strings.TrimSpace(raw))
+			if err != nil {
+				errs = append(errs, fmt.Errorf("invalid --nats-url (item %d): %w", i+1, err))
+			}
+			allWSS = allWSS && scheme == "wss"
+		}
+	}
+	if o.CollectorCAFile != "" && !allWSS {
+		errs = append(errs, errors.New("--collector-ca-file requires a wss:// --nats-url when --transport is nats"))
 	}
 	return errs
+}
+
+// checkNATSURL returns the scheme of one NATS URL, or an error when the URL is not usable.
+// The error never contains the URL, because the URL can hold a secret.
+func checkNATSURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", errors.New("cannot parse the URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "nats", "ws", "wss":
+	default:
+		return scheme, errors.New("use nats://, ws:// or wss://<host>:<port>; the embedded server has no tls:// listener")
+	}
+	if u.User != nil {
+		return scheme, errors.New("the URL must not contain user info; the agent sends the token from --collector-token-file")
+	}
+	if u.Opaque != "" || u.Hostname() == "" {
+		return scheme, errors.New("the URL must contain a host")
+	}
+	return scheme, nil
 }
 
 // ManagerOptions converts Options into controller-runtime manager options.
