@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
+	reflectionpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/grpc/status"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
@@ -58,7 +59,7 @@ func TestServeUnixSocket(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, testLogger(), []ListenSpec{spec}, nil) }()
+	go func() { done <- Serve(ctx, testLogger(), []ListenSpec{spec}, nil, time.Second) }()
 
 	conn := dial(t, "unix://"+sock)
 	var hresp *grpc_health_v1.HealthCheckResponse
@@ -119,7 +120,7 @@ func TestServeTCPNeedsToken(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()))
+		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), time.Second)
 	}()
 
 	conn := dial(t, l.Addr().String())
@@ -143,5 +144,95 @@ func TestServeTCPNeedsToken(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("ServeListeners did not return")
+	}
+}
+
+func TestServeListenersStopsWithOpenStream(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := ListenSpec{Raw: "tcp://x", Network: "tcp", Address: l.Addr().String(), Auth: AuthNone}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, nil, 200*time.Millisecond)
+	}()
+
+	conn := dial(t, l.Addr().String())
+	sctx := metadata.AppendToOutgoingContext(context.Background(), MDClusterID, "c1")
+	stream, err := costv1.NewIngestServiceClient(conn).Send(sctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &costv1.SendRequest{Body: &costv1.SendRequest_Example{Example: &costv1.ExampleMessage{Id: "1"}}}
+	if err := stream.Send(req); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ServeListeners = %v, want nil", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ServeListeners did not return with an open stream")
+	}
+}
+
+func TestServeListenersNeedsVerifier(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := ListenSpec{Raw: "tcp://x", Network: "tcp", Address: l.Addr().String(), Auth: AuthToken}
+	err = ServeListeners(context.Background(), testLogger(), []Listener{{Spec: spec, L: l}}, nil, time.Second)
+	if err == nil {
+		t.Fatal("want an error for a token listener without a verifier")
+	}
+}
+
+func TestHealthAndReflectionStayOpen(t *testing.T) {
+	for _, mode := range []AuthMode{AuthNone, AuthToken} {
+		t.Run(string(mode), func(t *testing.T) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := ListenSpec{Raw: "tcp://x", Network: "tcp", Address: l.Addr().String(), Auth: mode}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), time.Second)
+			}()
+			defer func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Errorf("ServeListeners = %v", err)
+				}
+			}()
+
+			conn := dial(t, l.Addr().String())
+			w, err := grpc_health_v1.NewHealthClient(conn).Watch(ctx, &grpc_health_v1.HealthCheckRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := w.Recv(); err != nil || r.Status != grpc_health_v1.HealthCheckResponse_SERVING {
+				t.Fatalf("watch: %v %v", r, err)
+			}
+
+			rc, err := reflectionpb.NewServerReflectionClient(conn).ServerReflectionInfo(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := rc.Send(&reflectionpb.ServerReflectionRequest{
+				MessageRequest: &reflectionpb.ServerReflectionRequest_ListServices{ListServices: ""}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rc.Recv(); err != nil {
+				t.Fatalf("reflection: %v", err)
+			}
+		})
 	}
 }

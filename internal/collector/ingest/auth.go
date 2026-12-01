@@ -22,6 +22,9 @@ const (
 	localTenant = "local"
 )
 
+// ingestMethodPrefix is the method prefix of the calls that need an identity.
+const ingestMethodPrefix = "/cost.v1.IngestService/"
+
 type listenerKey struct{}
 
 // ctxStream is a grpc.ServerStream that returns a replaced context.
@@ -45,9 +48,13 @@ func listenerInterceptor(name string) grpc.StreamServerInterceptor {
 	}
 }
 
-// StreamAuthInterceptor builds the interceptor that finds the identity of each stream and stores it in the context.
+// StreamAuthInterceptor builds the interceptor that finds the identity of each IngestService stream
+// and stores it in the context. Other services, such as health and reflection, pass without a check.
 func StreamAuthInterceptor(mode AuthMode, v identity.Verifier) grpc.StreamServerInterceptor {
-	return func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, h grpc.StreamHandler) error {
+	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, h grpc.StreamHandler) error {
+		if !strings.HasPrefix(info.FullMethod, ingestMethodPrefix) {
+			return h(srv, ss)
+		}
 		ctx := ss.Context()
 		md, _ := metadata.FromIncomingContext(ctx)
 		id := identity.Identity{TenantID: localTenant}

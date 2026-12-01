@@ -142,7 +142,7 @@ func serve(ctx context.Context, o *Options) error {
 			}
 		}
 		go func() {
-			err := ingest.Serve(ctx, log, specs, v)
+			err := ingest.Serve(ctx, log, specs, v, o.ShutdownTimeout)
 			if err != nil {
 				stop()
 			}

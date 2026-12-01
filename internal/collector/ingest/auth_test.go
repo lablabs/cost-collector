@@ -33,7 +33,7 @@ func runAuth(t *testing.T, mode AuthMode, md map[string]string) (identity.Identi
 		return nil
 	}
 	v := identity.NewDevVerifier(testLogger())
-	err := StreamAuthInterceptor(mode, v)(nil, &fakeStream{ctx: ctx}, &grpc.StreamServerInfo{}, h)
+	err := StreamAuthInterceptor(mode, v)(nil, &fakeStream{ctx: ctx}, &grpc.StreamServerInfo{FullMethod: ingestMethodPrefix + "Send"}, h)
 	return got, called, err
 }
 

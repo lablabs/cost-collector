@@ -7,12 +7,14 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/status"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/identity"
@@ -25,7 +27,8 @@ type Listener struct {
 }
 
 // Serve opens one listener per spec and serves the ingest service on each until ctx is done.
-func Serve(ctx context.Context, log logr.Logger, specs []ListenSpec, v identity.Verifier) error {
+// After ctx is done, each server stops gracefully for at most stopTimeout. Then it stops at once.
+func Serve(ctx context.Context, log logr.Logger, specs []ListenSpec, v identity.Verifier, stopTimeout time.Duration) error {
 	var ls []Listener
 	closeAll := func() {
 		for _, l := range ls {
@@ -40,7 +43,7 @@ func Serve(ctx context.Context, log logr.Logger, specs []ListenSpec, v identity.
 		}
 		ls = append(ls, Listener{Spec: spec, L: l})
 	}
-	return ServeListeners(ctx, log, ls, v)
+	return ServeListeners(ctx, log, ls, v, stopTimeout)
 }
 
 // listen opens the listener of one spec. A unix socket gets mode 0660 and replaces a stale file.
@@ -75,14 +78,21 @@ func closeListener(l Listener) {
 }
 
 // ServeListeners serves the ingest service on open listeners until ctx is done or one server fails.
-// It returns nil after a clean shutdown.
-func ServeListeners(ctx context.Context, log logr.Logger, ls []Listener, v identity.Verifier) error {
+// After ctx is done, each server stops gracefully for at most stopTimeout. Then it stops at once.
+// It returns nil after a clean shutdown. It returns an error if a listener needs a token and v is nil.
+func ServeListeners(ctx context.Context, log logr.Logger, ls []Listener, v identity.Verifier, stopTimeout time.Duration) error {
+	for _, l := range ls {
+		if l.Spec.Auth == AuthToken && v == nil {
+			closeAllListeners(ls)
+			return fmt.Errorf("listener %s needs a token verifier", l.Spec.Raw)
+		}
+	}
 	servers := make([]*grpc.Server, len(ls))
 	errc := make(chan error, len(ls))
 	for i, l := range ls {
 		gs := grpc.NewServer(grpc.ChainStreamInterceptor(
 			listenerInterceptor(l.Spec.Raw),
-			StreamAuthInterceptor(l.Spec.Auth, v),
+			logRejections(log, l.Spec.Raw, StreamAuthInterceptor(l.Spec.Auth, v)),
 		))
 		costv1.RegisterIngestServiceServer(gs, NewServer(log))
 		hs := health.NewServer()
@@ -110,12 +120,49 @@ func ServeListeners(ctx context.Context, log logr.Logger, ls []Listener, v ident
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			gs.GracefulStop()
+			stopServer(gs, stopTimeout)
 		}()
 	}
 	wg.Wait()
+	closeAllListeners(ls)
+	return first
+}
+
+// closeAllListeners closes all listeners.
+func closeAllListeners(ls []Listener) {
 	for _, l := range ls {
 		closeListener(l)
 	}
-	return first
+}
+
+// stopServer stops gs gracefully. It calls Stop if that takes longer than timeout.
+func stopServer(gs *grpc.Server, timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		gs.GracefulStop()
+		close(done)
+	}()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		gs.Stop()
+		<-done
+	}
+}
+
+// logRejections wraps an auth interceptor and logs each call it rejects, without the token.
+func logRejections(log logr.Logger, listener string, inner grpc.StreamServerInterceptor) grpc.StreamServerInterceptor {
+	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, h grpc.StreamHandler) error {
+		called := false
+		err := inner(srv, ss, info, func(srv any, ss grpc.ServerStream) error {
+			called = true
+			return h(srv, ss)
+		})
+		if !called && err != nil {
+			log.V(1).Info("rejected call", "listener", listener, "method", info.FullMethod, "reason", status.Convert(err).Message())
+		}
+		return err
+	}
 }
