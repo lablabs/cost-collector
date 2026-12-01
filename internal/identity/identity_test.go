@@ -12,7 +12,7 @@ func TestValidSubjectToken(t *testing.T) {
 			t.Errorf("%q: %v", s, err)
 		}
 	}
-	for _, s := range []string{"", "a.b", "a*", ">", "a b", "a\tb", "a b"} {
+	for _, s := range []string{"", "a.b", "a*", ">", "a b", "a\tb", "a b", "a\x00b", "a\x1bb", "\x7f"} {
 		err := ValidSubjectToken("tenant_id", s)
 		if err == nil || !strings.Contains(err.Error(), "tenant_id") {
 			t.Errorf("%q: want error naming tenant_id, got %v", s, err)

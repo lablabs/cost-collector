@@ -22,8 +22,9 @@ func ValidSubjectToken(field, s string) error {
 	if s == "" {
 		return fmt.Errorf("%s must not be empty", field)
 	}
-	if strings.ContainsAny(s, ".*>") || strings.IndexFunc(s, unicode.IsSpace) >= 0 {
-		return fmt.Errorf("%s %q must not contain '.', '*', '>' or whitespace", field, s)
+	unsafe := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
+	if strings.ContainsAny(s, ".*>") || strings.IndexFunc(s, unsafe) >= 0 {
+		return fmt.Errorf("%s %q must not contain '.', '*', '>', whitespace or control characters", field, s)
 	}
 	return nil
 }

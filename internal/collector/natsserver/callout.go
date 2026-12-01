@@ -63,6 +63,10 @@ func handleAuthRequest(ctx context.Context, m *nats.Msg, issuer nkeys.KeyPair, v
 	tenantID, err := v.Verify(vctx, req.ConnectOptions.Token)
 	cancel()
 	if err == nil {
+		// The tenant ID becomes part of the permission subjects. Do not trust the verifier for that.
+		err = identity.ValidSubjectToken("tenant_id", tenantID)
+	}
+	if err == nil {
 		resp.Jwt, err = userJWT(req.UserNkey, tenantID, req.ConnectOptions.Token, issuer)
 	}
 	if err != nil {

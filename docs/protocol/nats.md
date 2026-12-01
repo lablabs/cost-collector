@@ -28,7 +28,7 @@ cost.agent.v1.data.<tenant_id>.<cluster_id>
 
 - `tenant_id` comes from the token claim `tenant_id`.
 - `cluster_id` is the UID of the `kube-system` namespace.
-- Each token must not be empty. It must not contain `.`, `*`, `>` or whitespace. The agent checks this at start.
+- Each token must not be empty. It must not contain `.`, `*`, `>`, whitespace or control characters. The agent checks this at start.
 
 | Header | Required | Meaning |
 |---|---|---|
@@ -101,8 +101,9 @@ The static users `callout` and `collector` accept only in-process connections. T
 1. The agent connects with its token (`nats.Token`).
 2. The server sends an authorization request to `$SYS.REQ.USER.AUTH`.
 3. The callout service in the collector verifies the token. The limit for one check is 1.5 s.
-4. If the token is valid, the callout service issues a user JWT in account `COST`. The issuer seed signs the JWT.
-5. If the token is not valid, the callout service answers `login rejected`. The server closes the connection.
+4. The callout service checks the tenant ID from the verifier. It must be a safe subject token (see [Subject and headers](#subject-and-headers)). Else the login is rejected.
+5. If the token is valid, the callout service issues a user JWT in account `COST`. The issuer seed signs the JWT.
+6. If the token or the tenant ID is not valid, the callout service answers `login rejected`. The server closes the connection.
 
 The callout service subscribes in the queue group `cost-callout`, so one collector pod answers each request.
 Each pod handles logins one at a time. A slow verifier can delay other logins on the same pod. This is a known limit. Add bounded concurrency before a real verifier ships.

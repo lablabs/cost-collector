@@ -49,7 +49,7 @@ Reflection and `grpc.health.v1` are open on every listener. The auth check appli
 | Key | Required | Meaning |
 |---|---|---|
 | `authorization` | On `auth=token` listeners | `Bearer <jwt>`. The JWT holds the claim `tenant_id`. |
-| `cost-cluster-id` | Yes | Cluster ID. It is the UID of the `kube-system` namespace. It must not be empty. It must not contain `.`, `*`, `>` or whitespace. |
+| `cost-cluster-id` | Yes | Cluster ID. It is the UID of the `kube-system` namespace. It must not be empty. It must not contain `.`, `*`, `>`, whitespace or control characters. |
 | `cost-cluster-name` | No | Display name of the cluster. |
 
 Errors:

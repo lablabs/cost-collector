@@ -350,3 +350,32 @@ func TestCalloutVerifyTimeout(t *testing.T) {
 	// The handler is not stuck: the next login works.
 	c.connectTenant(t, "acme")
 }
+
+// stubVerifier returns the tenant ID of the token from a fixed map, without checks.
+type stubVerifier map[string]string
+
+// Verify returns the tenant ID mapped to token.
+func (s stubVerifier) Verify(_ context.Context, token string) (string, error) {
+	return s[token], nil
+}
+
+func TestCalloutRejectsUnsafeTenantFromVerifier(t *testing.T) {
+	stub := stubVerifier{"wild": "acme.>", "star": "*", "space": "a b", "ctrl": "a\x00b", "good": "acme"}
+	c := startCalloutWith(t, func(logr.Logger) identity.Verifier { return stub })
+	for _, tok := range []string{"wild", "star", "space", "ctrl"} {
+		_, err := c.connectToken(t, tok)
+		if err == nil {
+			t.Errorf("verifier tenant %q: want connect error", stub[tok])
+			continue
+		}
+		if !strings.Contains(err.Error(), "Authorization Violation") {
+			t.Errorf("verifier tenant %q: error %v does not contain Authorization Violation", stub[tok], err)
+		}
+	}
+	if !c.logs.contains("login rejected") {
+		t.Error("log has no \"login rejected\"")
+	}
+	if _, err := c.connectToken(t, "good"); err != nil {
+		t.Fatalf("verifier tenant acme: %v", err)
+	}
+}
