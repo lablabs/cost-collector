@@ -36,13 +36,37 @@ description = "Run go vet, including the e2e build tag"
 run = "go vet -tags e2e ./..."
 
 [tasks.lint]
-description = "Run golangci-lint and helm lint"
+description = "Run golangci-lint, helm lint (plain and with each ci values file) and buf lint"
 run = [
   "golangci-lint run ./...",
-  "helm lint charts/cost-collector",
+  "mise run helm:lint",
   "buf lint",
   "buf format --diff --exit-code",
 ]
+
+[tasks."helm:lint"]
+description = "Run helm lint once plain and once with each ci values file"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+helm lint charts/cost-collector
+for f in charts/cost-collector/ci/*-values.yaml; do
+  helm lint charts/cost-collector -f "$f"
+done
+"""
+
+[tasks."helm:template"]
+description = "Render the chart with each ci values file into build/helm/<name>.yaml"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p build/helm
+for f in charts/cost-collector/ci/*-values.yaml; do
+  name="$(basename "$f" -values.yaml)"
+  helm template cost-collector charts/cost-collector -f "$f" > "build/helm/$name.yaml"
+  echo "rendered build/helm/$name.yaml"
+done
+"""
 
 [tasks.generate]
 description = "Generate Go code and API docs from proto files with buf"

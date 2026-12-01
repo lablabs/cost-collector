@@ -1,0 +1,22 @@
+{{- if and .Values.collector.enabled .Values.collector.grpc.grpcRoute.enabled (eq (include "cost-collector.mode" .) "remote-grpc") }}
+# Gateway API route to the collector gRPC port.
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: {{ include "cost-collector.collector.fullname" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
+spec:
+  {{- with .Values.collector.grpc.grpcRoute.parentRefs }}
+  parentRefs:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.collector.grpc.grpcRoute.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - backendRefs:
+        - name: {{ include "cost-collector.collector.fullname" . }}
+          port: {{ .Values.collector.grpc.port }}
+{{- end }}

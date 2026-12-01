@@ -1,12 +1,23 @@
 # Default values for cost-collector.
 #
 # One chart deploys two components from one image:
-#   agent     - watches Pods and Nodes and logs a record for each change
-#               that is relevant for cost (first step).
+#   agent     - watches Pods and Nodes and sends the inventory to the collector.
 #               Install it in every customer cluster.
-#   collector - serves health endpoints only (first step).
-#               Install it once, centrally.
-# Enable one or both.
+#   collector - receives the agent data over gRPC and serves health endpoints.
+#
+# `mode` selects the topology:
+#   local-grpc  - one Deployment, one pod with both containers. The agent sends
+#                 over a Unix socket on a shared emptyDir. No auth. Both
+#                 components must be enabled. Pod-level settings (security
+#                 context, nodeSelector, tolerations, affinity) come from
+#                 `collector`.
+#   remote-grpc - separate Deployments. Install the collector once, centrally
+#                 (agent.enabled=false), and the agent in each customer cluster
+#                 (collector.enabled=false). The agent uses a token.
+#   remote-nats - added in part 2. The chart fails with this mode now.
+
+# Topology of the install: local-grpc, remote-grpc or remote-nats.
+mode: local-grpc
 
 nameOverride: ""
 fullnameOverride: ""
@@ -42,7 +53,32 @@ agent:
     port: 8081
   metrics:
     enabled: true
-    port: 8080
+    # Must differ from collector.service.port in local-grpc (same pod).
+    port: 8082
+
+  # Display name of the cluster. Empty means no --cluster-name flag.
+  clusterName: ""
+
+  transport:
+    # gRPC target of the collector (remote-grpc only), for example dns:///cost.example.com:443.
+    collectorEndpoint: ""
+    # Use TLS for the collector connection (remote-grpc only).
+    tls: false
+    # Secret with a CA bundle that verifies the collector certificate (requires tls). Empty name means the system CAs.
+    caSecret:
+      name: ""
+      key: ca.crt
+    # Time between two sends of the inventory.
+    sendInterval: 30s
+
+  # JWT for the collector (remote-grpc only). It holds the claim tenant_id.
+  token:
+    # Token value. The chart creates a Secret from it when existingSecret is empty.
+    value: ""
+    # Name of an existing Secret with the token. It replaces value.
+    existingSecret: ""
+    # Key of the token in the Secret.
+    key: token
 
   rbac:
     create: true
@@ -87,8 +123,48 @@ collector:
 
   service:
     type: ClusterIP
+    # Port of the HTTP server (/healthz, /readyz).
     port: 8080
     annotations: {}
+
+  # Optional Ingress for the HTTP server (all modes).
+  http:
+    ingress:
+      # Create the Ingress.
+      enabled: false
+      # IngressClass name. Empty means the cluster default.
+      className: ""
+      # Ingress annotations.
+      annotations: {}
+      # Host names. Each host routes path / to the HTTP port.
+      hosts: []
+      # TLS settings, for example [{secretName: cost-tls, hosts: [cost.example.com]}].
+      tls: []
+
+  # gRPC server (remote-grpc only). local-grpc uses a Unix socket instead.
+  grpc:
+    # Container and Service port of the gRPC listener (token auth).
+    port: 9090
+    # Optional Ingress for the gRPC port.
+    ingress:
+      # Create the Ingress.
+      enabled: false
+      # IngressClass name. Empty means the cluster default.
+      className: ""
+      # Ingress annotations, for example nginx.ingress.kubernetes.io/backend-protocol: GRPC.
+      annotations: {}
+      # Host names. Each host routes path / to the gRPC port.
+      hosts: []
+      # TLS settings, for example [{secretName: cost-tls, hosts: [cost.example.com]}].
+      tls: []
+    # Optional Gateway API GRPCRoute (gateway.networking.k8s.io/v1) for the gRPC port.
+    grpcRoute:
+      # Create the GRPCRoute.
+      enabled: false
+      # Gateways that the route attaches to, for example [{name: gw, namespace: gateway}].
+      parentRefs: []
+      # Host names of the route.
+      hostnames: []
 
   serviceAccount:
     create: true

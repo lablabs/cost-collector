@@ -1,0 +1,57 @@
+{{- if eq (include "cost-collector.mode" .) "local-grpc" }}
+# local-grpc: one pod with the collector and the agent. The agent sends over a
+# Unix socket in a shared emptyDir, without auth. The pod uses the agent
+# ServiceAccount. Pod-level settings come from the collector values.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cost-collector.fullname" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "local") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cost-collector.selectorLabels" (dict "ctx" . "component" "local") | nindent 6 }}
+  template:
+    metadata:
+      {{- with (merge (dict) .Values.collector.podAnnotations .Values.agent.podAnnotations) }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "cost-collector.labels" (dict "ctx" . "component" "local") | nindent 8 }}
+        {{- with (merge (dict) .Values.collector.podLabels .Values.agent.podLabels) }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "cost-collector.agent.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.agent.serviceAccount.automount }}
+      {{- with .Values.collector.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        {{- include "cost-collector.collector.container" . | nindent 8 }}
+        {{- include "cost-collector.agent.container" . | nindent 8 }}
+      volumes:
+        # Writable directory for the gRPC socket. The root filesystem stays read-only.
+        - name: socket
+          emptyDir: {}
+      {{- with .Values.collector.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.collector.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.collector.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -7,30 +7,45 @@ Kubernetes cost inventory for the Lablabs platform.
 
 Both binaries ship in one image, `ghcr.io/lablabs/cost-collector`, and one Helm chart, `oci://ghcr.io/lablabs/cost-collector/cost-collector`.
 
-> **Status: first step.** The agent only logs a record for each Pod and Node change that is relevant for cost (added, updated, removed). The collector only serves `/healthz` and `/readyz`. The agent does not send data to the collector yet.
+> **Status: first step.** The agent logs a record for each Pod and Node change that is relevant for cost (added, updated, removed). It sends example messages to the collector over gRPC. The collector serves `/healthz` and `/readyz` and accepts the gRPC stream.
 
 ## Install in a cluster
 
-Install both components:
+Install both components in one pod (mode `local-grpc`, the default):
 
 ```bash
 helm upgrade --install cost-collector oci://ghcr.io/lablabs/cost-collector/cost-collector \
   --namespace cost-collector --create-namespace
 ```
 
-Install the agent only (for example in a customer cluster):
+Install the collector centrally (mode `remote-grpc`):
+
+```bash
+helm upgrade --install cost-collector oci://ghcr.io/lablabs/cost-collector/cost-collector \
+  --namespace cost-collector --create-namespace \
+  --set mode=remote-grpc \
+  --set agent.enabled=false
+```
+
+Install the agent in a customer cluster (mode `remote-grpc`):
 
 ```bash
 helm upgrade --install cost-agent oci://ghcr.io/lablabs/cost-collector/cost-collector \
   --namespace cost-agent --create-namespace \
-  --set collector.enabled=false
+  --set mode=remote-grpc \
+  --set collector.enabled=false \
+  --set agent.transport.collectorEndpoint=dns:///cost.example.com:443 \
+  --set agent.transport.tls=true \
+  --set agent.token.existingSecret=cost-agent-token
 ```
 
-Read the agent records:
+Read the agent records in mode `local-grpc`:
 
 ```bash
-kubectl -n cost-collector logs -f -l app.kubernetes.io/component=agent
+kubectl -n cost-collector logs -f -l app.kubernetes.io/component=local -c cost-agent
 ```
+
+In mode `remote-grpc`, use the label `app.kubernetes.io/component=agent`.
 
 Each record is one JSON log line:
 
@@ -38,19 +53,60 @@ Each record is one JSON log line:
 {"level":"info","logger":"records","msg":"pod record","change":"updated","changed":["phase","started_at"],"uid":"7c1e0a52-3f64-4b0e-9a57-0d1f2a6b8c11","namespace":"shop","name":"api-5d8f-x2k9q","node_name":"kind-worker","phase":"Running","created_at":"2026-12-01T10:00:00Z","started_at":"2026-12-01T10:00:01Z","deleted_at":""}
 ```
 
+## Deployment modes
+
+The Helm value `mode` selects the topology. `agent.enabled` and `collector.enabled` select the components of an install.
+
+| Mode | Agent | Collector | Link |
+|---|---|---|---|
+| `local-grpc` (default) | Container in the collector pod. One Deployment, two containers. | Same pod. | `unix:///run/cost/grpc.sock` on a shared `emptyDir`. No auth. |
+| `remote-grpc` | Deployment. Agent install: `collector.enabled=false`. | Deployment. Collector install: `agent.enabled=false`. Service port `grpc` (h2c). Optional Ingress and optional Gateway API `GRPCRoute`. | `agent.transport.collectorEndpoint`. Token from a Secret. |
+| `remote-nats` | Not available yet. It comes in part 2. | | |
+
+Rules:
+
+- In `local-grpc`, both components must be enabled. The chart fails otherwise.
+- In `local-grpc`, the pod uses the agent ServiceAccount. Pod-level settings (security context, `nodeSelector`, `tolerations`, `affinity`) come from the `collector` values. `collector.service.port`, `agent.health.port` and `agent.metrics.port` must differ.
+- In `remote-grpc`, an enabled agent needs `agent.transport.collectorEndpoint` and a token (`agent.token.value` or `agent.token.existingSecret`). The chart mounts the token at `/var/run/cost-agent/token`.
+- The collector HTTP server has a Service in every mode and an optional Ingress (`collector.http.ingress`).
+- `charts/cost-collector/ci/` has one values file for each install. `mise run helm:template` renders each file into `build/helm/<name>.yaml`.
+
+Create a development token for the agent:
+
+```bash
+cost-collector dev-token --tenant-id <tenant>
+```
+
+The token has no signature. Use it only for development.
+
 ## Configuration
 
 ### Helm values
 
 | Value | Default | Description |
 |---|---|---|
+| `mode` | `local-grpc` | Topology: `local-grpc`, `remote-grpc` or `remote-nats` (part 2). See [Deployment modes](#deployment-modes). |
 | `agent.enabled` | `true` | Deploy cost-agent. |
 | `agent.leaderElection` | `true` | Enable leader election. |
 | `agent.log.level` | `info` | `debug`, `info`, `error`, or an integer. |
 | `agent.log.encoder` | `json` | `json` or `console`. |
+| `agent.metrics.port` | `8082` | Prometheus metrics port of the agent. |
+| `agent.clusterName` | `""` | Display name of the cluster (`--cluster-name`). |
+| `agent.transport.collectorEndpoint` | `""` | gRPC target of the collector (`remote-grpc`), for example `dns:///cost.example.com:443`. |
+| `agent.transport.tls` | `false` | Use TLS for the collector connection (`remote-grpc`). |
+| `agent.transport.caSecret.name` | `""` | Secret with a CA bundle for the collector certificate. Needs `agent.transport.tls=true`. |
+| `agent.transport.caSecret.key` | `ca.crt` | Key of the CA bundle in the Secret. |
+| `agent.transport.sendInterval` | `30s` | Time between two sends of the inventory. |
+| `agent.token.value` | `""` | JWT for the collector (`remote-grpc`). The chart creates a Secret from it. |
+| `agent.token.existingSecret` | `""` | Existing Secret with the JWT. It replaces `agent.token.value`. |
+| `agent.token.key` | `token` | Key of the JWT in the Secret. |
 | `collector.enabled` | `true` | Deploy cost-collector. |
 | `collector.service.port` | `8080` | Port of the HTTP server. |
 | `collector.log.level` | `info` | `debug`, `info`, `warn`, `error`. |
+| `collector.http.ingress.*` | disabled | Optional Ingress for the HTTP server: `enabled`, `className`, `annotations`, `hosts`, `tls`. |
+| `collector.grpc.port` | `9090` | Port of the gRPC listener with token auth (`remote-grpc`). |
+| `collector.grpc.ingress.*` | disabled | Optional Ingress for the gRPC port (`remote-grpc`). Same keys as `collector.http.ingress`. Most controllers need an annotation for gRPC backends, for example `nginx.ingress.kubernetes.io/backend-protocol: GRPC`. |
+| `collector.grpc.grpcRoute.*` | disabled | Optional Gateway API `GRPCRoute` (`gateway.networking.k8s.io/v1`) for the gRPC port (`remote-grpc`): `enabled`, `parentRefs`, `hostnames`. |
 | `image.fullNameOverride` | `""` | Full image reference, for example for a private registry. |
 
 See [`charts/cost-collector/values.yaml`](charts/cost-collector/values.yaml) for all values.
@@ -119,7 +175,8 @@ Install [mise](https://mise.jdx.dev), then run `mise install` in the repo root. 
 | `mise run test` | Unit tests. No cluster needed. |
 | `mise run test:e2e` | E2E tests in a kind cluster. Needs Docker. `SKIP_CLEANUP=true` keeps the cluster. |
 | `mise run build` | Build both binaries into `./build`. |
-| `mise run lint` | golangci-lint and helm lint. |
+| `mise run lint` | golangci-lint, helm lint (plain and with each `ci/` values file) and buf lint. |
+| `mise run helm:template` | Render the chart with each `ci/` values file into `build/helm/`. |
 | `mise run image:build` | Build the image `$IMG`. |
 | `mise run kind:deploy` | Create a kind cluster and install the chart for manual testing. |
 

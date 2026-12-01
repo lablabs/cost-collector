@@ -1,0 +1,11 @@
+# Customer cluster install. The agent sends data to a remote collector.
+mode: remote-grpc
+collector:
+  enabled: false
+agent:
+  transport:
+    collectorEndpoint: dns:///cost.example.com:443
+    tls: true
+  token:
+    # Unsigned development token from `cost-collector dev-token --tenant-id ci`.
+    value: eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ0ZW5hbnRfaWQiOiJjaSJ9.

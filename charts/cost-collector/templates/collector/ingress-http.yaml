@@ -1,0 +1,3 @@
+{{- if and .Values.collector.enabled .Values.collector.http.ingress.enabled }}
+{{- include "cost-collector.collector.ingress" (dict "ctx" . "name" (printf "%s-http" (include "cost-collector.collector.fullname" .)) "ingress" .Values.collector.http.ingress "portName" "http") }}
+{{- end }}

@@ -1,0 +1,2 @@
+# Agent and collector in one pod. They talk over a Unix socket.
+mode: local-grpc

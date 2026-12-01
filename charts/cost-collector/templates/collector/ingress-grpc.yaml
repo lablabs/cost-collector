@@ -1,0 +1,3 @@
+{{- if and .Values.collector.enabled .Values.collector.grpc.ingress.enabled (eq (include "cost-collector.mode" .) "remote-grpc") }}
+{{- include "cost-collector.collector.ingress" (dict "ctx" . "name" (printf "%s-grpc" (include "cost-collector.collector.fullname" .)) "ingress" .Values.collector.grpc.ingress "portName" "grpc") }}
+{{- end }}

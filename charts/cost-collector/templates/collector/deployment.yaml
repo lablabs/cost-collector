@@ -1,4 +1,5 @@
-{{- if .Values.collector.enabled }}
+{{- if and .Values.collector.enabled (ne (include "cost-collector.mode" .) "local-grpc") }}
+# Collector Deployment for remote-grpc. local-grpc runs the collector in the local pod.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,48 +34,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
-        - name: cost-collector
-          image: {{ include "cost-collector.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["/cost-collector"]
-          args:
-            - "--log-level={{ .Values.collector.log.level }}"
-            - "--log-format={{ .Values.collector.log.format }}"
-            - serve
-            - "--listen-address=:{{ .Values.collector.service.port }}"
-            {{- range .Values.collector.extraArgs }}
-            - {{ . | quote }}
-            {{- end }}
-          {{- with .Values.collector.extraEnv }}
-          env:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          ports:
-            - name: http
-              containerPort: {{ .Values.collector.service.port }}
-              protocol: TCP
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: http
-            {{- with .Values.collector.livenessProbe }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-          readinessProbe:
-            httpGet:
-              path: /readyz
-              port: http
-            {{- with .Values.collector.readinessProbe }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-          {{- with .Values.collector.securityContext }}
-          securityContext:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.collector.resources }}
-          resources:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
+        {{- include "cost-collector.collector.container" . | nindent 8 }}
       {{- with .Values.collector.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

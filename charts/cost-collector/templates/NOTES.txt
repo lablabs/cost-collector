@@ -1,10 +1,17 @@
+{{- $mode := include "cost-collector.mode" . }}
+Mode: {{ $mode }}
 {{- if .Values.collector.enabled }}
+
 cost-collector health check:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "cost-collector.collector.fullname" . }} {{ .Values.collector.service.port }}
   curl http://localhost:{{ .Values.collector.service.port }}/readyz
+{{- if eq $mode "remote-grpc" }}
+
+cost-collector gRPC (token auth): svc/{{ include "cost-collector.collector.fullname" . }} port {{ .Values.collector.grpc.port }}
+{{- end }}
 {{- end }}
 {{- if .Values.agent.enabled }}
 
-cost-agent logs one record for each Pod and Node change that is relevant for cost:
-  kubectl -n {{ .Release.Namespace }} logs -f -l app.kubernetes.io/component=agent
+cost-agent logs:
+  kubectl -n {{ .Release.Namespace }} logs -f -l app.kubernetes.io/component={{ include "cost-collector.agent.podComponent" . }} -c cost-agent
 {{- end }}
