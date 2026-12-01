@@ -35,39 +35,46 @@ type ListenSpec struct {
 // ParseListenSpec parses tcp://<host>:<port>[?auth=token|none] or unix://<absolute path>[?auth=token|none].
 // The default auth mode is token for tcp and none for unix.
 func ParseListenSpec(s string) (ListenSpec, error) {
-	scheme, rest, ok := strings.Cut(s, "://")
-	if !ok {
-		return ListenSpec{}, fmt.Errorf("invalid listen spec %q: use tcp://<host>:<port> or unix://<absolute path>", s)
+	u, err := url.Parse(s)
+	if err != nil {
+		return ListenSpec{}, fmt.Errorf("invalid listen spec %q: %w", s, err)
 	}
-	target, rawQuery, _ := strings.Cut(rest, "?")
-	spec := ListenSpec{Raw: s, Network: scheme, Address: target}
+	if u.Fragment != "" || strings.Contains(s, "#") {
+		return ListenSpec{}, fmt.Errorf("invalid listen spec %q: a fragment is not allowed", s)
+	}
+	spec := ListenSpec{Raw: s, Network: u.Scheme}
 
-	switch scheme {
+	switch u.Scheme {
 	case "tcp":
 		spec.Auth = AuthToken
-		_, port, err := net.SplitHostPort(target)
+		spec.Address = u.Host
+		if u.Path != "" || u.User != nil {
+			return ListenSpec{}, fmt.Errorf("invalid listen spec %q: use tcp://<host>:<port>", s)
+		}
+		_, port, err := net.SplitHostPort(u.Host)
 		if err != nil {
 			return ListenSpec{}, fmt.Errorf("invalid listen spec %q: %w", s, err)
 		}
-		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strings.TrimLeft(port, "0123456789") != "" {
 			return ListenSpec{}, fmt.Errorf("invalid listen spec %q: port must be a number from 1 to 65535", s)
 		}
 	case "unix":
 		spec.Auth = AuthNone
-		if !path.IsAbs(target) {
+		if u.Host != "" || !path.IsAbs(u.Path) {
 			return ListenSpec{}, fmt.Errorf("invalid listen spec %q: the socket path must be absolute", s)
 		}
+		spec.Address = path.Clean(u.Path)
 	default:
 		return ListenSpec{}, fmt.Errorf("invalid listen spec %q: scheme must be tcp or unix", s)
 	}
 
-	query, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		return ListenSpec{}, fmt.Errorf("invalid listen spec %q: %w", s, err)
-	}
-	for key, values := range query {
+	for key, values := range u.Query() {
 		if key != "auth" {
 			return ListenSpec{}, fmt.Errorf("invalid listen spec %q: unknown option %q", s, key)
+		}
+		if len(values) != 1 {
+			return ListenSpec{}, fmt.Errorf("invalid listen spec %q: option %q must appear once", s, key)
 		}
 		switch AuthMode(values[0]) {
 		case AuthToken, AuthNone:

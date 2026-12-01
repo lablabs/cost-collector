@@ -130,6 +130,10 @@ func TestValidateGRPCListen(t *testing.T) {
 		{"none", nil, ""},
 		{"valid", []string{"tcp://:9090", "unix:///run/cost/grpc.sock"}, ""},
 		{"duplicate", []string{"tcp://:9090", "tcp://:9090?auth=none"}, "duplicate"},
+		{"duplicate unix spellings", []string{"unix:///run/a.sock", "unix:///run//a.sock"}, "duplicate"},
+		{"duplicate unix dotdot", []string{"unix:///run/a.sock", "unix:///run/../run/a.sock"}, "duplicate"},
+		{"bad auth", []string{"tcp://:9090?auth=maybe"}, "auth=maybe"},
+		{"relative unix", []string{"unix://relative.sock"}, "relative.sock"},
 		{"bad spec", []string{"http://:9090"}, "http://:9090"},
 	}
 	for _, tt := range tests {
