@@ -1,0 +1,163 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"fmt"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/lablabs/cost-collector/test/utils"
+)
+
+var _ = Describe("remote-grpc mode", Ordered, func() {
+	const (
+		collectorRelease = "cost-collector"
+		collectorNS      = "cost-collector-central"
+		agentRelease     = "cost-agent"
+		agentNS          = "cost-agent-e2e"
+
+		host          = "cost.e2e.local"
+		tlsSecret     = "cost-e2e-tls"
+		caSecret      = "cost-e2e-ca"
+		tenant        = "e2e"
+		clusterName   = "kind-e2e"
+		grpcurlImage  = "fullstorydev/grpcurl:v1.9.3"
+		grpcurlPod    = "grpcurl-unauthenticated"
+		traefikNS     = "traefik"
+		traefikSvc    = "traefik"
+		collectorPods = "app.kubernetes.io/component=collector"
+		agentPods     = "app.kubernetes.io/component=agent"
+	)
+
+	var traefikIP string
+
+	BeforeAll(func() {
+		By("creating a self-signed CA and a server certificate for " + host)
+		pki, err := newTestPKI(GinkgoT().TempDir(), host)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("finding the Traefik Service ClusterIP")
+		out, err := utils.Kubectl("-n", traefikNS, "get", "service", traefikSvc, "-o", "jsonpath={.spec.clusterIP}")
+		Expect(err).NotTo(HaveOccurred())
+		traefikIP = strings.TrimSpace(out)
+		Expect(traefikIP).NotTo(BeEmpty())
+
+		By("creating the TLS Secret and the CA Secret")
+		for _, ns := range []string{collectorNS, agentNS} {
+			_, err = utils.Kubectl("create", "namespace", ns)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		_, err = utils.Kubectl("-n", collectorNS, "create", "secret", "tls", tlsSecret,
+			"--cert", pki.CertFile, "--key", pki.KeyFile)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = utils.Kubectl("-n", agentNS, "create", "secret", "generic", caSecret,
+			"--from-file=ca.crt="+pki.CAFile)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("installing the collector with a gRPC Ingress")
+		Expect(helmInstall(collectorRelease, collectorNS,
+			"--set", "mode=remote-grpc",
+			"--set", "agent.enabled=false",
+			// Traefik 3.7 ignores appProtocol kubernetes.io/h2c on Ingress backends; it needs this annotation.
+			"--set", `collector.service.annotations.traefik\.ingress\.kubernetes\.io/service\.serversscheme=h2c`,
+			"--set", "collector.grpc.ingress.enabled=true",
+			"--set", "collector.grpc.ingress.className=traefik",
+			"--set", "collector.grpc.ingress.hosts[0]="+host,
+			"--set", "collector.grpc.ingress.tls[0].secretName="+tlsSecret,
+			"--set", "collector.grpc.ingress.tls[0].hosts[0]="+host,
+		)).To(Succeed())
+
+		By("installing the agent with TLS and a dev token")
+		token, err := devToken(tenant)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(helmInstall(agentRelease, agentNS,
+			"--set", "mode=remote-grpc",
+			"--set", "collector.enabled=false",
+			"--set", "agent.clusterName="+clusterName,
+			"--set", "agent.transport.collectorEndpoint=dns:///"+host+":443",
+			"--set", "agent.transport.tls=true",
+			"--set", "agent.transport.caSecret.name="+caSecret,
+			"--set", "agent.transport.sendInterval="+sendInterval,
+			"--set", "agent.token.value="+token,
+			"--set", "agent.hostAliases[0].ip="+traefikIP,
+			"--set", "agent.hostAliases[0].hostnames[0]="+host,
+		)).To(Succeed())
+	})
+
+	AfterAll(func() {
+		dumpLogs(collectorNS, collectorPods)
+		dumpLogs(agentNS, agentPods)
+		dumpLogs(traefikNS, "app.kubernetes.io/name=traefik")
+		helmUninstall(agentRelease, agentNS)
+		helmUninstall(collectorRelease, collectorNS)
+	})
+
+	It("receives messages through the ingress", func() {
+		clusterID, err := kubeSystemUID()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(clusterID).NotTo(BeEmpty())
+
+		Eventually(func(g Gomega) {
+			lines, err := collectorReceived(collectorNS, collectorPods, "cost-collector")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(lines).To(ContainElement(And(
+				HaveField("Transport", "grpc"),
+				HaveField("TenantID", tenant),
+				HaveField("ClusterID", clusterID),
+				HaveField("ClusterName", clusterName),
+			)))
+		}, timeout, interval).Should(Succeed())
+	})
+
+	It("rejects a call without a valid token", func() {
+		manifest := fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+spec:
+  restartPolicy: Never
+  hostAliases:
+    - ip: %[3]q
+      hostnames: [%[4]q]
+  containers:
+    - name: grpcurl
+      image: %[5]s
+      args:
+        - -cacert=/ca/ca.crt
+        - -H
+        - "authorization: Bearer not-a-jwt"
+        - -d
+        - "{}"
+        - %[4]s:443
+        - cost.v1.IngestService/Send
+      volumeMounts:
+        - name: ca
+          mountPath: /ca
+          readOnly: true
+  volumes:
+    - name: ca
+      secret:
+        secretName: %[6]s
+`, grpcurlPod, agentNS, traefikIP, host, grpcurlImage, caSecret)
+		_, err := utils.RunInput(manifest, "kubectl", "apply", "-f", "-")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			_, _ = utils.Kubectl("-n", agentNS, "delete", "pod", grpcurlPod, "--wait=false")
+		})
+
+		Eventually(func(g Gomega) {
+			phase, err := utils.Kubectl("-n", agentNS, "get", "pod", grpcurlPod, "-o", "jsonpath={.status.phase}")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(phase).To(BeElementOf("Succeeded", "Failed"))
+		}, timeout, interval).Should(Succeed())
+
+		out, err := utils.Kubectl("-n", agentNS, "logs", grpcurlPod)
+		Expect(err).NotTo(HaveOccurred())
+		_, _ = fmt.Fprintf(GinkgoWriter, "grpcurl output:\n%s\n", out)
+		Expect(out).To(ContainSubstring("Unauthenticated"))
+	})
+})

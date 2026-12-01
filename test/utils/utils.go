@@ -32,6 +32,21 @@ func Run(name string, args ...string) (string, error) {
 	return string(out), nil
 }
 
+// RunInput executes a command in the repository root with input on stdin and returns its combined output.
+func RunInput(input, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...) //nolint:gosec // test helper runs fixed tools
+	cmd.Dir = ProjectDir()
+	cmd.Env = os.Environ()
+	cmd.Stdin = strings.NewReader(input)
+	command := strings.Join(cmd.Args, " ")
+	_, _ = fmt.Fprintf(GinkgoWriter, "running: %s (with stdin)\n", command)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s failed: %w: %s", command, err, out)
+	}
+	return string(out), nil
+}
+
 // Kubectl runs kubectl with the given arguments.
 func Kubectl(args ...string) (string, error) {
 	return Run("kubectl", args...)

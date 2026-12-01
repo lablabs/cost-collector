@@ -100,12 +100,13 @@ The token has no signature. Use it only for development.
 | `agent.token.value` | `""` | JWT for the collector (`remote-grpc`). The chart creates a Secret from it. |
 | `agent.token.existingSecret` | `""` | Existing Secret with the JWT. It replaces `agent.token.value`. |
 | `agent.token.key` | `token` | Key of the JWT in the Secret. |
+| `agent.hostAliases` | `[]` | Extra `/etc/hosts` entries of the agent pod (the local pod in `local-grpc`). Use it when DNS cannot resolve the collector host. |
 | `collector.enabled` | `true` | Deploy cost-collector. |
 | `collector.service.port` | `8080` | Port of the HTTP server. |
 | `collector.log.level` | `info` | `debug`, `info`, `warn`, `error`. |
 | `collector.http.ingress.*` | disabled | Optional Ingress for the HTTP server: `enabled`, `className`, `annotations`, `hosts`, `tls`. |
 | `collector.grpc.port` | `9090` | Port of the gRPC listener with token auth (`remote-grpc`). |
-| `collector.grpc.ingress.*` | disabled | Optional Ingress for the gRPC port (`remote-grpc`). Same keys as `collector.http.ingress`. Most controllers need an annotation for gRPC backends, for example `nginx.ingress.kubernetes.io/backend-protocol: GRPC`. |
+| `collector.grpc.ingress.*` | disabled | Optional Ingress for the gRPC port (`remote-grpc`). Same keys as `collector.http.ingress`. Most controllers need an annotation for gRPC backends. For Traefik, set the Service annotation `traefik.ingress.kubernetes.io/service.serversscheme: h2c` in `collector.service.annotations`. |
 | `collector.grpc.grpcRoute.*` | disabled | Optional Gateway API `GRPCRoute` (`gateway.networking.k8s.io/v1`) for the gRPC port (`remote-grpc`): `enabled`, `parentRefs`, `hostnames`. |
 | `image.fullNameOverride` | `""` | Full image reference, for example for a private registry. |
 
@@ -173,7 +174,7 @@ Install [mise](https://mise.jdx.dev), then run `mise install` in the repo root. 
 | Task | Description |
 |---|---|
 | `mise run test` | Unit tests. No cluster needed. |
-| `mise run test:e2e` | E2E tests in a kind cluster. Needs Docker. `SKIP_CLEANUP=true` keeps the cluster. |
+| `mise run test:e2e` | E2E tests in a kind cluster. It installs Traefik (`TRAEFIK_CHART_VERSION`) as the ingress controller. It refuses to run when the kubectl context is not `kind-$KIND_CLUSTER`. Needs Docker. `SKIP_CLEANUP=true` keeps the cluster. |
 | `mise run build` | Build both binaries into `./build`. |
 | `mise run lint` | golangci-lint, helm lint (plain and with each `ci/` values file) and buf lint. |
 | `mise run helm:template` | Render the chart with each `ci/` values file into `build/helm/`. |

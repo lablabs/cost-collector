@@ -110,6 +110,11 @@ agent:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+  # Extra /etc/hosts entries of the agent pod, for example
+  # [{ip: 10.0.0.10, hostnames: [cost.example.com]}]. Use it when DNS cannot
+  # resolve the collector host (air-gapped installs, tests). In local-grpc the
+  # entries apply to the local pod.
+  hostAliases: []
 
 collector:
   enabled: true

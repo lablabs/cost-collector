@@ -19,6 +19,8 @@ GOTOOLCHAIN = "local"
 # Image used by image:build, kind:load and test:e2e.
 IMG = "ghcr.io/lablabs/cost-collector:dev"
 KIND_CLUSTER = "cost-collector-e2e"
+# Traefik Helm chart for the e2e ingress controller (repo https://traefik.github.io/charts).
+TRAEFIK_CHART_VERSION = "42.4.1"
 VERSION = "{{ exec(command='git describe --tags --always --dirty 2>/dev/null || echo dev') }}"
 
 # ── Development ───────────────────────────────────────────────
@@ -153,7 +155,9 @@ run = """
 set -euo pipefail
 mise run kind:up
 trap '[ "${SKIP_CLEANUP:-false}" = "true" ] || mise run kind:down' EXIT
+mise run kind:guard
 mise run kind:load
+mise run kind:ingress
 go test -tags e2e -count=1 -timeout 15m ./test/e2e/ -v -ginkgo.v
 """
 
@@ -172,6 +176,30 @@ fi
 kubectl config use-context "kind-$KIND_CLUSTER"
 """
 
+[tasks."kind:guard"]
+description = "Fail unless the current kubectl context is kind-$KIND_CLUSTER"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+ctx="$(kubectl config current-context 2>/dev/null || true)"
+if [ "$ctx" != "kind-$KIND_CLUSTER" ]; then
+  echo "error: current kubectl context is '$ctx', not 'kind-$KIND_CLUSTER'; refuse to run" >&2
+  exit 1
+fi
+"""
+
+[tasks."kind:ingress"]
+description = "Install the Traefik ingress controller into the kind cluster"
+depends = ["kind:guard"]
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+helm repo add traefik https://traefik.github.io/charts --force-update >/dev/null
+helm upgrade --install traefik traefik/traefik --version "$TRAEFIK_CHART_VERSION" \
+  --kube-context "kind-$KIND_CLUSTER" \
+  -n traefik --create-namespace -f test/k8s/traefik-values.yaml --wait
+"""
+
 [tasks."kind:down"]
 description = "Delete the kind cluster $KIND_CLUSTER"
 run = "kind delete cluster --name \"$KIND_CLUSTER\""
@@ -183,9 +211,10 @@ run = "kind load docker-image \"$IMG\" --name \"$KIND_CLUSTER\""
 
 [tasks."kind:deploy"]
 description = "Install agent + collector into the kind cluster with Helm"
-depends = ["kind:load"]
+depends = ["kind:load", "kind:guard"]
 run = """
 helm upgrade --install cost-collector charts/cost-collector \
+  --kube-context "kind-$KIND_CLUSTER" \
   --namespace cost-collector --create-namespace \
   --set image.fullNameOverride="$IMG" \
   --set image.pullPolicy=Never \

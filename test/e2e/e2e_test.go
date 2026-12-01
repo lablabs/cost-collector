@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -19,10 +18,9 @@ const (
 	releaseNamespace = "cost-collector-e2e"
 	workloadNS       = "e2e-workload"
 	collectorService = "cost-collector-collector"
-	agentSelector    = "app.kubernetes.io/component=agent"
-
-	timeout  = 2 * time.Minute
-	interval = 2 * time.Second
+	// localSelector selects the local-grpc pod. It holds the collector and the agent.
+	localSelector  = "app.kubernetes.io/component=local"
+	agentContainer = "cost-agent"
 )
 
 // record is one "pod record" or "node record" log line of the cost-agent (zap JSON encoder).
@@ -39,7 +37,7 @@ type record struct {
 
 // agentRecords returns the Pod and Node records from the cost-agent logs.
 func agentRecords() ([]record, error) {
-	out, err := utils.Kubectl("-n", releaseNamespace, "logs", "-l", agentSelector, "--tail=-1")
+	out, err := utils.Kubectl("-n", releaseNamespace, "logs", "-l", localSelector, "-c", agentContainer, "--tail=-1")
 	if err != nil {
 		return nil, err
 	}
@@ -53,29 +51,24 @@ func agentRecords() ([]record, error) {
 	return records, nil
 }
 
-var _ = Describe("cost-agent and cost-collector", Ordered, func() {
+var _ = Describe("cost-agent watcher", Ordered, func() {
 	BeforeAll(func() {
-		By("installing the Helm chart with agent and collector")
-		_, err := utils.Run("helm", "upgrade", "--install", releaseName, "charts/cost-collector",
-			"--namespace", releaseNamespace, "--create-namespace",
-			"--set", "image.fullNameOverride="+utils.Env("IMG", "ghcr.io/lablabs/cost-collector:dev"),
-			"--set", "image.pullPolicy=Never",
-			"--wait", "--timeout", "3m",
-		)
-		Expect(err).NotTo(HaveOccurred())
+		By("installing the Helm chart in local-grpc mode")
+		Expect(helmInstall(releaseName, releaseNamespace,
+			"--set", "mode=local-grpc",
+			"--set", "agent.transport.sendInterval="+sendInterval,
+		)).To(Succeed())
 
-		_, err = utils.Kubectl("create", "namespace", workloadNS)
+		_, err := utils.Kubectl("create", "namespace", workloadNS)
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	AfterAll(func() {
-		if CurrentSpecReport().Failed() {
-			out, _ := utils.Kubectl("-n", releaseNamespace, "logs", "-l", agentSelector, "--tail=50")
-			_, _ = fmt.Fprintf(GinkgoWriter, "agent logs:\n%s\n", out)
+		dumpLogs(releaseNamespace, localSelector)
+		if !skipCleanup() {
+			_, _ = utils.Kubectl("delete", "namespace", workloadNS, "--wait=false")
 		}
-		_, _ = utils.Kubectl("delete", "namespace", workloadNS, "--wait=false")
-		_, _ = utils.Run("helm", "uninstall", releaseName, "--namespace", releaseNamespace)
-		_, _ = utils.Kubectl("delete", "namespace", releaseNamespace, "--wait=false")
+		helmUninstall(releaseName, releaseNamespace)
 	})
 
 	It("serves the collector health endpoint", func() {
