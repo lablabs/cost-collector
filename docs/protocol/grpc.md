@@ -14,6 +14,7 @@ The design is in [the transport design](../superpowers/specs/2026-12-01-agent-co
 - The collector answers once, when the stream ends.
 - The collector checks the token when the stream opens. It does not check the token again when the JWT expires. This is a known limit.
 - The agent reads the token file once, at start. A rotated Secret needs a restart of the agent pod. This is a known limit.
+- At shutdown, the collector waits for open streams up to `--shutdown-timeout` (default 15 s). Then it closes them. The pod `terminationGracePeriodSeconds` (Kubernetes default 30 s) must be greater than `--shutdown-timeout`.
 - After an error, the agent waits and opens a new stream. The wait grows from 1 s to 30 s.
 - The agent sends client keepalive pings every 6 minutes (timeout 20 s). The collector default `MinTime` is 5 minutes, so the pings are allowed.
 

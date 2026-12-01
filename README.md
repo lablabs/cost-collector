@@ -79,6 +79,14 @@ cost-collector dev-token --tenant-id <tenant>
 
 The token has no signature. Use it only for development.
 
+## Upgrade from 0.1.x
+
+Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
+
+- The default `mode` is `local-grpc`. It replaces the two Deployments (agent and collector) with one Deployment. Its pod has both containers.
+- The agent metrics port changes from `8080` to `8082` (`agent.metrics.port`). Update your scrape configs and NetworkPolicies.
+- An agent-only install (`collector.enabled=false`) now needs `mode: remote-grpc`, `agent.transport.collectorEndpoint` and a token (`agent.token.value` or `agent.token.existingSecret`). The chart fails without them. See [Install in a cluster](#install-in-a-cluster).
+
 ## Configuration
 
 ### Helm values
@@ -96,12 +104,13 @@ The token has no signature. Use it only for development.
 | `agent.transport.tls` | `false` | Use TLS for the collector connection (`remote-grpc`). |
 | `agent.transport.caSecret.name` | `""` | Secret with a CA bundle for the collector certificate. Needs `agent.transport.tls=true`. |
 | `agent.transport.caSecret.key` | `ca.crt` | Key of the CA bundle in the Secret. |
-| `agent.transport.sendInterval` | `30s` | Time between two sends of the inventory. |
+| `agent.transport.sendInterval` | `30s` | Time between two sends to the collector. For now the agent sends example messages. |
 | `agent.token.value` | `""` | JWT for the collector (`remote-grpc`). The chart creates a Secret from it. |
 | `agent.token.existingSecret` | `""` | Existing Secret with the JWT. It replaces `agent.token.value`. |
 | `agent.token.key` | `token` | Key of the JWT in the Secret. |
 | `agent.hostAliases` | `[]` | Extra `/etc/hosts` entries of the agent pod (the local pod in `local-grpc`). Use it when DNS cannot resolve the collector host. |
 | `collector.enabled` | `true` | Deploy cost-collector. |
+| `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`). `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
 | `collector.service.port` | `8080` | Port of the HTTP server. |
 | `collector.log.level` | `info` | `debug`, `info`, `warn`, `error`. |
 | `collector.http.ingress.*` | disabled | Optional Ingress for the HTTP server: `enabled`, `className`, `annotations`, `hosts`, `tls`. |
@@ -144,13 +153,13 @@ Env prefix: `COST_AGENT_`.
 | `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls`. |
 | `--collector-token-file` | empty | File that holds the JWT for the collector. |
 | `--cluster-name` | empty | Display name of the cluster. |
-| `--send-interval` | `30s` | Time between two sends of the inventory. |
+| `--send-interval` | `30s` | Time between two sends to the collector. For now the agent sends example messages. |
 | `--zap-devel`, `--zap-encoder`, `--zap-log-level`, `--zap-stacktrace-level`, `--zap-time-encoding` | | Log settings of controller-runtime. |
 
 ### cost-collector
 
 ```text
-cost-collector serve     start the HTTP server
+cost-collector serve     start the HTTP health server and the optional gRPC listeners
 cost-collector dev-token print an unsigned development token
 cost-collector version   print the version
 ```
@@ -162,10 +171,16 @@ Env prefix: `COST_COLLECTOR_`.
 | `--log-level` | all commands | `info` | `debug`, `info`, `warn`, `error`. |
 | `--log-format` | all commands | `json` | `json` or `text`. |
 | `--listen-address` | `serve` | `:8080` | HTTP server address. |
-| `--shutdown-timeout` | `serve` | `15s` | Graceful shutdown timeout. |
+| `--shutdown-timeout` | `serve` | `15s` | Graceful shutdown timeout. See [Shutdown](#shutdown). |
 | `--grpc-listen` | `serve` | none | gRPC listener: `tcp://<host>:<port>` (auth `token` by default) or `unix://<absolute path>` (auth `none` by default). Add `?auth=token\|none` to change the auth mode. Repeat the flag for more listeners. No flag means no gRPC server. The env variable `COST_COLLECTOR_GRPC_LISTEN` takes one spec. |
 | `--tenant-id` | `dev-token` | | Tenant ID in the token. Required. |
 | `--ttl` | `dev-token` | `0` | Token lifetime. `0` means no `exp` claim. |
+
+### Shutdown
+
+The agent keeps its gRPC stream open. So at shutdown the collector waits for open streams up to `--shutdown-timeout` (default `15s`). Then it closes them.
+The pod `terminationGracePeriodSeconds` must be greater than `--shutdown-timeout`, or Kubernetes kills the collector before the graceful shutdown ends.
+The chart uses the Kubernetes default of `30s`. If you set a longer `--shutdown-timeout` in `collector.extraArgs`, keep it below `30s`.
 
 ## Development
 

@@ -45,7 +45,7 @@ type Options struct {
 	CollectorTokenFile string
 	// ClusterName is a display name for the cluster.
 	ClusterName string
-	// SendInterval is the time between two sends of the inventory.
+	// SendInterval is the time between two sends to the collector.
 	SendInterval time.Duration
 	// Zap holds the controller-runtime log settings (--zap-* flags).
 	Zap zap.Options
@@ -76,7 +76,7 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.CollectorCAFile, "collector-ca-file", o.CollectorCAFile, "Path of a CA bundle that verifies the collector certificate. Requires --collector-tls.")
 	fs.StringVar(&o.CollectorTokenFile, "collector-token-file", o.CollectorTokenFile, "Path of the file that holds the JWT for the collector.")
 	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster. The cluster ID comes from the kube-system namespace UID.")
-	fs.DurationVar(&o.SendInterval, "send-interval", o.SendInterval, "Time between two sends of the inventory.")
+	fs.DurationVar(&o.SendInterval, "send-interval", o.SendInterval, "Time between two sends to the collector. For now the agent sends example messages.")
 
 	// controller-runtime binds its flags to a stdlib FlagSet. Copy them into pflag.
 	// Use a new FlagSet, not flag.CommandLine: in tests that one also holds the -test.* flags.

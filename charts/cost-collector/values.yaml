@@ -1,8 +1,9 @@
 # Default values for cost-collector.
 #
 # One chart deploys two components from one image:
-#   agent     - watches Pods and Nodes and sends the inventory to the collector.
-#               Install it in every customer cluster.
+#   agent     - watches Pods and Nodes and logs a record for each change.
+#               For now it sends example messages to the collector, not the
+#               inventory. Install it in every customer cluster.
 #   collector - receives the agent data over gRPC and serves health endpoints.
 #
 # `mode` selects the topology:
@@ -10,7 +11,8 @@
 #                 over a Unix socket on a shared emptyDir. No auth. Both
 #                 components must be enabled. Pod-level settings (security
 #                 context, nodeSelector, tolerations, affinity) come from
-#                 `collector`.
+#                 `collector`. The Deployment runs `replicas: 1` and ignores
+#                 `collector.replicaCount` and `agent.replicaCount`.
 #   remote-grpc - separate Deployments. Install the collector once, centrally
 #                 (agent.enabled=false), and the agent in each customer cluster
 #                 (collector.enabled=false). The agent uses a token.
@@ -39,6 +41,7 @@ imagePullSecrets: []
 agent:
   enabled: true
   leaderElection: true
+  # Number of agent pods (remote-grpc only). local-grpc always runs 1 replica.
   replicaCount: 1
 
   log:
@@ -68,7 +71,7 @@ agent:
     caSecret:
       name: ""
       key: ca.crt
-    # Time between two sends of the inventory.
+    # Time between two sends of the example messages.
     sendInterval: 30s
 
   # JWT for the collector (remote-grpc only). It holds the claim tenant_id.
@@ -118,6 +121,7 @@ agent:
 
 collector:
   enabled: true
+  # Number of collector pods (remote-grpc only). local-grpc always runs 1 replica.
   replicaCount: 1
 
   log:
