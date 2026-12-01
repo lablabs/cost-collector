@@ -1,6 +1,6 @@
 # Data transport from cost-agent to cost-collector
 
-Status: research, 2026-11-30. All versions and dates are as of this date.
+Status: research, 2026-11-30. Superseded for the transport by [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md): the decision is a gRPC client stream, with NATS in part 2. All versions and dates are as of this date.
 
 ## Question
 

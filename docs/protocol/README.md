@@ -9,7 +9,9 @@ This folder defines what `cost-agent` sends to `cost-collector`, and how it send
 | Document | Content | Status |
 |---|---|---|
 | [cost-agent-data.md](cost-agent-data.md) | The data model v1: which kinds and which fields the agent sends, and why. Each step is explained. | Draft, decided |
-| Protocol v1 (not written yet) | The transport, the message format and the sync rules | Open |
+| [grpc.md](grpc.md) | The gRPC ingest API: listeners, metadata, identity, `grpcurl` examples, exposure | Decided |
+| [api.md](api.md) | The generated reference of the protobuf messages | Generated |
+| Protocol v1 message format | The message format and the sync rules | Open |
 
 Background research: [agent-collector-transport.md](../research/agent-collector-transport.md).
 
@@ -29,24 +31,27 @@ Background research: [agent-collector-transport.md](../research/agent-collector-
 
 [cost-agent-data.md](cost-agent-data.md) explains each decision.
 
+## Transport
+
+Decided: the agent sends on **one gRPC client stream** to the collector. NATS comes in part 2 (planned). See [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
+
+| Topic | Decision |
+|---|---|
+| Transport | gRPC client stream (`cost.v1.IngestService/Send`), plaintext h2c behind an ingress or gateway that ends TLS. |
+| Encoding | Protobuf. The schema is in `proto/cost/v1`. [api.md](api.md) is generated from it. |
+| Authentication | JWT as `authorization: Bearer <jwt>` on `tcp` listeners. No auth on `unix` listeners by default. |
+| Identity | Tenant ID from the token. Cluster ID from the metadata `cost-cluster-id`. |
+| Broker | NATS (part 2, planned). |
+
+[grpc.md](grpc.md) has the listener syntax, the metadata, `grpcurl` examples and the exposure options.
+
 ## Open decisions
-
-### Transport and sync
-
-| Option | How it works | Benefit | Cost |
-|---|---|---|---|
-| **A. Snapshot + changes over ConnectRPC (unary push)** | The agent collects changed records. It sends them in one HTTPS POST every 30 s. It also sends a full snapshot at start and every 6 hours. `session_id` and `seq` let the collector find lost data. | Port 443, works through proxies, no broker, tests run on `httptest`. Uses the same protobuf schema as gRPC. | Medium complexity |
-| B. Snapshot + changes over a gRPC stream | The same records on one long-lived gRPC stream. The collector acknowledges each batch. | Low overhead per batch | Needs HTTP/2 end to end and a gRPC-capable load balancer |
-| C. NATS JetStream | The agent publishes batches to a subject per cluster. A NATS cluster stores them. | The broker buffers when the collector is down. | A NATS cluster to run (3+ nodes), a second auth system |
-| D. Full snapshot only, every N minutes | The agent sends all records every N minutes. There is no change tracking. | Simplest. No lost-data logic. | More traffic. The change time is known only within N minutes. |
-
-Recommendation: **A**. The research found that comparable agents (Datadog, CAST AI, OpenCost) do not put a broker between the customer cluster and the central backend.
-
-### Other open points
 
 | Point | Question |
 |---|---|
-| Common record fields | Which fields does each message carry (for example `cluster_id`, `operation`, `observed_at`, `resource_version`)? |
-| Encoding | Protobuf + zstd (recommended), or JSON + zstd? The size after compression is almost the same. Protobuf gives a typed contract. |
-| Authentication | One bearer token per cluster, or mTLS? |
+| Message format | The data model replaces the placeholder `ExampleMessage`. Which fields does each message carry (for example `operation`, `observed_at`, `resource_version`)? |
+| Sync | Snapshot and change rules: the full snapshot interval, `session_id` and `seq`. |
 | Flush interval | How fresh must the data in the platform be? |
+| Token rotation | The agent reads the token file once. A live reload is not decided. |
+
+Closed: the transport (gRPC client stream), the encoding (protobuf) and the authentication (token, with the Unix socket without a token).

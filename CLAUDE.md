@@ -5,9 +5,9 @@
 Kubernetes cost inventory for the Lablabs platform. Two Go applications ship in one image and one Helm chart:
 
 - **cost-agent** (`cmd/cost-agent`) runs in each customer cluster. It is a read-only controller-runtime operator. It watches Nodes and Pods. It logs one record for each change that is relevant for cost.
-- **cost-collector** (`cmd/cost-collector`) runs centrally. It will receive and analyse the agent data.
+- **cost-collector** (`cmd/cost-collector`) runs centrally. It receives the agent data over gRPC and will analyse it.
 
-The project is at its **first step**. The agent only logs these records. The collector only serves `/healthz` and `/readyz`. Add features one at a time on top of this skeleton.
+The project is at its **first step**. The agent logs these records and sends a placeholder message to the collector over gRPC. The collector serves `/healthz`, `/readyz` and the gRPC ingest API. Add features one at a time on top of this skeleton.
 
 ## Architecture
 
@@ -23,6 +23,10 @@ The project is at its **first step**. The agent only logs these records. The col
 - **Precedence: flag > env > default.** `cliutil.BindEnv` reads `COST_AGENT_<FLAG>` / `COST_COLLECTOR_<FLAG>` (upper case, `-` → `_`) for every flag in `PersistentPreRunE`. Do not read `os.Getenv` for settings; add a flag instead, so help, env and validation stay in one place.
 - Flags are long, kebab-case and use `--`. The controller-runtime `--zap-*` and `--kubeconfig` flags come into the agent through `pflag.AddGoFlagSet` on a new `flag.FlagSet` (not `flag.CommandLine`).
 - A config file (`--config`) is not supported yet. When needed, decode YAML strictly into the same `Options` and apply env and flags on top (see the research doc).
+- **Protocol:** the proto files are in `proto/cost/v1`. The generated Go code is in `gen/go/cost/v1`. The generated API docs are in `docs/protocol/api.md`. Do not edit generated files. Run `mise run generate`. The protocol is documented in `docs/protocol/grpc.md`.
+- **Collector gRPC:** `--grpc-listen` is repeatable. Its value is `tcp://<host>:<port>` (auth `token` by default) or `unix://<path>` (auth `none` by default). The code is in `internal/collector/ingest`. Auth applies only to `IngestService`.
+- **Agent sender:** `internal/agent/sender` keeps one gRPC client stream to the collector. It reads the token file once at start.
+- **Chart modes:** the Helm value `mode` is `local-grpc` (default; one pod, Unix socket, no auth) or `remote-grpc` (separate installs, token). `remote-nats` comes in part 2.
 
 ## Commands
 
@@ -31,7 +35,9 @@ Everything runs through **mise** from the repo root. There is no Makefile. `mise
 - `mise run test` runs unit tests. They use the controller-runtime fake client and `httptest`, not envtest, so they need no cluster.
 - `mise run test:e2e` creates a kind cluster, builds and loads the image, installs the chart and runs `test/e2e` (Ginkgo, build tag `e2e`). It deletes the cluster at the end; `SKIP_CLEANUP=true` keeps it. Needs a running Docker daemon (locally: `colima start`).
 - `mise run build` writes binaries to `./build` (git-ignored).
-- `mise run lint` runs golangci-lint and `helm lint`.
+- `mise run lint` runs golangci-lint, `helm lint` and `buf lint`.
+- `mise run generate` makes the Go code and `docs/protocol/api.md` from the proto files. `mise run generate:check` fails when the committed files differ.
+- `mise run helm:template` renders the chart with each `charts/cost-collector/ci` values file into `build/helm`.
 
 The e2e tests read agent records from the JSON pod logs (`kubectl logs`). They reach the collector through the API server service proxy (`kubectl get --raw .../services/http:<svc>:http/proxy/...`). Use these patterns for new e2e checks; they need no port-forward.
 
