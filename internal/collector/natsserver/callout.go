@@ -1,0 +1,96 @@
+package natsserver
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/go-logr/logr"
+	"github.com/nats-io/jwt/v2"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
+
+	"github.com/lablabs/cost-collector/internal/identity"
+)
+
+const (
+	// calloutSubject is the subject on which the server sends authorization requests.
+	calloutSubject = "$SYS.REQ.USER.AUTH"
+	// calloutQueue is the queue group of the callout service, so one replica answers each request.
+	calloutQueue = "cost-callout"
+	// userJWTMaxAge is the longest life of a user JWT that the callout issues.
+	userJWTMaxAge = time.Hour
+	// dataSubjectPrefix is the start of the agent data subject; the tenant ID follows it.
+	dataSubjectPrefix = "cost.agent.v1.data."
+	// inboxSubjects is the reply subject space; JetStream publish acks come back on it.
+	inboxSubjects = "_INBOX.>"
+)
+
+// RunCallout answers authorization requests on nc until ctx is done.
+// It verifies the connect token with v and issues a user JWT in account COST, signed with issuer.
+func RunCallout(ctx context.Context, nc *nats.Conn, issuer nkeys.KeyPair, v identity.Verifier, log logr.Logger) error {
+	log = log.WithName("callout")
+	sub, err := nc.QueueSubscribe(calloutSubject, calloutQueue, func(m *nats.Msg) {
+		handleAuthRequest(ctx, m, issuer, v, log)
+	})
+	if err != nil {
+		return fmt.Errorf("subscribe %s: %w", calloutSubject, err)
+	}
+	<-ctx.Done()
+	if err := sub.Unsubscribe(); err != nil && !nc.IsClosed() {
+		return fmt.Errorf("unsubscribe %s: %w", calloutSubject, err)
+	}
+	return nil
+}
+
+// handleAuthRequest answers one authorization request. It never logs the token.
+func handleAuthRequest(ctx context.Context, m *nats.Msg, issuer nkeys.KeyPair, v identity.Verifier, log logr.Logger) {
+	req, err := jwt.DecodeAuthorizationRequestClaims(string(m.Data))
+	if err != nil {
+		// Without the user nkey and the server ID there is no valid answer. The login times out.
+		log.Error(err, "decode authorization request")
+		return
+	}
+	resp := jwt.NewAuthorizationResponseClaims(req.UserNkey)
+	resp.Audience = req.Server.ID
+
+	tenantID, err := v.Verify(ctx, req.ConnectOptions.Token)
+	if err == nil {
+		resp.Jwt, err = userJWT(req.UserNkey, tenantID, req.ConnectOptions.Token, issuer)
+	}
+	if err != nil {
+		log.Info("login rejected", "reason", err.Error())
+		resp.Error = "login rejected"
+	} else {
+		log.Info("login accepted", "tenantID", tenantID)
+	}
+
+	signed, err := resp.Encode(issuer)
+	if err != nil {
+		log.Error(err, "encode authorization response")
+		return
+	}
+	if err := m.Respond([]byte(signed)); err != nil {
+		log.Error(err, "send authorization response")
+	}
+}
+
+// userJWT returns a user JWT for tenantID in account COST, signed with issuer.
+// The JWT expires after userJWTMaxAge, or at the exp claim of token if that is earlier.
+func userJWT(userNkey, tenantID, token string, issuer nkeys.KeyPair) (string, error) {
+	uc := jwt.NewUserClaims(userNkey)
+	uc.Name = tenantID
+	uc.Audience = AccountCost
+	uc.Pub.Allow.Add(dataSubjectPrefix + tenantID + ".>")
+	uc.Sub.Allow.Add(inboxSubjects)
+	expires := time.Now().Add(userJWTMaxAge)
+	if exp, ok := identity.ExpiryFromToken(token); ok && exp.Before(expires) {
+		expires = exp
+	}
+	uc.Expires = expires.Unix()
+	signed, err := uc.Encode(issuer)
+	if err != nil {
+		return "", fmt.Errorf("encode user JWT: %w", err)
+	}
+	return signed, nil
+}
