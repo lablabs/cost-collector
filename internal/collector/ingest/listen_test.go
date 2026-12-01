@@ -26,6 +26,9 @@ func TestParseListenSpec(t *testing.T) {
 		{"tcp://:9090#x", "", "", "", true},
 		{"unix:///run//a.sock", "unix", "/run/a.sock", AuthNone, false},
 		{"unix:///run/../run/a.sock", "unix", "/run/a.sock", AuthNone, false},
+		{"unix:/run/a.sock", "", "", "", true},
+		{"unix:///", "", "", "", true},
+		{"tcp:9090", "", "", "", true},
 		{"tcp://:9090?foo=bar", "", "", "", true},
 	}
 	for _, tt := range tests {

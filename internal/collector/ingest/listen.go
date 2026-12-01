@@ -39,6 +39,10 @@ func ParseListenSpec(s string) (ListenSpec, error) {
 	if err != nil {
 		return ListenSpec{}, fmt.Errorf("invalid listen spec %q: %w", s, err)
 	}
+	if !strings.HasPrefix(s, "tcp://") && !strings.HasPrefix(s, "unix://") || u.Opaque != "" {
+		return ListenSpec{}, fmt.Errorf("invalid listen spec %q: use tcp://<host>:<port> or unix://<absolute path>", s)
+	}
+	// url.Parse drops an empty fragment ("x#"), so also look for the "#" itself.
 	if u.Fragment != "" || strings.Contains(s, "#") {
 		return ListenSpec{}, fmt.Errorf("invalid listen spec %q: a fragment is not allowed", s)
 	}
@@ -65,6 +69,9 @@ func ParseListenSpec(s string) (ListenSpec, error) {
 			return ListenSpec{}, fmt.Errorf("invalid listen spec %q: the socket path must be absolute", s)
 		}
 		spec.Address = path.Clean(u.Path)
+		if spec.Address == "/" {
+			return ListenSpec{}, fmt.Errorf("invalid listen spec %q: the socket path must name a file", s)
+		}
 	default:
 		return ListenSpec{}, fmt.Errorf("invalid listen spec %q: scheme must be tcp or unix", s)
 	}
