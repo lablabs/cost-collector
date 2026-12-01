@@ -63,11 +63,20 @@ description = "Check proto files for breaking changes against main"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-if [ -z "$(git ls-tree main proto/ 2>/dev/null)" ]; then
-  echo "main has no proto files yet; skip the breaking check"
+if git rev-parse --verify -q main >/dev/null; then
+  ref=main
+elif git rev-parse --verify -q origin/main >/dev/null; then
+  ref=origin/main
+else
+  echo "error: neither main nor origin/main exists; fetch the full history" >&2
+  exit 1
+fi
+tree="$(git ls-tree "$ref" proto/)"
+if [ -z "$tree" ]; then
+  echo "$ref has no proto files yet; skip the breaking check"
   exit 0
 fi
-buf breaking --against '.git#branch=main'
+buf breaking --against ".git#ref=$ref"
 """
 
 [tasks.tidy]
