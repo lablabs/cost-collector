@@ -156,7 +156,7 @@ collector:
       enabled: false
       # IngressClass name. Empty means the cluster default.
       className: ""
-      # Ingress annotations, for example nginx.ingress.kubernetes.io/backend-protocol: GRPC.
+      # Ingress annotations, for example traefik.ingress.kubernetes.io/router.tls: "true".
       annotations: {}
       # Host names. Each host routes path / to the gRPC port.
       hosts: []

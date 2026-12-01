@@ -48,7 +48,7 @@ Reflection and `grpc.health.v1` are open on every listener. The auth check appli
 | Key | Required | Meaning |
 |---|---|---|
 | `authorization` | On `auth=token` listeners | `Bearer <jwt>`. The JWT holds the claim `tenant_id`. |
-| `cost-cluster-id` | Yes | Cluster ID. It is the UID of the `kube-system` namespace. It must be a valid subject token. |
+| `cost-cluster-id` | Yes | Cluster ID. It is the UID of the `kube-system` namespace. It must not be empty. It must not contain `.`, `*`, `>` or whitespace. |
 | `cost-cluster-name` | No | Display name of the cluster. |
 
 Errors:
@@ -147,13 +147,13 @@ The Service port must have `appProtocol: kubernetes.io/h2c`. The gateway termina
 
 ### Envoy Gateway
 
-Envoy Gateway supports `GRPCRoute` (v1). Its docs show a `GRPCRoute` that attaches to a `Gateway` and test it with `grpcurl`.
+Envoy Gateway supports `GRPCRoute` (v1). Its docs (v1.10) show a `GRPCRoute` that attaches to a `Gateway` and test it with `grpcurl`.
 A stream can live longer than the Envoy default request timeout of 15 s. Set `requestTimeout` to `0s` in a `BackendTrafficPolicy` for the route, or the stream closes.
 Source: [Envoy Gateway v1.10, gRPC routing](https://gateway.envoyproxy.io/docs/tasks/traffic/grpc-routing/) (checked 2026-12-01).
 
 ### Traefik
 
-Traefik 3.7 ignores `appProtocol: kubernetes.io/h2c` on Ingress backends (found in our test).
+Traefik ignores `appProtocol: kubernetes.io/h2c` on Ingress backends (observed in our e2e test, Traefik chart 42.4.1, Traefik 3.7).
 Set the annotation `traefik.ingress.kubernetes.io/service.serversscheme: h2c` on the **Service**.
 The annotation applies to all ports of the Service.
 Source: [Traefik, Kubernetes Ingress reference](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/) (the page lists the annotation `service.serversscheme` with the example value `h2c`; page for v3.8, checked 2026-12-01).
@@ -172,7 +172,16 @@ collector:
           hosts: [cost.example.com]
 ```
 
-Put the Traefik annotation on the Service in your own overlay (or with `kubectl annotate`).
+Set the Traefik annotation on the Service with the chart value `collector.service.annotations`:
+
+```yaml
+collector:
+  service:
+    annotations:
+      traefik.ingress.kubernetes.io/service.serversscheme: h2c
+```
+
+The annotation applies to all ports of the Service. Traefik then also calls the `http` port with h2c.
 
 ### AWS Application Load Balancer
 
@@ -185,7 +194,7 @@ For the health check method, use `/grpc.health.v1.Health/Check`. It is open on t
 
 ### ingress-nginx
 
-The Kubernetes project retires Ingress NGINX in March 2026. After this date there are no releases, no bug fixes and no security fixes.
+The Kubernetes project retired Ingress NGINX in March 2026. As of this document, it gets no releases, no bug fixes and no security fixes.
 Do not use it for a new install. Use Gateway API (`GRPCRoute`) or another controller.
 Sources: [Kubernetes blog, 2025-11-11](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/) and [statement of 2026-01-29](https://kubernetes.io/blog/2026/01/29/ingress-nginx-statement/).
 
