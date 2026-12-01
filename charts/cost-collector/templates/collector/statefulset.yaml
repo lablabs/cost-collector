@@ -1,0 +1,81 @@
+{{- if and .Values.collector.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
+# Collector StatefulSet for remote-nats. Each pod runs one embedded NATS server
+# with JetStream. The pods form one NATS cluster over the headless Service.
+{{- $psc := deepCopy (.Values.collector.podSecurityContext | default dict) }}
+{{- if not (hasKey $psc "fsGroup") }}
+{{- $_ := set $psc "fsGroup" 65532 }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "cost-collector.collector.fullname" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
+spec:
+  serviceName: {{ include "cost-collector.collector.headlessName" . }}
+  replicas: {{ .Values.collector.replicaCount }}
+  # Start all pods at once. A NATS node waits for its peers, so ordered start blocks.
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "cost-collector.selectorLabels" (dict "ctx" . "component" "collector") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        # Restart the pods when the issuer seed changes.
+        checksum/issuer-seed: {{ printf "%s/%s" .Values.collector.nats.issuerSeed.value .Values.collector.nats.issuerSeed.existingSecret | sha256sum }}
+        {{- with .Values.collector.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 8 }}
+        {{- with .Values.collector.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "cost-collector.collector.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.collector.serviceAccount.automount }}
+      # Keep it greater than --shutdown-timeout, so the graceful shutdown can end.
+      terminationGracePeriodSeconds: {{ .Values.collector.nats.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml $psc | nindent 8 }}
+      containers:
+        {{- include "cost-collector.collector.container" . | nindent 8 }}
+      volumes:
+        - name: issuer-seed
+          secret:
+            secretName: {{ include "cost-collector.collector.issuerSecretName" . }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.collector.nats.issuerSeed.key }}
+                path: seed
+      {{- with .Values.collector.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.collector.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.collector.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "cost-collector.selectorLabels" (dict "ctx" . "component" "collector") | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.collector.nats.persistence.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.collector.nats.persistence.size }}
+{{- end }}

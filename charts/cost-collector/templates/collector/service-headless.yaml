@@ -1,0 +1,20 @@
+{{- if and .Values.collector.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
+# Headless Service for the NATS routes. Each pod gets a stable DNS name.
+# Not-ready pods are published, so the NATS nodes find each other before they are ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cost-collector.collector.headlessName" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "cost-collector.selectorLabels" (dict "ctx" . "component" "collector") | nindent 4 }}
+  ports:
+    - name: cluster
+      port: {{ .Values.collector.nats.clusterPort }}
+      targetPort: cluster
+      protocol: TCP
+{{- end }}

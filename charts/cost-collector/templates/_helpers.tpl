@@ -79,7 +79,39 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- define "cost-collector.mode" -}}
 {{- $mode := .Values.mode -}}
 {{- if eq $mode "remote-nats" }}
-{{- fail "mode remote-nats is added in part 2 (embedded NATS). Use local-grpc or remote-grpc." }}
+{{- if .Values.collector.enabled }}
+{{- if lt (int .Values.collector.replicaCount) 1 }}
+{{- fail "mode remote-nats needs collector.replicaCount >= 1." }}
+{{- end }}
+{{- $replicas := int (include "cost-collector.collector.natsStreamReplicas" .) }}
+{{- if not (has $replicas (list 1 3 5)) }}
+{{- fail (printf "collector.nats.streamReplicas=%d is not valid: use 1, 3 or 5." $replicas) }}
+{{- end }}
+{{- if gt $replicas (int .Values.collector.replicaCount) }}
+{{- fail (printf "collector.nats.streamReplicas=%d is larger than collector.replicaCount=%d." $replicas (int .Values.collector.replicaCount)) }}
+{{- end }}
+{{- if not (or .Values.collector.nats.issuerSeed.value .Values.collector.nats.issuerSeed.existingSecret) }}
+{{- fail "mode remote-nats with collector.enabled=true needs collector.nats.issuerSeed.value or collector.nats.issuerSeed.existingSecret (create a development seed with `cost-collector dev-issuer-seed`)." }}
+{{- end }}
+{{- if and .Values.collector.nats.websocket.ingress.enabled (not .Values.collector.nats.websocket.enabled) }}
+{{- fail "collector.nats.websocket.ingress needs collector.nats.websocket.enabled=true." }}
+{{- end }}
+{{- end }}
+{{- if .Values.agent.enabled }}
+{{- $url := .Values.agent.transport.natsUrl }}
+{{- if not $url }}
+{{- fail "mode remote-nats with agent.enabled=true needs agent.transport.natsUrl." }}
+{{- end }}
+{{- if not (or .Values.agent.token.value .Values.agent.token.existingSecret) }}
+{{- fail "mode remote-nats with agent.enabled=true needs agent.token.value or agent.token.existingSecret." }}
+{{- end }}
+{{- if .Values.agent.transport.tls }}
+{{- fail "agent.transport.tls is not used in mode remote-nats: use a tls:// or wss:// agent.transport.natsUrl." }}
+{{- end }}
+{{- if and .Values.agent.transport.caSecret.name (not (or (hasPrefix "tls://" $url) (hasPrefix "wss://" $url))) }}
+{{- fail "agent.transport.caSecret in mode remote-nats needs a tls:// or wss:// agent.transport.natsUrl." }}
+{{- end }}
+{{- end }}
 {{- else if eq $mode "local-grpc" }}
 {{- if not (and .Values.agent.enabled .Values.collector.enabled) }}
 {{- fail "mode local-grpc runs the agent and the collector in one pod: set agent.enabled=true and collector.enabled=true, or use mode remote-grpc." }}
@@ -107,6 +139,35 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- fail (printf "mode %q is not valid: use local-grpc, remote-grpc or remote-nats." $mode) }}
 {{- end }}
 {{- $mode -}}
+{{- end }}
+
+{{/* Replicas of the NATS ingest stream: the set value, or 3 when replicaCount >= 3, else 1. */}}
+{{- define "cost-collector.collector.natsStreamReplicas" -}}
+{{- if kindIs "invalid" .Values.collector.nats.streamReplicas }}
+{{- if ge (int .Values.collector.replicaCount) 3 }}3{{ else }}1{{ end }}
+{{- else }}
+{{- int .Values.collector.nats.streamReplicas }}
+{{- end }}
+{{- end }}
+
+{{/* Name of the headless Service for the NATS routes in remote-nats. */}}
+{{- define "cost-collector.collector.headlessName" -}}
+{{- printf "%s-headless" (include "cost-collector.collector.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Name of the Service for the NATS client, WebSocket and monitoring ports in remote-nats. */}}
+{{- define "cost-collector.collector.natsServiceName" -}}
+{{- printf "%s-nats" (include "cost-collector.collector.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Name of the Secret with the NATS callout issuer seed. */}}
+{{- define "cost-collector.collector.issuerSecretName" -}}
+{{- default (printf "%s-issuer" (include "cost-collector.collector.fullname" .)) .Values.collector.nats.issuerSeed.existingSecret }}
+{{- end }}
+
+{{/* Directory with the NATS callout issuer seed in remote-nats. */}}
+{{- define "cost-collector.collector.issuerDir" -}}
+/var/run/cost-collector/issuer
 {{- end }}
 
 {{/* Directory of the collector gRPC socket in local-grpc (a shared emptyDir). */}}
@@ -153,10 +214,18 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     - "--zap-devel={{ .Values.agent.log.devel }}"
     - "--zap-encoder={{ .Values.agent.log.encoder }}"
     - "--zap-log-level={{ .Values.agent.log.level }}"
+    {{- if eq $mode "remote-nats" }}
+    - "--transport=nats"
+    - "--nats-url={{ .Values.agent.transport.natsUrl }}"
+    - "--collector-token-file={{ include "cost-collector.agent.secretDir" . }}/token"
+    {{- if .Values.agent.transport.caSecret.name }}
+    - "--collector-ca-file={{ include "cost-collector.agent.secretDir" . }}/ca.crt"
+    {{- end }}
+    {{- else if eq $mode "local-grpc" }}
     - "--transport=grpc"
-    {{- if eq $mode "local-grpc" }}
     - "--collector-endpoint={{ include "cost-collector.local.grpcEndpoint" . }}"
     {{- else }}
+    - "--transport=grpc"
     - "--collector-endpoint={{ .Values.agent.transport.collectorEndpoint }}"
     - "--collector-tls={{ .Values.agent.transport.tls }}"
     - "--collector-token-file={{ include "cost-collector.agent.secretDir" . }}/token"
@@ -225,23 +294,67 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     - "--listen-address=:{{ .Values.collector.service.port }}"
     {{- if eq $mode "local-grpc" }}
     - "--grpc-listen={{ include "cost-collector.local.grpcEndpoint" . }}"
-    {{- else }}
+    {{- else if eq $mode "remote-grpc" }}
     - "--grpc-listen=tcp://:{{ .Values.collector.grpc.port }}"
+    {{- else }}
+    {{- $nats := .Values.collector.nats }}
+    - "--nats-enabled=true"
+    - "--nats-server-name=$(POD_NAME)"
+    - "--nats-client-listen=:{{ $nats.clientPort }}"
+    {{- if $nats.websocket.enabled }}
+    - "--nats-websocket-listen=:{{ $nats.websocket.port }}"
+    {{- end }}
+    - "--nats-cluster-name={{ $nats.clusterName }}"
+    {{- if gt (int .Values.collector.replicaCount) 1 }}
+    - "--nats-cluster-listen=:{{ $nats.clusterPort }}"
+    {{- $sts := include "cost-collector.collector.fullname" . }}
+    {{- $headless := include "cost-collector.collector.headlessName" . }}
+    {{- range $i := until (int .Values.collector.replicaCount) }}
+    - "--nats-routes=nats://{{ $sts }}-{{ $i }}.{{ $headless }}.{{ $.Release.Namespace }}.svc:{{ $nats.clusterPort }}"
+    {{- end }}
+    {{- end }}
+    - "--nats-store-dir=/data/nats"
+    - "--nats-stream-replicas={{ include "cost-collector.collector.natsStreamReplicas" . }}"
+    - "--nats-callout-issuer-seed-file={{ include "cost-collector.collector.issuerDir" . }}/seed"
+    - "--nats-monitor-listen=:{{ $nats.monitorPort }}"
     {{- end }}
     {{- range .Values.collector.extraArgs }}
     - {{ . | quote }}
     {{- end }}
-  {{- with .Values.collector.extraEnv }}
+  {{- if or (eq $mode "remote-nats") .Values.collector.extraEnv }}
   env:
+    {{- if eq $mode "remote-nats" }}
+    - name: POD_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
+    {{- end }}
+    {{- with .Values.collector.extraEnv }}
     {{- toYaml . | nindent 4 }}
+    {{- end }}
   {{- end }}
   ports:
     - name: http
       containerPort: {{ .Values.collector.service.port }}
       protocol: TCP
-    {{- if ne $mode "local-grpc" }}
+    {{- if eq $mode "remote-grpc" }}
     - name: grpc
       containerPort: {{ .Values.collector.grpc.port }}
+      protocol: TCP
+    {{- else if eq $mode "remote-nats" }}
+    - name: client
+      containerPort: {{ .Values.collector.nats.clientPort }}
+      protocol: TCP
+    {{- if .Values.collector.nats.websocket.enabled }}
+    - name: websocket
+      containerPort: {{ .Values.collector.nats.websocket.port }}
+      protocol: TCP
+    {{- end }}
+    - name: cluster
+      containerPort: {{ .Values.collector.nats.clusterPort }}
+      protocol: TCP
+    - name: monitor
+      containerPort: {{ .Values.collector.nats.monitorPort }}
       protocol: TCP
     {{- end }}
   livenessProbe:
@@ -262,6 +375,14 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
   volumeMounts:
     - name: socket
       mountPath: {{ include "cost-collector.local.socketDir" . }}
+  {{- else if eq $mode "remote-nats" }}
+  volumeMounts:
+    # Writable JetStream store. The root filesystem stays read-only.
+    - name: data
+      mountPath: /data
+    - name: issuer-seed
+      mountPath: {{ include "cost-collector.collector.issuerDir" . }}
+      readOnly: true
   {{- end }}
   {{- with .Values.collector.securityContext }}
   securityContext:
@@ -275,10 +396,11 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 
 {{/*
 Ingress to one port of the collector Service.
-Call with (dict "ctx" . "name" <name> "ingress" <ingress values> "portName" "http|grpc").
+Call with (dict "ctx" . "name" <name> "ingress" <ingress values> "portName" "http|grpc|websocket").
+The optional key "service" selects another Service than the collector Service.
 */}}
 {{- define "cost-collector.collector.ingress" -}}
-{{- $svc := include "cost-collector.collector.fullname" .ctx -}}
+{{- $svc := .service | default (include "cost-collector.collector.fullname" .ctx) -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

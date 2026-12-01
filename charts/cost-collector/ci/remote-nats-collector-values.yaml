@@ -1,0 +1,11 @@
+# Central collector install with embedded NATS. Three collector pods form one
+# NATS cluster with JetStream. Agents connect to the NATS client Service.
+mode: remote-nats
+agent:
+  enabled: false
+collector:
+  replicaCount: 3
+  nats:
+    issuerSeed:
+      # Development seed from `cost-collector dev-issuer-seed`. Do not use it in production.
+      value: SAAGEYMT5WL3OOQBOPFKFAD3CFDXQUNNRCPRQAWA7J5Z24VKQHCAWXEWJE

@@ -1,0 +1,14 @@
+{{- if and .Values.collector.enabled .Values.collector.pdb.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
+# Allow at most one voluntary disruption, so the NATS cluster keeps its quorum.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "cost-collector.collector.fullname" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "cost-collector.selectorLabels" (dict "ctx" . "component" "collector") | nindent 6 }}
+{{- end }}

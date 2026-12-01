@@ -1,0 +1,11 @@
+# Customer cluster install. The agent sends data to a remote collector over NATS.
+mode: remote-nats
+collector:
+  enabled: false
+agent:
+  transport:
+    # NATS client Service of the collector install in namespace cost-collector-central.
+    natsUrl: nats://cost-collector-collector-nats.cost-collector-central:4222
+  token:
+    # Unsigned development token from `cost-collector dev-token --tenant-id ci`.
+    value: eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ0ZW5hbnRfaWQiOiJjaSJ9.

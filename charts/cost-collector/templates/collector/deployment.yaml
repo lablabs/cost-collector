@@ -1,5 +1,6 @@
-{{- if and .Values.collector.enabled (ne (include "cost-collector.mode" .) "local-grpc") }}
-# Collector Deployment for remote-grpc. local-grpc runs the collector in the local pod.
+{{- if and .Values.collector.enabled (eq (include "cost-collector.mode" .) "remote-grpc") }}
+# Collector Deployment for remote-grpc. local-grpc runs the collector in the local
+# pod. remote-nats runs the collector in a StatefulSet.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

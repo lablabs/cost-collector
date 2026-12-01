@@ -1,5 +1,5 @@
 {{- if and .Values.agent.enabled (ne (include "cost-collector.mode" .) "local-grpc") }}
-# Agent Deployment for remote-grpc. local-grpc runs the agent in the local pod.
+# Agent Deployment for remote-grpc and remote-nats. local-grpc runs the agent in the local pod.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

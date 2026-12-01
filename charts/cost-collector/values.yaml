@@ -4,7 +4,8 @@
 #   agent     - watches Pods and Nodes and logs a record for each change.
 #               For now it sends example messages to the collector, not the
 #               inventory. Install it in every customer cluster.
-#   collector - receives the agent data over gRPC and serves health endpoints.
+#   collector - receives the agent data over gRPC or NATS and serves health
+#               endpoints.
 #
 # `mode` selects the topology:
 #   local-grpc  - one Deployment, one pod with both containers. The agent sends
@@ -16,7 +17,10 @@
 #   remote-grpc - separate Deployments. Install the collector once, centrally
 #                 (agent.enabled=false), and the agent in each customer cluster
 #                 (collector.enabled=false). The agent uses a token.
-#   remote-nats - added in part 2. The chart fails with this mode now.
+#   remote-nats - separate installs as in remote-grpc. The collector is a
+#                 StatefulSet. Each pod runs one embedded NATS server with
+#                 JetStream, and the pods form one NATS cluster. The agent
+#                 sends over NATS with a token.
 
 # Topology of the install: local-grpc, remote-grpc or remote-nats.
 mode: local-grpc
@@ -41,7 +45,7 @@ imagePullSecrets: []
 agent:
   enabled: true
   leaderElection: true
-  # Number of agent pods (remote-grpc only). local-grpc always runs 1 replica.
+  # Number of agent pods (remote-grpc and remote-nats). local-grpc always runs 1 replica.
   replicaCount: 1
 
   log:
@@ -65,16 +69,20 @@ agent:
   transport:
     # gRPC target of the collector (remote-grpc only), for example dns:///cost.example.com:443.
     collectorEndpoint: ""
-    # Use TLS for the collector connection (remote-grpc only).
+    # Use TLS for the collector connection (remote-grpc only). In remote-nats, use a tls:// or wss:// natsUrl.
     tls: false
-    # Secret with a CA bundle that verifies the collector certificate (requires tls). Empty name means the system CAs.
+    # NATS URL of the collector (remote-nats only), for example
+    # nats://cost-collector-collector-nats.cost:4222 or wss://nats.example.com:443.
+    natsUrl: ""
+    # Secret with a CA bundle that verifies the collector certificate. It needs
+    # tls (remote-grpc) or a tls:// or wss:// natsUrl (remote-nats). Empty name means the system CAs.
     caSecret:
       name: ""
       key: ca.crt
     # Time between two sends of the example messages.
     sendInterval: 30s
 
-  # JWT for the collector (remote-grpc only). It holds the claim tenant_id.
+  # JWT for the collector (remote-grpc and remote-nats). It holds the claim tenant_id.
   token:
     # Token value. The chart creates a Secret from it when existingSecret is empty.
     value: ""
@@ -121,7 +129,9 @@ agent:
 
 collector:
   enabled: true
-  # Number of collector pods (remote-grpc only). local-grpc always runs 1 replica.
+  # Number of collector pods (remote-grpc and remote-nats). local-grpc always
+  # runs 1 replica. In remote-nats each pod is one NATS node. Use an odd number
+  # (1, 3 or 5): an even number gives no extra fault tolerance.
   replicaCount: 1
 
   log:
@@ -175,6 +185,65 @@ collector:
       # Host names of the route.
       hostnames: []
 
+  # Embedded NATS server (remote-nats only).
+  nats:
+    # Container and Service port of the NATS client listener (token auth).
+    clientPort: 4222
+    # Container port of the NATS route listener. Only collector pods connect to it.
+    clusterPort: 6222
+    # Container and Service port of the NATS HTTP monitoring (/varz, /jsz).
+    monitorPort: 8222
+    # NATS cluster name.
+    clusterName: cost
+    # Replicas of the ingest stream: 1, 3 or 5, not larger than replicaCount.
+    # null means 3 when replicaCount >= 3, else 1.
+    streamReplicas: null
+    # Pod termination grace period. Keep it greater than --shutdown-timeout (default 15s).
+    terminationGracePeriodSeconds: 30
+    # Service for the NATS client, WebSocket and monitoring ports.
+    service:
+      type: ClusterIP
+      annotations: {}
+    websocket:
+      # Open the plaintext NATS WebSocket listener. TLS ends at the Ingress.
+      enabled: true
+      # Container and Service port of the WebSocket listener.
+      port: 8443
+      # Optional Ingress for the WebSocket port. Agents connect with wss://<host>:443.
+      ingress:
+        # Create the Ingress. It needs websocket.enabled=true.
+        enabled: false
+        # IngressClass name. Empty means the cluster default.
+        className: ""
+        # Ingress annotations.
+        annotations: {}
+        # Host names. Each host routes path / to the WebSocket port.
+        hosts: []
+        # TLS settings, for example [{secretName: nats-tls, hosts: [nats.example.com]}].
+        tls: []
+    # Account NKey seed that signs the auth callout answers. Required.
+    # Create a development seed with `cost-collector dev-issuer-seed`.
+    issuerSeed:
+      # Seed value. The chart creates a Secret from it when existingSecret is empty.
+      value: ""
+      # Name of an existing Secret with the seed. It replaces value.
+      existingSecret: ""
+      # Key of the seed in the Secret.
+      key: seed
+    # Persistent volume of each pod for the JetStream store (mounted at /data).
+    persistence:
+      size: 1Gi
+      # StorageClass name. Empty means the cluster default.
+      storageClassName: ""
+    # Optional NetworkPolicy. It allows the route port only from collector pods.
+    # All other collector ports stay open.
+    networkPolicy:
+      enabled: false
+
+  # PodDisruptionBudget for the collector StatefulSet (remote-nats only), maxUnavailable 1.
+  pdb:
+    enabled: true
+
   serviceAccount:
     create: true
     automount: false
@@ -185,6 +254,8 @@ collector:
   extraEnv: []
   podAnnotations: {}
   podLabels: {}
+  # In remote-nats the StatefulSet adds fsGroup 65532 (the image user) when
+  # podSecurityContext has no fsGroup, so the pod can write to /data.
   podSecurityContext:
     runAsNonRoot: true
     seccompProfile:

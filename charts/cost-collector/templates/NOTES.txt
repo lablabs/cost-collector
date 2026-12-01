@@ -9,6 +9,21 @@ cost-collector health check:
 
 cost-collector gRPC (token auth): svc/{{ include "cost-collector.collector.fullname" . }} port {{ .Values.collector.grpc.port }}
 {{- end }}
+{{- if eq $mode "remote-nats" }}
+
+cost-collector NATS (token auth): svc/{{ include "cost-collector.collector.natsServiceName" . }} port {{ .Values.collector.nats.clientPort }} (nats://)
+{{- if .Values.collector.nats.websocket.enabled }}
+  WebSocket: port {{ .Values.collector.nats.websocket.port }} (plaintext; end TLS at an Ingress)
+{{- end }}
+  Agent URL in this cluster: nats://{{ include "cost-collector.collector.natsServiceName" . }}.{{ .Release.Namespace }}:{{ .Values.collector.nats.clientPort }}
+  NATS cluster: {{ .Values.collector.replicaCount }} nodes, ingest stream replicas {{ include "cost-collector.collector.natsStreamReplicas" . }}
+{{- if eq (mod (int .Values.collector.replicaCount) 2) 0 }}
+
+WARNING: collector.replicaCount={{ .Values.collector.replicaCount }} is even. It works, but it gives no
+extra fault tolerance: {{ .Values.collector.replicaCount }} nodes tolerate the same number of failures as {{ sub (int .Values.collector.replicaCount) 1 }}.
+Use an odd number (1, 3 or 5).
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if .Values.agent.enabled }}
 

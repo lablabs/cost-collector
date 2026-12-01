@@ -1,0 +1,34 @@
+{{- if and .Values.collector.enabled .Values.collector.nats.networkPolicy.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
+# Allow the NATS route port only from collector pods. All other ports stay open.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "cost-collector.collector.fullname" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cost-collector.selectorLabels" (dict "ctx" . "component" "collector") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "cost-collector.selectorLabels" (dict "ctx" . "component" "collector") | nindent 14 }}
+      ports:
+        - port: cluster
+          protocol: TCP
+    - ports:
+        - port: http
+          protocol: TCP
+        - port: client
+          protocol: TCP
+        {{- if .Values.collector.nats.websocket.enabled }}
+        - port: websocket
+          protocol: TCP
+        {{- end }}
+        - port: monitor
+          protocol: TCP
+{{- end }}

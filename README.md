@@ -7,7 +7,7 @@ Kubernetes cost inventory for the Lablabs platform.
 
 Both binaries ship in one image, `ghcr.io/lablabs/cost-collector`, and one Helm chart, `oci://ghcr.io/lablabs/cost-collector/cost-collector`.
 
-> **Status: first step.** The agent logs a record for each Pod and Node change that is relevant for cost (added, updated, removed). It sends example messages to the collector over gRPC. The collector serves `/healthz` and `/readyz` and accepts the gRPC stream.
+> **Status: first step.** The agent logs a record for each Pod and Node change that is relevant for cost (added, updated, removed). It sends example messages to the collector over gRPC or NATS. The collector serves `/healthz` and `/readyz` and accepts the gRPC stream or runs an embedded NATS server.
 
 ## Install in a cluster
 
@@ -45,7 +45,29 @@ Read the agent records in mode `local-grpc`:
 kubectl -n cost-collector logs -f -l app.kubernetes.io/component=local -c cost-agent
 ```
 
-In mode `remote-grpc`, use the label `app.kubernetes.io/component=agent`.
+Install the collector centrally with embedded NATS (mode `remote-nats`, three NATS nodes):
+
+```bash
+helm upgrade --install cost-collector oci://ghcr.io/lablabs/cost-collector/cost-collector \
+  --namespace cost-collector --create-namespace \
+  --set mode=remote-nats \
+  --set agent.enabled=false \
+  --set collector.replicaCount=3 \
+  --set collector.nats.issuerSeed.existingSecret=cost-collector-issuer
+```
+
+Install the agent in a customer cluster (mode `remote-nats`):
+
+```bash
+helm upgrade --install cost-agent oci://ghcr.io/lablabs/cost-collector/cost-collector \
+  --namespace cost-agent --create-namespace \
+  --set mode=remote-nats \
+  --set collector.enabled=false \
+  --set agent.transport.natsUrl=wss://nats.example.com:443 \
+  --set agent.token.existingSecret=cost-agent-token
+```
+
+In modes `remote-grpc` and `remote-nats`, use the label `app.kubernetes.io/component=agent`.
 
 Each record is one JSON log line:
 
@@ -61,13 +83,17 @@ The Helm value `mode` selects the topology. `agent.enabled` and `collector.enabl
 |---|---|---|---|
 | `local-grpc` (default) | Container in the collector pod. One Deployment, two containers. | Same pod. | `unix:///run/cost/grpc.sock` on a shared `emptyDir`. No auth. |
 | `remote-grpc` | Deployment. Agent install: `collector.enabled=false`. | Deployment. Collector install: `agent.enabled=false`. Service port `grpc` (h2c). Optional Ingress and optional Gateway API `GRPCRoute`. | `agent.transport.collectorEndpoint`. Token from a Secret. |
-| `remote-nats` | Not available yet. It comes in part 2. | | |
+| `remote-nats` | Deployment. Agent install: `collector.enabled=false`. | StatefulSet with a persistent volume per pod. Each pod is one embedded NATS node with JetStream. Collector install: `agent.enabled=false`. Headless Service (port `cluster`) for the routes. Service `<fullname>-collector-nats` with ports `client`, `websocket` and `monitor`. Optional Ingress for the WebSocket port. PodDisruptionBudget. | `agent.transport.natsUrl`. Token from a Secret. |
 
 Rules:
 
 - In `local-grpc`, both components must be enabled. The chart fails otherwise.
 - In `local-grpc`, the pod uses the agent ServiceAccount. Pod-level settings (security context, `nodeSelector`, `tolerations`, `affinity`) come from the `collector` values. `collector.service.port`, `agent.health.port` and `agent.metrics.port` must differ.
 - In `remote-grpc`, an enabled agent needs `agent.transport.collectorEndpoint` and a token (`agent.token.value` or `agent.token.existingSecret`). The chart mounts the token at `/var/run/cost-agent/token`.
+- In `remote-nats`, an enabled agent needs `agent.transport.natsUrl` and a token. A `tls://` or `wss://` URL enables TLS. `agent.transport.tls` is not used.
+- In `remote-nats`, an enabled collector needs the callout issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). All pods use the same seed.
+- In `remote-nats`, the chart computes one `--nats-routes` for each pod from `collector.replicaCount` and the headless Service. With one pod, the chart sets no routes. `collector.nats.streamReplicas` must be 1, 3 or 5 and not larger than `collector.replicaCount`.
+- In `remote-nats`, an even `collector.replicaCount` works, but it gives no extra fault tolerance. The install notes print a warning.
 - The collector HTTP server has a Service in every mode and an optional Ingress (`collector.http.ingress`).
 - `charts/cost-collector/ci/` has one values file for each install. `mise run helm:template` renders each file into `build/helm/<name>.yaml`.
 
@@ -78,6 +104,17 @@ cost-collector dev-token --tenant-id <tenant>
 ```
 
 The token has no signature. Use it only for development.
+
+Create a development issuer seed for `remote-nats` and store it in a Secret:
+
+```bash
+kubectl -n cost-collector create secret generic cost-collector-issuer \
+  --from-literal=seed="$(cost-collector dev-issuer-seed)"
+```
+
+## Upgrade to 0.3.0
+
+Chart 0.3.0 adds the mode `remote-nats`. The modes `local-grpc` and `remote-grpc` render the same objects as in 0.2.0. Only the chart version label changes.
 
 ## Upgrade from 0.1.x
 
@@ -93,7 +130,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 
 | Value | Default | Description |
 |---|---|---|
-| `mode` | `local-grpc` | Topology: `local-grpc`, `remote-grpc` or `remote-nats` (part 2). See [Deployment modes](#deployment-modes). |
+| `mode` | `local-grpc` | Topology: `local-grpc`, `remote-grpc` or `remote-nats`. See [Deployment modes](#deployment-modes). |
 | `agent.enabled` | `true` | Deploy cost-agent. |
 | `agent.leaderElection` | `true` | Enable leader election. |
 | `agent.log.level` | `info` | `debug`, `info`, `error`, or an integer. |
@@ -101,22 +138,42 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `agent.metrics.port` | `8082` | Prometheus metrics port of the agent. |
 | `agent.clusterName` | `""` | Display name of the cluster (`--cluster-name`). |
 | `agent.transport.collectorEndpoint` | `""` | gRPC target of the collector (`remote-grpc`), for example `dns:///cost.example.com:443`. |
-| `agent.transport.tls` | `false` | Use TLS for the collector connection (`remote-grpc`). |
-| `agent.transport.caSecret.name` | `""` | Secret with a CA bundle for the collector certificate. Needs `agent.transport.tls=true`. |
+| `agent.transport.tls` | `false` | Use TLS for the collector connection (`remote-grpc`). In `remote-nats`, use a `tls://` or `wss://` `natsUrl`. |
+| `agent.transport.natsUrl` | `""` | NATS URL of the collector (`remote-nats`), for example `nats://cost-collector-collector-nats.cost:4222` or `wss://nats.example.com:443`. |
+| `agent.transport.caSecret.name` | `""` | Secret with a CA bundle for the collector certificate. Needs `agent.transport.tls=true` (`remote-grpc`) or a `tls://` or `wss://` `natsUrl` (`remote-nats`). |
 | `agent.transport.caSecret.key` | `ca.crt` | Key of the CA bundle in the Secret. |
 | `agent.transport.sendInterval` | `30s` | Time between two sends to the collector. For now the agent sends example messages. |
-| `agent.token.value` | `""` | JWT for the collector (`remote-grpc`). The chart creates a Secret from it. |
+| `agent.token.value` | `""` | JWT for the collector (`remote-grpc`, `remote-nats`). The chart creates a Secret from it. |
 | `agent.token.existingSecret` | `""` | Existing Secret with the JWT. It replaces `agent.token.value`. |
 | `agent.token.key` | `token` | Key of the JWT in the Secret. |
 | `agent.hostAliases` | `[]` | Extra `/etc/hosts` entries of the agent pod (the local pod in `local-grpc`). Use it when DNS cannot resolve the collector host. |
 | `collector.enabled` | `true` | Deploy cost-collector. |
-| `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`). `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
+| `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`, `remote-nats`). In `remote-nats` each pod is one NATS node: use 1, 3 or 5. `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
 | `collector.service.port` | `8080` | Port of the HTTP server. |
 | `collector.log.level` | `info` | `debug`, `info`, `warn`, `error`. |
 | `collector.http.ingress.*` | disabled | Optional Ingress for the HTTP server: `enabled`, `className`, `annotations`, `hosts`, `tls`. |
 | `collector.grpc.port` | `9090` | Port of the gRPC listener with token auth (`remote-grpc`). |
 | `collector.grpc.ingress.*` | disabled | Optional Ingress for the gRPC port (`remote-grpc`). Same keys as `collector.http.ingress`. Most controllers need an annotation for gRPC backends. For Traefik, set the Service annotation `traefik.ingress.kubernetes.io/service.serversscheme: h2c` in `collector.service.annotations`. This annotation applies to all ports of the collector Service, so an HTTP Ingress through Traefik on the same Service does not work. |
 | `collector.grpc.grpcRoute.*` | disabled | Optional Gateway API `GRPCRoute` (`gateway.networking.k8s.io/v1`) for the gRPC port (`remote-grpc`): `enabled`, `parentRefs`, `hostnames`. |
+| `collector.nats.clientPort` | `4222` | Port of the NATS client listener (`remote-nats`). |
+| `collector.nats.clusterPort` | `6222` | Port of the NATS route listener (`remote-nats`). |
+| `collector.nats.monitorPort` | `8222` | Port of the NATS HTTP monitoring (`/varz`, `/jsz`) (`remote-nats`). |
+| `collector.nats.clusterName` | `cost` | NATS cluster name (`remote-nats`). |
+| `collector.nats.streamReplicas` | `null` | Replicas of the ingest stream: 1, 3 or 5, not larger than `collector.replicaCount`. `null` means 3 when `collector.replicaCount` is 3 or more, else 1. |
+| `collector.nats.terminationGracePeriodSeconds` | `30` | Pod termination grace period of the StatefulSet. Keep it greater than `--shutdown-timeout`. |
+| `collector.nats.service.type` | `ClusterIP` | Type of the NATS Service (ports `client`, `websocket`, `monitor`). |
+| `collector.nats.service.annotations` | `{}` | Annotations of the NATS Service. |
+| `collector.nats.websocket.enabled` | `true` | Open the plaintext NATS WebSocket listener. End TLS at an Ingress. |
+| `collector.nats.websocket.port` | `8443` | Port of the WebSocket listener. |
+| `collector.nats.websocket.ingress.*` | disabled | Optional Ingress for the WebSocket port. Same keys as `collector.http.ingress`. Needs `collector.nats.websocket.enabled=true`. |
+| `collector.nats.issuerSeed.value` | `""` | Account NKey seed that signs the callout answers. The chart creates a Secret from it. Create a development seed with `cost-collector dev-issuer-seed`. |
+| `collector.nats.issuerSeed.existingSecret` | `""` | Existing Secret with the seed. It replaces `collector.nats.issuerSeed.value`. |
+| `collector.nats.issuerSeed.key` | `seed` | Key of the seed in the Secret. |
+| `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`). |
+| `collector.nats.persistence.storageClassName` | `""` | StorageClass of the volume. Empty means the cluster default. |
+| `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route port only from collector pods. Other ports stay open. |
+| `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-nats`). |
+| `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
 | `image.fullNameOverride` | `""` | Full image reference, for example for a private registry. |
 
 See [`charts/cost-collector/values.yaml`](charts/cost-collector/values.yaml) for all values.
@@ -193,7 +250,7 @@ Env prefix: `COST_COLLECTOR_`.
 
 The agent keeps its gRPC stream open. So at shutdown the collector waits for open streams up to `--shutdown-timeout` (default `15s`). Then it closes them.
 The pod `terminationGracePeriodSeconds` must be greater than `--shutdown-timeout`, or Kubernetes kills the collector before the graceful shutdown ends.
-The chart uses the Kubernetes default of `30s`. If you set a longer `--shutdown-timeout` in `collector.extraArgs`, keep it below `30s`.
+The chart uses the Kubernetes default of `30s`. If you set a longer `--shutdown-timeout` in `collector.extraArgs`, keep it below `30s`. In `remote-nats`, set `collector.nats.terminationGracePeriodSeconds` instead.
 
 ## Development
 

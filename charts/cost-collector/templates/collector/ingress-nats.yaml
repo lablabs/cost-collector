@@ -1,0 +1,3 @@
+{{- if and .Values.collector.enabled .Values.collector.nats.websocket.ingress.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
+{{- include "cost-collector.collector.ingress" (dict "ctx" . "name" (printf "%s-nats" (include "cost-collector.collector.fullname" .)) "ingress" .Values.collector.nats.websocket.ingress "portName" "websocket" "service" (include "cost-collector.collector.natsServiceName" .)) }}
+{{- end }}
