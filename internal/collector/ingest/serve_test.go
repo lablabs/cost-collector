@@ -50,11 +50,58 @@ func sendOne(ctx context.Context, conn *grpc.ClientConn) (*costv1.SendResponse, 
 	return stream.CloseAndRecv()
 }
 
-func TestServeUnixSocket(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "ingest.sock")
-	if err := os.WriteFile(sock, []byte("stale"), 0o600); err != nil {
+// staleSocket leaves a socket file at path with no process that listens on it.
+func staleSocket(t *testing.T, path string) {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	if err != nil {
 		t.Fatal(err)
 	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(path); err != nil || fi.Mode().Type() != os.ModeSocket {
+		t.Fatalf("stale socket not left: %v, %v", fi, err)
+	}
+}
+
+// shortTempDir returns a temporary directory with a short path.
+// A unix socket path must be short (104 bytes on macOS); t.TempDir() can be longer.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ingest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func TestServeRefusesNonSocketFile(t *testing.T) {
+	path := filepath.Join(shortTempDir(t), "ingest.sock")
+	if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ParseListenSpec("unix://" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The timeout stops Serve if it starts to listen by mistake.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err = Serve(ctx, testLogger(), []ListenSpec{spec}, nil, time.Second)
+	if err == nil || !strings.Contains(err.Error(), "not a socket") {
+		t.Fatalf("Serve = %v, want an error that contains \"not a socket\"", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "data" {
+		t.Fatalf("file changed: %q, %v", b, err)
+	}
+}
+
+func TestServeUnixSocket(t *testing.T) {
+	sock := filepath.Join(shortTempDir(t), "ingest.sock")
+	staleSocket(t, sock)
 	spec, err := ParseListenSpec("unix://" + sock)
 	if err != nil {
 		t.Fatal(err)

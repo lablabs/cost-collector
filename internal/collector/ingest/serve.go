@@ -49,7 +49,7 @@ func Serve(ctx context.Context, log logr.Logger, specs []ListenSpec, v identity.
 	return ServeListeners(ctx, log, ls, v, stopTimeout)
 }
 
-// listen opens the listener of one spec. A unix socket gets mode 0660 and replaces a stale file.
+// listen opens the listener of one spec. A unix socket gets mode 0660 and replaces a stale socket.
 func listen(spec ListenSpec) (net.Listener, error) {
 	if spec.Network != "unix" {
 		l, err := net.Listen(spec.Network, spec.Address)
@@ -58,8 +58,8 @@ func listen(spec ListenSpec) (net.Listener, error) {
 		}
 		return l, nil
 	}
-	if err := os.Remove(spec.Address); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("listen %s: remove stale socket: %w", spec.Raw, err)
+	if err := removeStaleSocket(spec.Address); err != nil {
+		return nil, fmt.Errorf("listen %s: %w", spec.Raw, err)
 	}
 	l, err := net.Listen("unix", spec.Address)
 	if err != nil {
@@ -70,6 +70,25 @@ func listen(spec ListenSpec) (net.Listener, error) {
 		return nil, fmt.Errorf("listen %s: chmod socket: %w", spec.Raw, err)
 	}
 	return l, nil
+}
+
+// removeStaleSocket removes the socket file at path. It does nothing if no file exists.
+// It returns an error and keeps the file if the file is not a socket.
+func removeStaleSocket(path string) error {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check stale socket: %w", err)
+	}
+	if fi.Mode().Type() != os.ModeSocket {
+		return fmt.Errorf("%s exists and is not a socket (mode %s); remove it or use another path", path, fi.Mode())
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove stale socket: %w", err)
+	}
+	return nil
 }
 
 // closeListener closes a listener and removes the file of a unix socket.
