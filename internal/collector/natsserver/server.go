@@ -3,17 +3,21 @@ package natsserver
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
@@ -30,8 +34,18 @@ const (
 
 	userCallout   = "callout"
 	userCollector = "collector"
+	userRoute     = "route"
+
+	// routePasswordContext is the HMAC message that derives the route password from the issuer seed.
+	routePasswordContext = "cost-collector-route"
+
+	// accountsConfig declares the accounts in config syntax, because only the config parser
+	// can enable JetStream for a config-mode account before the server starts.
+	accountsConfig = "accounts { " + AccountSystem + ": {}, " + AccountAuth + ": {}, " +
+		AccountCost + ": { jetstream: enabled } }"
 
 	readyTimeout = 10 * time.Second
+	readyPoll    = 50 * time.Millisecond
 )
 
 // Config holds the settings of the embedded NATS server.
@@ -74,6 +88,7 @@ func ParseIssuerSeed(b []byte) (nkeys.KeyPair, error) {
 }
 
 // Start starts the embedded server and waits until it accepts connections.
+// It returns at once with the first fatal server error, if there is one.
 func Start(cfg Config, log logr.Logger) (*Embedded, error) {
 	opts, passwords, issuerPub, err := buildOptions(cfg)
 	if err != nil {
@@ -84,22 +99,23 @@ func Start(cfg Config, log logr.Logger) (*Embedded, error) {
 		return nil, fmt.Errorf("create NATS server: %w", err)
 	}
 	log = log.WithName("nats")
-	srv.SetLogger(&logAdapter{log: log}, log.V(1).Enabled(), log.V(2).Enabled())
+	logger := &logAdapter{log: log, fatal: make(chan string, 1)}
+	srv.SetLogger(logger, log.V(1).Enabled(), log.V(2).Enabled())
 
 	e := &Embedded{srv: srv, issuerPub: issuerPub, passwords: passwords}
 	srv.Start()
-	if !srv.ReadyForConnections(readyTimeout) {
-		e.Shutdown()
-		return nil, fmt.Errorf("NATS server not ready after %s", readyTimeout)
-	}
-	// Options cannot enable JetStream for a config-mode account, so enable it after the start.
-	acc, err := srv.LookupAccount(AccountCost)
-	if err == nil {
-		err = acc.EnableJetStream(nil, nil)
-	}
-	if err != nil {
-		e.Shutdown()
-		return nil, fmt.Errorf("enable JetStream in account %s: %w", AccountCost, err)
+	deadline := time.Now().Add(readyTimeout)
+	for !srv.ReadyForConnections(readyPoll) {
+		select {
+		case msg := <-logger.fatal:
+			e.Shutdown()
+			return nil, fmt.Errorf("NATS server failed: %s", msg)
+		default:
+		}
+		if time.Now().After(deadline) {
+			e.Shutdown()
+			return nil, fmt.Errorf("NATS server not ready after %s", readyTimeout)
+		}
 	}
 	return e, nil
 }
@@ -151,9 +167,14 @@ func buildOptions(cfg Config) (*server.Options, map[string]string, string, error
 		return nil, nil, "", fmt.Errorf("issuer public key: %w", err)
 	}
 
-	sysAcc := server.NewAccount(AccountSystem)
-	authAcc := server.NewAccount(AccountAuth)
-	costAcc := server.NewAccount(AccountCost)
+	opts := &server.Options{}
+	if err := opts.ProcessConfigString(accountsConfig); err != nil {
+		return nil, nil, "", fmt.Errorf("accounts config: %w", err)
+	}
+	accounts := map[string]*server.Account{}
+	for _, a := range opts.Accounts {
+		accounts[a.Name] = a
+	}
 
 	passwords := map[string]string{}
 	for _, u := range []string{userCallout, userCollector} {
@@ -162,25 +183,26 @@ func buildOptions(cfg Config) (*server.Options, map[string]string, string, error
 		}
 	}
 
-	opts := &server.Options{
-		ServerName:    cfg.ServerName,
-		NoSigs:        true,
-		JetStream:     true,
-		StoreDir:      cfg.StoreDir,
-		Accounts:      []*server.Account{sysAcc, authAcc, costAcc},
-		SystemAccount: AccountSystem,
-		// The server accepts a bypass user in another account than the callout account:
-		// it checks only the user name against AuthUsers. So collector lives in COST and
-		// needs no export/import (TestStartSingleNode connects it with no callout service).
-		Users: []*server.User{
-			{Username: userCallout, Password: passwords[userCallout], Account: authAcc},
-			{Username: userCollector, Password: passwords[userCollector], Account: costAcc},
-		},
-		AuthCallout: &server.AuthCallout{
-			Issuer:    issuerPub,
-			Account:   AccountAuth,
-			AuthUsers: []string{userCallout, userCollector},
-		},
+	opts.ServerName = cfg.ServerName
+	opts.NoSigs = true
+	opts.JetStream = true
+	opts.StoreDir = cfg.StoreDir
+	opts.SystemAccount = AccountSystem
+	// The server accepts a bypass user in another account than the callout account:
+	// it checks only the user name against AuthUsers. So collector lives in COST and
+	// needs no export/import (TestStartSingleNode connects it with no callout service).
+	// Both users accept only in-process connections, not TCP or WebSocket.
+	inProcess := map[string]struct{}{jwt.ConnectionTypeInProcess: {}}
+	opts.Users = []*server.User{
+		{Username: userCallout, Password: passwords[userCallout], Account: accounts[AccountAuth],
+			AllowedConnectionTypes: inProcess},
+		{Username: userCollector, Password: passwords[userCollector], Account: accounts[AccountCost],
+			AllowedConnectionTypes: inProcess},
+	}
+	opts.AuthCallout = &server.AuthCallout{
+		Issuer:    issuerPub,
+		Account:   AccountAuth,
+		AuthUsers: []string{userCallout, userCollector},
 	}
 
 	if opts.Host, opts.Port, err = splitListen(cfg.ClientListen); err != nil {
@@ -198,18 +220,55 @@ func buildOptions(cfg Config) (*server.Options, map[string]string, string, error
 		}
 	}
 	if cfg.ClusterListen != "" {
-		opts.Cluster.Name = cfg.ClusterName
-		if opts.Cluster.Host, opts.Cluster.Port, err = splitListen(cfg.ClusterListen); err != nil {
-			return nil, nil, "", fmt.Errorf("cluster listen: %w", err)
-		}
-		if len(cfg.Routes) > 0 {
-			opts.Routes = server.RoutesFromStr(strings.Join(cfg.Routes, ","))
-			if len(opts.Routes) != len(cfg.Routes) {
-				return nil, nil, "", fmt.Errorf("invalid route URL in %v", cfg.Routes)
-			}
+		if err := configureCluster(opts, cfg, kp); err != nil {
+			return nil, nil, "", err
 		}
 	}
 	return opts, passwords, issuerPub, nil
+}
+
+// configureCluster sets the route port, the route authorization and the routes.
+// All nodes share the issuer seed, so each node derives the same route password from it.
+// A route must log in as user "route" with this password; a pod without the seed cannot join.
+// The configured route URLs have no credentials; this function adds them.
+// Do not log opts.Routes or the password.
+func configureCluster(opts *server.Options, cfg Config, kp nkeys.KeyPair) error {
+	if len(cfg.Routes) == 0 {
+		return errors.New("cluster listen is set but routes are empty: list every node in routes")
+	}
+	host, port, err := splitListen(cfg.ClusterListen)
+	if err != nil {
+		return fmt.Errorf("cluster listen: %w", err)
+	}
+	seed, err := kp.Seed()
+	if err != nil {
+		return fmt.Errorf("issuer seed: %w", err)
+	}
+	pw := routePassword(seed)
+	opts.Cluster.Name = cfg.ClusterName
+	opts.Cluster.Host = host
+	opts.Cluster.Port = port
+	opts.Cluster.Username = userRoute
+	opts.Cluster.Password = pw
+	for _, r := range cfg.Routes {
+		u, err := url.Parse(r)
+		if err != nil {
+			return fmt.Errorf("route %q: %w", r, err)
+		}
+		if u.Scheme != "nats" || u.Hostname() == "" || u.Port() == "" || u.User != nil {
+			return fmt.Errorf("route %q: want nats://<host>:<port> without credentials", r)
+		}
+		u.User = url.UserPassword(userRoute, pw)
+		opts.Routes = append(opts.Routes, u)
+	}
+	return nil
+}
+
+// routePassword derives the route password from the issuer seed: hex(HMAC-SHA256(seed, routePasswordContext)).
+func routePassword(seed []byte) string {
+	m := hmac.New(sha256.New, seed)
+	m.Write([]byte(routePasswordContext))
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 // splitListen splits "host:port" into host and port. An empty host means all interfaces; port -1 means a random port.
@@ -239,7 +298,8 @@ func randomPassword() (string, error) {
 
 // logAdapter sends the server log to a logr.Logger.
 type logAdapter struct {
-	log logr.Logger
+	log   logr.Logger
+	fatal chan string // Receives the first fatal message; Start waits on it.
 }
 
 // Noticef logs a notice at level 0.
@@ -250,9 +310,14 @@ func (l *logAdapter) Warnf(format string, v ...any) {
 	l.log.Info(fmt.Sprintf(format, v...), "warning", true)
 }
 
-// Fatalf logs a fatal error. It does not stop the process.
+// Fatalf logs a fatal error and records the first one for Start. It does not stop the process.
 func (l *logAdapter) Fatalf(format string, v ...any) {
-	l.log.Error(nil, fmt.Sprintf(format, v...), "fatal", true)
+	msg := fmt.Sprintf(format, v...)
+	l.log.Error(nil, msg, "fatal", true)
+	select {
+	case l.fatal <- msg:
+	default:
+	}
 }
 
 // Errorf logs an error.
