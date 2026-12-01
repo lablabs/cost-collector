@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"time"
 
@@ -21,8 +22,24 @@ type Options struct {
 	ListenAddress   string
 	ShutdownTimeout time.Duration
 	GRPCListen      []string
+	NATS            NATSOptions
 
 	grpcSpecs []ingest.ListenSpec
+}
+
+// NATSOptions holds the settings of the embedded NATS server.
+type NATSOptions struct {
+	Enabled         bool
+	ServerName      string
+	ClientListen    string
+	WebsocketListen string
+	ClusterName     string
+	ClusterListen   string
+	Routes          []string
+	StoreDir        string
+	StreamReplicas  int
+	IssuerSeedFile  string
+	MonitorListen   string
 }
 
 // NewOptions returns Options with the default values.
@@ -32,6 +49,12 @@ func NewOptions() *Options {
 		LogFormat:       "json",
 		ListenAddress:   ":8080",
 		ShutdownTimeout: 15 * time.Second,
+		NATS: NATSOptions{
+			ClientListen:   ":4222",
+			ClusterName:    "cost",
+			StoreDir:       "/data/nats",
+			StreamReplicas: 1,
+		},
 	}
 }
 
@@ -49,6 +72,67 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&o.GRPCListen, "grpc-listen", o.GRPCListen,
 		"gRPC listener as tcp://<host>:<port> or unix://<absolute path>, with optional ?auth=token|none. "+
 			"Repeat the flag for more listeners. The environment variable takes one spec.")
+	o.addNATSFlags(fs)
+}
+
+// addNATSFlags registers the flags of the embedded NATS server.
+func (o *Options) addNATSFlags(fs *pflag.FlagSet) {
+	n := &o.NATS
+	fs.BoolVar(&n.Enabled, "nats-enabled", n.Enabled, "Start the embedded NATS server.")
+	fs.StringVar(&n.ServerName, "nats-server-name", n.ServerName,
+		"Unique, stable name of this NATS server. Required when NATS is enabled.")
+	fs.StringVar(&n.ClientListen, "nats-client-listen", n.ClientListen, "Address of the NATS client port.")
+	fs.StringVar(&n.WebsocketListen, "nats-websocket-listen", n.WebsocketListen,
+		"Address of the NATS WebSocket port (plaintext). Empty disables it.")
+	fs.StringVar(&n.ClusterName, "nats-cluster-name", n.ClusterName, "Name of the NATS cluster.")
+	fs.StringVar(&n.ClusterListen, "nats-cluster-listen", n.ClusterListen,
+		"Address of the NATS route port, for example :6222. Empty means a single node.")
+	fs.StringArrayVar(&n.Routes, "nats-routes", n.Routes,
+		"NATS route URL (nats://<host>:<port>). Repeat the flag to list all nodes, including this one.")
+	fs.StringVar(&n.StoreDir, "nats-store-dir", n.StoreDir, "Directory of the JetStream store.")
+	fs.IntVar(&n.StreamReplicas, "nats-stream-replicas", n.StreamReplicas,
+		"Replicas of the ingest stream: 1, 3 or 5. Must not be larger than the node count.")
+	fs.StringVar(&n.IssuerSeedFile, "nats-callout-issuer-seed-file", n.IssuerSeedFile,
+		"File with the account NKey seed that signs callout answers. Required when NATS is enabled.")
+	fs.StringVar(&n.MonitorListen, "nats-monitor-listen", n.MonitorListen,
+		"Address of the NATS HTTP monitoring port, for example :8222. Empty disables it.")
+}
+
+// validate returns all problems in the NATS settings. It checks nothing when NATS is disabled.
+func (n *NATSOptions) validate() []error {
+	if !n.Enabled {
+		return nil
+	}
+	var errs []error
+	if n.ServerName == "" {
+		errs = append(errs, errors.New("--nats-server-name is required when --nats-enabled is set"))
+	}
+	if n.IssuerSeedFile == "" {
+		errs = append(errs, errors.New("--nats-callout-issuer-seed-file is required when --nats-enabled is set"))
+	}
+	nodes := 1
+	if len(n.Routes) > 0 {
+		nodes = len(n.Routes)
+		if n.ClusterListen == "" {
+			errs = append(errs, errors.New("--nats-routes needs --nats-cluster-listen"))
+		}
+	}
+	for _, r := range n.Routes {
+		u, err := url.Parse(r)
+		if err != nil || u.Scheme != "nats" || u.Hostname() == "" || u.Port() == "" {
+			errs = append(errs, fmt.Errorf("invalid --nats-routes %q: use nats://<host>:<port>", r))
+		}
+	}
+	switch n.StreamReplicas {
+	case 1, 3, 5:
+		if n.StreamReplicas > nodes {
+			errs = append(errs, fmt.Errorf("--nats-stream-replicas=%d needs at least %d nodes, found %d: list all nodes in --nats-routes",
+				n.StreamReplicas, n.StreamReplicas, nodes))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("invalid --nats-stream-replicas %d: use 1, 3 or 5", n.StreamReplicas))
+	}
+	return errs
 }
 
 // Validate returns all problems in Options as one joined error.
@@ -82,6 +166,7 @@ func (o *Options) Validate() error {
 		seen[key] = true
 		o.grpcSpecs = append(o.grpcSpecs, spec)
 	}
+	errs = append(errs, o.NATS.validate()...)
 	return errors.Join(errs...)
 }
 

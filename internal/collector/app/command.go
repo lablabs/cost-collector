@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/nats-io/nkeys"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -49,7 +50,7 @@ func NewRootCommand() *cobra.Command {
 	}
 	o.AddServeFlags(serve.Flags())
 
-	root.AddCommand(serve, newDevTokenCommand(), cliutil.NewVersionCommand())
+	root.AddCommand(serve, newDevTokenCommand(), newDevIssuerSeedCommand(), cliutil.NewVersionCommand())
 	return root
 }
 
@@ -107,6 +108,29 @@ func newDevTokenCommand() *cobra.Command {
 	}
 	o.AddFlags(cmd.Flags())
 	return cmd
+}
+
+// newDevIssuerSeedCommand builds the dev-issuer-seed subcommand, which prints a new NATS account seed.
+func newDevIssuerSeedCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "dev-issuer-seed",
+		Short: "Print a new NATS account seed for development and tests",
+		Long: "Print a new NATS account NKey seed. Use it for development and tests.\n" +
+			"Save the seed in a file and set --nats-callout-issuer-seed-file to that file.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			kp, err := nkeys.CreateAccount()
+			if err != nil {
+				return err
+			}
+			seed, err := kp.Seed()
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), string(seed))
+			return err
+		},
+	}
 }
 
 // newVerifier returns the token verifier when a consumer needs one, else nil.

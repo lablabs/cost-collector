@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nkeys"
+
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
@@ -231,4 +233,86 @@ func TestHelpDescribesListeners(t *testing.T) {
 	if !strings.Contains(out, "gRPC listeners") {
 		t.Errorf("serve help does not name the gRPC listeners:\n%s", out)
 	}
+}
+
+func TestValidateNATS(t *testing.T) {
+	valid := func(o *Options) {
+		o.NATS = NATSOptions{
+			Enabled:        true,
+			ServerName:     "cost-0",
+			ClientListen:   ":4222",
+			ClusterName:    "cost",
+			ClusterListen:  ":6222",
+			Routes:         []string{"nats://a:6222", "nats://b:6222", "nats://c:6222"},
+			StoreDir:       "/data/nats",
+			StreamReplicas: 3,
+			IssuerSeedFile: "/etc/nats/seed",
+		}
+	}
+	tests := []struct {
+		name    string
+		mutate  func(o *Options)
+		wantErr string
+	}{
+		{"valid three routes", func(o *Options) {}, ""},
+		{"no server name", func(o *Options) { o.NATS.ServerName = "" }, "--nats-server-name"},
+		{"no issuer seed file", func(o *Options) { o.NATS.IssuerSeedFile = "" }, "--nats-callout-issuer-seed-file"},
+		{"replicas 2", func(o *Options) { o.NATS.StreamReplicas = 2 }, "1, 3 or 5"},
+		{"replicas 3 without routes", func(o *Options) {
+			o.NATS.Routes = nil
+			o.NATS.ClusterListen = ""
+		}, "nodes"},
+		{"routes without cluster listen", func(o *Options) { o.NATS.ClusterListen = "" }, "--nats-cluster-listen"},
+		{"route not nats url", func(o *Options) { o.NATS.Routes[0] = "http://a:6222" }, "--nats-routes"},
+		{"route without port", func(o *Options) { o.NATS.Routes[0] = "nats://a" }, "--nats-routes"},
+		{"disabled is not checked", func(o *Options) {
+			o.NATS.Enabled = false
+			o.NATS.ServerName = ""
+			o.NATS.StreamReplicas = 2
+			o.NATS.Routes = []string{"bad"}
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := NewOptions()
+			valid(o)
+			tt.mutate(o)
+			err := o.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() error = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestNATSDefaults(t *testing.T) {
+	n := NewOptions().NATS
+	if n.Enabled || n.ClientListen != ":4222" || n.ClusterName != "cost" || n.StoreDir != "/data/nats" || n.StreamReplicas != 1 {
+		t.Fatalf("defaults = %+v", n)
+	}
+}
+
+func TestDevIssuerSeedCommand(t *testing.T) {
+	out, err := execute(context.Background(), t, "dev-issuer-seed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out, "\n") {
+		t.Fatalf("output %q is not newline-terminated", out)
+	}
+	kp, err := nkeys.FromSeed([]byte(strings.TrimSpace(out)))
+	if err != nil {
+		t.Fatalf("FromSeed: %v", err)
+	}
+	prefix, _, err := nkeys.DecodeSeed([]byte(strings.TrimSpace(out)))
+	if err != nil || prefix != nkeys.PrefixByteAccount {
+		t.Fatalf("prefix = %v, err = %v", prefix, err)
+	}
+	_ = kp
 }
