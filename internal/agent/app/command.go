@@ -5,9 +5,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
-	"strings"
-	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
@@ -15,11 +12,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
-	"github.com/lablabs/cost-collector/internal/agent/clusterid"
 	"github.com/lablabs/cost-collector/internal/agent/controller"
 	"github.com/lablabs/cost-collector/internal/agent/sender"
 	"github.com/lablabs/cost-collector/internal/cliutil"
-	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/version"
 )
 
@@ -84,34 +79,21 @@ func run(ctx context.Context, o *Options) error {
 
 // addSender builds the gRPC sender and adds the example runnable to mgr.
 func addSender(ctx context.Context, mgr ctrl.Manager, o *Options, log logr.Logger) error {
-	token, tenant := "", "local"
-	if o.CollectorTokenFile != "" {
-		b, err := os.ReadFile(o.CollectorTokenFile)
-		if err != nil {
-			return fmt.Errorf("read collector token file: %w", err)
-		}
-		token = strings.TrimSpace(string(b))
-		if tenant, err = identity.TenantFromToken(token); err != nil {
-			return fmt.Errorf("collector token file %q: %w", o.CollectorTokenFile, err)
-		}
-		if !o.CollectorTLS {
-			log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", o.CollectorEndpoint)
-		}
-	}
 	// The API reader is a direct client. It works before the cache starts.
-	idCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	clusterID, err := clusterid.Get(idCtx, mgr.GetAPIReader())
+	id, token, err := loadIdentity(ctx, mgr.GetAPIReader(), o)
 	if err != nil {
-		return fmt.Errorf("find cluster ID: %w", err)
+		return err
+	}
+	if token != "" && !o.CollectorTLS {
+		log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", o.CollectorEndpoint)
 	}
 	s, err := sender.NewGRPCSender(sender.GRPCConfig{
 		Endpoint:    o.CollectorEndpoint,
 		TLS:         o.CollectorTLS,
 		CAFile:      o.CollectorCAFile,
 		Token:       token,
-		ClusterID:   clusterID,
-		ClusterName: o.ClusterName,
+		ClusterID:   id.ClusterID,
+		ClusterName: id.ClusterName,
 	}, ctrl.Log.WithName("sender"))
 	if err != nil {
 		return fmt.Errorf("create sender: %w", err)
@@ -120,6 +102,6 @@ func addSender(ctx context.Context, mgr ctrl.Manager, o *Options, log logr.Logge
 		return fmt.Errorf("add sender: %w", err)
 	}
 	log.Info("sender started", "transport", o.Transport, "endpoint", o.CollectorEndpoint,
-		"tenantID", tenant, "clusterID", clusterID)
+		"tenantID", id.TenantID, "clusterID", id.ClusterID)
 	return nil
 }
