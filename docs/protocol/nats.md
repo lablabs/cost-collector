@@ -144,6 +144,23 @@ Each collector pod runs one NATS node. The pods form one NATS cluster with JetSt
 - Route traffic is plaintext inside the Kubernetes cluster. There is no TLS on routes.
 - Set `collector.nats.networkPolicy.enabled=true` to allow the route port and the monitor port only from collector pods.
 
+#### Rotate the issuer seed
+
+The route password comes from the issuer seed. A pod with the new seed cannot route to a pod with the old seed.
+A rolling update therefore stalls: the new pod cannot join the old pods, and it does not become ready.
+Rotating the seed needs a short outage. Restart all collector pods at the same time:
+
+1. Change the seed (`collector.nats.issuerSeed.value`, or the content of the Secret in `existingSecret`).
+2. Scale the StatefulSet to 0 and back, or delete all collector pods at once:
+
+   ```bash
+   kubectl -n <namespace> delete pod -l app.kubernetes.io/component=collector,app.kubernetes.io/instance=<release>
+   ```
+
+The pod annotation `checksum/issuer-seed` tracks only `collector.nats.issuerSeed.value` and the name in `existingSecret`.
+It does not track the content of the Secret in `existingSecret`. When you change only that content, no rollout starts. Restart the pods yourself.
+The agents keep their tokens. They log in again after the restart.
+
 ### Sizing
 
 JetStream needs a quorum of `size/2 + 1` nodes (integer division).
@@ -167,6 +184,12 @@ JetStream needs a quorum of `size/2 + 1` nodes (integer division).
 - The Raft state and the stream data are in `--nats-store-dir`. Put this directory on a persistent volume. The chart uses one PVC per pod.
 - The StatefulSet `volumeClaimTemplates` cannot change. To change `collector.nats.persistence.size` or `collector.nats.persistence.storageClassName`, delete the StatefulSet with `--cascade=orphan` and upgrade the release. Existing PVCs keep their old size.
 - The PodDisruptionBudget allows one unavailable pod.
+
+### Change the node count
+
+- A change of `collector.replicaCount` from 1 to 3 or 5 is not an in-place migration. The single node has a standalone JetStream store. A cluster needs a clustered store. Plan for the loss of the messages that the collector did not consume yet. In development, delete the PVCs and install again.
+- A change of the stream replicas (`collector.nats.streamReplicas`) needs no extra step. The collector updates the stream config at start (`CreateOrUpdateStream`), and JetStream applies the new replica count.
+- Keep `collector.nats.streamReplicas` not larger than `collector.replicaCount`. Scale the nodes up before you raise the stream replicas, and lower the stream replicas before you scale the nodes down.
 
 ## Expose the NATS port
 
