@@ -65,7 +65,7 @@ func (o *DevTokenOptions) Validate() error {
 	var errs []error
 	if o.TenantID == "" {
 		errs = append(errs, errors.New("--tenant-id is required"))
-	} else if err := identity.ValidToken("tenant_id", o.TenantID); err != nil {
+	} else if err := identity.ValidSubjectToken("tenant_id", o.TenantID); err != nil {
 		errs = append(errs, fmt.Errorf("invalid --tenant-id: %w", err))
 	}
 	if o.TTL < 0 {

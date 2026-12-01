@@ -78,7 +78,7 @@ func StreamAuthInterceptor(mode AuthMode, v identity.Verifier) grpc.StreamServer
 		if vals := md.Get(MDClusterID); len(vals) > 0 {
 			id.ClusterID = vals[0]
 		}
-		if err := identity.ValidToken("cluster_id", id.ClusterID); err != nil {
+		if err := identity.ValidSubjectToken("cluster_id", id.ClusterID); err != nil {
 			return status.Errorf(codes.InvalidArgument, "metadata %s: %v", MDClusterID, err)
 		}
 		if vals := md.Get(MDClusterName); len(vals) > 0 {

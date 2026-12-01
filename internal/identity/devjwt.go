@@ -62,7 +62,7 @@ func TenantFromToken(token string) (string, error) {
 	if !ok {
 		return "", errors.New("token claim tenant_id must be a string")
 	}
-	if err := ValidToken("tenant_id", tenant); err != nil {
+	if err := ValidSubjectToken("tenant_id", tenant); err != nil {
 		return "", err
 	}
 	return tenant, nil
@@ -83,7 +83,7 @@ func ExpiryFromToken(token string) (time.Time, bool) {
 
 // NewDevToken returns an unsigned JWT for tenantID; it omits exp when expiresAt is zero.
 func NewDevToken(tenantID string, expiresAt time.Time) (string, error) {
-	if err := ValidToken("tenant_id", tenantID); err != nil {
+	if err := ValidSubjectToken("tenant_id", tenantID); err != nil {
 		return "", err
 	}
 	claims := map[string]any{"tenant_id": tenantID}

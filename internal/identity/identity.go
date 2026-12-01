@@ -17,8 +17,8 @@ type Identity struct {
 
 type ctxKey struct{}
 
-// ValidToken returns an error unless s is safe to use as one subject token.
-func ValidToken(field, s string) error {
+// ValidSubjectToken returns an error unless s is safe to use as one subject token.
+func ValidSubjectToken(field, s string) error {
 	if s == "" {
 		return fmt.Errorf("%s must not be empty", field)
 	}

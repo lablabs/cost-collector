@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-func TestValidToken(t *testing.T) {
+func TestValidSubjectToken(t *testing.T) {
 	for _, s := range []string{"acme", "a-b_c", "4f1c-uid"} {
-		if err := ValidToken("tenant_id", s); err != nil {
+		if err := ValidSubjectToken("tenant_id", s); err != nil {
 			t.Errorf("%q: %v", s, err)
 		}
 	}
 	for _, s := range []string{"", "a.b", "a*", ">", "a b", "a\tb", "a b"} {
-		err := ValidToken("tenant_id", s)
+		err := ValidSubjectToken("tenant_id", s)
 		if err == nil || !strings.Contains(err.Error(), "tenant_id") {
 			t.Errorf("%q: want error naming tenant_id, got %v", s, err)
 		}
