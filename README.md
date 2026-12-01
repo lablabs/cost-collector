@@ -81,6 +81,13 @@ Env prefix: `COST_AGENT_`.
 | `--health-probe-bind-address` | `:8081` | Health probe address (`/healthz`, `/readyz`). |
 | `--metrics-bind-address` | `0` | Prometheus metrics address. `0` disables it. |
 | `--kubeconfig` | in-cluster | Path to a kubeconfig. Only for out-of-cluster runs. |
+| `--transport` | `none` | How the agent sends data: `none` or `grpc`. |
+| `--collector-endpoint` | empty | gRPC target of the collector. Required for `--transport=grpc`. |
+| `--collector-tls` | `false` | Use TLS for the collector connection. Not allowed with a `unix://` endpoint. |
+| `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls`. |
+| `--collector-token-file` | empty | File that holds the JWT for the collector. |
+| `--cluster-name` | empty | Display name of the cluster. |
+| `--send-interval` | `30s` | Time between two sends of the inventory. |
 | `--zap-devel`, `--zap-encoder`, `--zap-log-level`, `--zap-stacktrace-level`, `--zap-time-encoding` | | Log settings of controller-runtime. |
 
 ### cost-collector

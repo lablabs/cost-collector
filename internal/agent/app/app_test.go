@@ -80,3 +80,39 @@ func TestManagerOptionsUsesCacheTransforms(t *testing.T) {
 		t.Fatalf("Cache.ByObject has %d entries, want 2", n)
 	}
 }
+
+func TestValidateTransport(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(o *Options)
+		wantErr string
+	}{
+		{"defaults", func(o *Options) {}, ""},
+		{"grpc without endpoint", func(o *Options) { o.Transport = "grpc" }, "--collector-endpoint"},
+		{"tls with unix endpoint", func(o *Options) {
+			o.Transport, o.CollectorEndpoint, o.CollectorTLS = "grpc", "unix:///s", true
+		}, "--collector-tls"},
+		{"ca file without tls", func(o *Options) {
+			o.Transport, o.CollectorEndpoint, o.CollectorCAFile = "grpc", "dns:///x:443", "/ca"
+		}, "--collector-ca-file"},
+		{"zero send interval", func(o *Options) { o.SendInterval = 0 }, "--send-interval"},
+		{"unknown transport", func(o *Options) { o.Transport = "kafka" }, "--transport"},
+		{"cluster name with space", func(o *Options) { o.ClusterName = "a b" }, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := NewOptions()
+			tt.mutate(o)
+			err := o.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() = %v, want error that contains %q", err, tt.wantErr)
+			}
+		})
+	}
+}
