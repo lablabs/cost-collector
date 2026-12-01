@@ -90,7 +90,7 @@ func helmInstall(release, ns string, args ...string) error {
 		"--set", "image.pullPolicy=Never",
 		"--wait", "--timeout", "3m",
 	}
-	_, err := utils.Run("helm", append(base, args...)...)
+	_, err := utils.Helm(append(base, args...)...)
 	return err
 }
 
@@ -99,7 +99,7 @@ func helmUninstall(release, ns string) {
 	if skipCleanup() {
 		return
 	}
-	_, _ = utils.Run("helm", "uninstall", release, "--namespace", ns)
+	_, _ = utils.Helm("uninstall", release, "--namespace", ns)
 	_, _ = utils.Kubectl("delete", "namespace", ns, "--wait=false")
 }
 

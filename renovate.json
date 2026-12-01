@@ -25,6 +25,26 @@
       "depNameTemplate": "jdx/mise",
       "extractVersionTemplate": "^v(?<version>.+)$",
       "versioningTemplate": "regex:^(?<major>\\d{4})\\.(?<minor>\\d{1,2})\\.(?<patch>\\d{1,2})$"
+    },
+    {
+      "customType": "regex",
+      "description": "Traefik Helm chart for the e2e ingress controller",
+      "fileMatch": ["^mise\\.toml$"],
+      "matchStrings": [
+        "TRAEFIK_CHART_VERSION\\s*=\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "helm",
+      "registryUrlTemplate": "https://traefik.github.io/charts",
+      "depNameTemplate": "traefik"
+    },
+    {
+      "customType": "regex",
+      "description": "grpcurl image of the e2e tests",
+      "fileMatch": ["^test/e2e/.*\\.go$"],
+      "matchStrings": [
+        "\"(?<depName>fullstorydev/grpcurl):(?<currentValue>v[^\"]+)\""
+      ],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [

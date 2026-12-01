@@ -37,7 +37,8 @@ var _ = Describe("local-grpc mode", Ordered, func() {
 			g.Expect(err).NotTo(HaveOccurred())
 			pods := strings.Fields(out)
 			g.Expect(pods).To(HaveLen(1))
-			g.Expect(pods[0]).To(And(ContainSubstring("cost-collector=true"), ContainSubstring("cost-agent=true")))
+			_, statuses, _ := strings.Cut(pods[0], "|")
+			g.Expect(strings.Split(strings.TrimSuffix(statuses, ","), ",")).To(ConsistOf("cost-collector=true", "cost-agent=true"))
 		}, timeout, interval).Should(Succeed())
 	})
 

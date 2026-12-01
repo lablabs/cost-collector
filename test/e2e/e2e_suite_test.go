@@ -7,7 +7,6 @@
 package e2e
 
 import (
-	"strings"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -21,11 +20,9 @@ func TestE2E(t *testing.T) {
 	RunSpecs(t, "cost-collector e2e suite")
 }
 
-// The suite installs and deletes objects. Refuse to run against any cluster
-// other than the e2e kind cluster.
+// The suite installs and deletes objects. Every kubectl and helm call pins
+// the context kind-$KIND_CLUSTER. Refuse to run when that context does not exist.
 var _ = BeforeSuite(func() {
-	want := "kind-" + utils.Env("KIND_CLUSTER", "cost-collector-e2e")
-	out, err := utils.Kubectl("config", "current-context")
-	Expect(err).NotTo(HaveOccurred())
-	Expect(strings.TrimSpace(out)).To(Equal(want), "the current kubectl context must be the e2e kind cluster")
+	_, err := utils.Run("kubectl", "config", "get-contexts", utils.KubeContext())
+	Expect(err).NotTo(HaveOccurred(), "the kubeconfig must have the e2e kind cluster context")
 })

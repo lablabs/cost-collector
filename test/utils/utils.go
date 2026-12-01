@@ -47,9 +47,35 @@ func RunInput(input, name string, args ...string) (string, error) {
 	return string(out), nil
 }
 
-// Kubectl runs kubectl with the given arguments.
+// KubeContext returns the kubeconfig context of the e2e kind cluster: kind-$KIND_CLUSTER.
+func KubeContext() string {
+	return "kind-" + Env("KIND_CLUSTER", "cost-collector-e2e")
+}
+
+// Kubectl runs kubectl with the given arguments against the e2e kind cluster context.
 func Kubectl(args ...string) (string, error) {
-	return Run("kubectl", args...)
+	return Run("kubectl", append([]string{"--context", KubeContext()}, args...)...)
+}
+
+// KubectlInput runs kubectl with input on stdin against the e2e kind cluster context.
+func KubectlInput(input string, args ...string) (string, error) {
+	return RunInput(input, "kubectl", append([]string{"--context", KubeContext()}, args...)...)
+}
+
+// Helm runs helm with the given arguments against the e2e kind cluster context.
+func Helm(args ...string) (string, error) {
+	return Run("helm", append([]string{"--kube-context", KubeContext()}, args...)...)
+}
+
+// KubectlApply creates or updates an object. It renders the object with
+// `kubectl <create args> --dry-run=client -o yaml` and applies it, so it works when the object exists.
+func KubectlApply(createArgs ...string) error {
+	manifest, err := Kubectl(append(createArgs, "--dry-run=client", "-o", "yaml")...)
+	if err != nil {
+		return err
+	}
+	_, err = KubectlInput(manifest, "apply", "-f", "-")
+	return err
 }
 
 // Env returns the value of an environment variable, or def when it is unset.

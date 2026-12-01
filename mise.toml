@@ -20,6 +20,7 @@ GOTOOLCHAIN = "local"
 IMG = "ghcr.io/lablabs/cost-collector:dev"
 KIND_CLUSTER = "cost-collector-e2e"
 # Traefik Helm chart for the e2e ingress controller (repo https://traefik.github.io/charts).
+# renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik
 TRAEFIK_CHART_VERSION = "42.4.1"
 VERSION = "{{ exec(command='git describe --tags --always --dirty 2>/dev/null || echo dev') }}"
 

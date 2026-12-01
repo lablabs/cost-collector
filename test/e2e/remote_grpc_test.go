@@ -3,7 +3,9 @@
 package e2e
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"os"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -19,11 +21,12 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 		agentRelease     = "cost-agent"
 		agentNS          = "cost-agent-e2e"
 
-		host          = "cost.e2e.local"
-		tlsSecret     = "cost-e2e-tls"
-		caSecret      = "cost-e2e-ca"
-		tenant        = "e2e"
-		clusterName   = "kind-e2e"
+		host        = "cost.e2e.local"
+		tlsSecret   = "cost-e2e-tls"
+		caSecret    = "cost-e2e-ca"
+		tenant      = "e2e"
+		clusterName = "kind-e2e"
+		// renovate: datasource=docker depName=fullstorydev/grpcurl
 		grpcurlImage  = "fullstorydev/grpcurl:v1.9.3"
 		grpcurlPod    = "grpcurl-unauthenticated"
 		traefikNS     = "traefik"
@@ -47,15 +50,15 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 
 		By("creating the TLS Secret and the CA Secret")
 		for _, ns := range []string{collectorNS, agentNS} {
-			_, err = utils.Kubectl("create", "namespace", ns)
-			Expect(err).NotTo(HaveOccurred())
+			Expect(utils.KubectlApply("create", "namespace", ns)).To(Succeed())
 		}
-		_, err = utils.Kubectl("-n", collectorNS, "create", "secret", "tls", tlsSecret,
-			"--cert", pki.CertFile, "--key", pki.KeyFile)
+		Expect(utils.KubectlApply("-n", collectorNS, "create", "secret", "tls", tlsSecret,
+			"--cert", pki.CertFile, "--key", pki.KeyFile)).To(Succeed())
+		Expect(utils.KubectlApply("-n", agentNS, "create", "secret", "generic", caSecret,
+			"--from-file=ca.crt="+pki.CAFile)).To(Succeed())
+		caPEM, err := os.ReadFile(pki.CAFile)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = utils.Kubectl("-n", agentNS, "create", "secret", "generic", caSecret,
-			"--from-file=ca.crt="+pki.CAFile)
-		Expect(err).NotTo(HaveOccurred())
+		caSum := fmt.Sprintf("%x", sha256.Sum256(caPEM))
 
 		By("installing the collector with a gRPC Ingress")
 		Expect(helmInstall(collectorRelease, collectorNS,
@@ -84,6 +87,8 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 			"--set", "agent.token.value="+token,
 			"--set", "agent.hostAliases[0].ip="+traefikIP,
 			"--set", "agent.hostAliases[0].hostnames[0]="+host,
+			// A new CA on each run restarts the agent, so it loads the new CA file.
+			"--set", "agent.podAnnotations.e2e/ca-sha256="+caSum,
 		)).To(Succeed())
 	})
 
@@ -143,7 +148,10 @@ spec:
       secret:
         secretName: %[6]s
 `, grpcurlPod, agentNS, traefikIP, host, grpcurlImage, caSecret)
-		_, err := utils.RunInput(manifest, "kubectl", "apply", "-f", "-")
+		By("deleting a grpcurl pod from an earlier run")
+		_, err := utils.Kubectl("-n", agentNS, "delete", "pod", grpcurlPod, "--ignore-not-found", "--wait=true")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = utils.KubectlInput(manifest, "apply", "-f", "-")
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() {
 			_, _ = utils.Kubectl("-n", agentNS, "delete", "pod", grpcurlPod, "--wait=false")

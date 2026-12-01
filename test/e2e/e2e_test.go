@@ -59,8 +59,7 @@ var _ = Describe("cost-agent watcher", Ordered, func() {
 			"--set", "agent.transport.sendInterval="+sendInterval,
 		)).To(Succeed())
 
-		_, err := utils.Kubectl("create", "namespace", workloadNS)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(utils.KubectlApply("create", "namespace", workloadNS)).To(Succeed())
 	})
 
 	AfterAll(func() {
