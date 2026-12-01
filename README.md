@@ -238,7 +238,7 @@ Env prefix: `COST_COLLECTOR_`.
 | `--nats-websocket-listen` | `serve` | empty | NATS WebSocket port (plaintext). Empty disables it. |
 | `--nats-cluster-name` | `serve` | `cost` | NATS cluster name. |
 | `--nats-cluster-listen` | `serve` | empty | NATS route port, for example `:6222`. Empty means a single node. Required with `--nats-routes`. |
-| `--nats-routes` | `serve` | none | Route URL `nats://<host>:<port>`. Repeat the flag. List all nodes, including this one. |
+| `--nats-routes` | `serve` | none | Route URL `nats://<host>:<port>` without credentials. The collector adds the route credentials. Repeat the flag. List all nodes, including this one. |
 | `--nats-store-dir` | `serve` | `/data/nats` | JetStream store directory. |
 | `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream: 1, 3 or 5. Not larger than the node count. |
 | `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers. Required when NATS is enabled. |

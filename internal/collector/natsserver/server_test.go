@@ -250,6 +250,24 @@ func TestStartReturnsFatalPromptly(t *testing.T) {
 	}
 }
 
+func TestFatalAfterStart(t *testing.T) {
+	e := startTest(t)
+	select {
+	case msg := <-e.Fatal():
+		t.Fatalf("Fatal() fired before any fatal error: %q", msg)
+	default:
+	}
+	e.logger.Fatalf("disk %s", "full")
+	select {
+	case msg := <-e.Fatal():
+		if msg != "disk full" {
+			t.Fatalf("Fatal() = %q, want %q", msg, "disk full")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Fatal() did not fire after Fatalf")
+	}
+}
+
 func TestStartRejectsClusterWithoutRoutes(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.ClusterName = "cost"
@@ -269,13 +287,19 @@ func TestStartRejectsClusterWithoutRoutes(t *testing.T) {
 }
 
 func TestBuildOptionsRejectsBadRoutes(t *testing.T) {
-	for _, r := range []string{"http://h:6222", "nats://:6222", "nats://u:p@h:6222", "::bad"} {
+	for _, r := range []string{"http://h:6222", "nats://:6222", "nats://u:p@h:6222", "::bad",
+		"nats://u:secret@h:6222", "http://u:secret@h:6222", "nats://u:secret@h:bad port"} {
 		cfg := testConfig(t)
 		cfg.ClusterName = "cost"
 		cfg.ClusterListen = "127.0.0.1:-1"
 		cfg.Routes = []string{r}
-		if _, _, _, err := buildOptions(cfg); err == nil {
+		_, _, _, err := buildOptions(cfg)
+		if err == nil {
 			t.Errorf("route %q: want error", r)
+			continue
+		}
+		if strings.Contains(err.Error(), "secret") {
+			t.Errorf("route %q: error %q contains the password", r, err)
 		}
 	}
 }

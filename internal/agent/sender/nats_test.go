@@ -25,6 +25,12 @@ import (
 // The consumer logs go to the returned buffer.
 func startNATSCollector(t *testing.T) (*natsserver.Embedded, *logBuf) {
 	t.Helper()
+	return startNATSCollectorWS(t, "")
+}
+
+// startNATSCollectorWS is startNATSCollector with a WebSocket listener on wsListen. Empty wsListen means no WebSocket listener.
+func startNATSCollectorWS(t *testing.T, wsListen string) (*natsserver.Embedded, *logBuf) {
+	t.Helper()
 	kp, err := nkeys.CreateAccount()
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +41,7 @@ func startNATSCollector(t *testing.T) (*natsserver.Embedded, *logBuf) {
 	}
 	e, err := natsserver.Start(natsserver.Config{
 		ServerName: "test-0", ClientListen: "127.0.0.1:-1", StoreDir: t.TempDir(),
-		StreamReplicas: 1, IssuerSeed: seed,
+		StreamReplicas: 1, IssuerSeed: seed, WebsocketListen: wsListen,
 	}, logr.Discard())
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -137,6 +143,29 @@ func TestNATSSenderPublishes(t *testing.T) {
 	if slogs.count("connected to NATS") != 1 {
 		t.Fatalf("sender log has no connect line: %v", slogs.lines)
 	}
+}
+
+func TestNATSSenderPublishesOverWebSocket(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsAddr := l.Addr().String()
+	_ = l.Close()
+	_, clogs := startNATSCollectorWS(t, wsAddr)
+	s, err := NewNATSSender(NATSConfig{
+		URL: "ws://" + wsAddr, Token: devToken(t, "acme"), TenantID: "acme", ClusterID: "c1",
+	}, logr.Discard())
+	if err != nil {
+		t.Fatalf("NewNATSSender: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Send(ctx, example("ws1")); err != nil {
+		t.Fatalf("Send over WebSocket: %v", err)
+	}
+	clogs.waitFor(t, `"received" "transport"="nats" "tenantID"="acme" "clusterID"="c1"`, 1)
 }
 
 func TestNATSSenderNoClusterNameHeader(t *testing.T) {

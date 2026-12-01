@@ -71,6 +71,7 @@ type Embedded struct {
 	srv       *server.Server
 	issuerPub string
 	passwords map[string]string
+	logger    *logAdapter
 	once      sync.Once
 }
 
@@ -106,7 +107,7 @@ func Start(cfg Config, log logr.Logger) (*Embedded, error) {
 	logger := &logAdapter{log: log, fatal: make(chan string, 1)}
 	srv.SetLogger(logger, log.V(1).Enabled(), log.V(2).Enabled())
 
-	e := &Embedded{srv: srv, issuerPub: issuerPub, passwords: passwords}
+	e := &Embedded{srv: srv, issuerPub: issuerPub, passwords: passwords, logger: logger}
 	srv.Start()
 	deadline := time.Now().Add(readyTimeout)
 	for !srv.ReadyForConnections(readyPoll) {
@@ -141,6 +142,12 @@ func (e *Embedded) connect(user string) (*nats.Conn, error) {
 		nats.UserInfo(user, e.passwords[user]),
 		nats.CustomInboxPrefix(collectorInboxPrefix),
 		nats.Name("cost-collector-"+user))
+}
+
+// Fatal returns a channel that receives the first fatal server error after Start returns.
+// The server does not stop the process on a fatal error, so the caller must watch this channel and stop.
+func (e *Embedded) Fatal() <-chan string {
+	return e.logger.fatal
 }
 
 // ClientURL returns the URL of the client port.
@@ -255,13 +262,14 @@ func configureCluster(opts *server.Options, cfg Config, kp nkeys.KeyPair) error 
 	opts.Cluster.Port = port
 	opts.Cluster.Username = userRoute
 	opts.Cluster.Password = pw
-	for _, r := range cfg.Routes {
+	for i, r := range cfg.Routes {
+		// The errors show the redacted URL: the url.Parse error contains the raw URL, so do not wrap it.
 		u, err := url.Parse(r)
 		if err != nil {
-			return fmt.Errorf("route %q: %w", r, err)
+			return fmt.Errorf("route %d: cannot parse the URL", i+1)
 		}
 		if u.Scheme != "nats" || u.Hostname() == "" || u.Port() == "" || u.User != nil {
-			return fmt.Errorf("route %q: want nats://<host>:<port> without credentials", r)
+			return fmt.Errorf("route %q: want nats://<host>:<port> without credentials", u.Redacted())
 		}
 		u.User = url.UserPassword(userRoute, pw)
 		opts.Routes = append(opts.Routes, u)
@@ -304,7 +312,7 @@ func randomPassword() (string, error) {
 // logAdapter sends the server log to a logr.Logger.
 type logAdapter struct {
 	log   logr.Logger
-	fatal chan string // Receives the first fatal message; Start waits on it.
+	fatal chan string // Receives the first fatal message; Start and then the Fatal() caller read it.
 }
 
 // Noticef logs a notice at level 0.
@@ -315,7 +323,7 @@ func (l *logAdapter) Warnf(format string, v ...any) {
 	l.log.Info(fmt.Sprintf(format, v...), "warning", true)
 }
 
-// Fatalf logs a fatal error and records the first one for Start. It does not stop the process.
+// Fatalf logs a fatal error and records the first one for Start or Fatal(). It does not stop the process.
 func (l *logAdapter) Fatalf(format string, v ...any) {
 	msg := fmt.Sprintf(format, v...)
 	l.log.Error(nil, msg, "fatal", true)

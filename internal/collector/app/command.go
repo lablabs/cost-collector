@@ -33,15 +33,15 @@ const EnvPrefix = "COST_COLLECTOR"
 func NewRootCommand() *cobra.Command {
 	o := NewOptions()
 	root := cliutil.NewRoot("cost-collector", "Receive and analyse cluster inventory sent by cost-agent",
-		"cost-collector runs centrally. It serves HTTP health endpoints and, optionally,\n"+
-			"gRPC listeners that receive the agent data.\n\n"+
+		"cost-collector runs centrally. It serves HTTP health endpoints. Optionally, it opens\n"+
+			"gRPC listeners and starts an embedded NATS server with JetStream. Both receive the agent data.\n\n"+
 			cliutil.EnvUsage(EnvPrefix, "log-level"),
 		EnvPrefix)
 	o.AddGlobalFlags(root.PersistentFlags())
 
 	serve := &cobra.Command{
 		Use:   "serve",
-		Short: "Start the HTTP health server and the optional gRPC listeners",
+		Short: "Start the HTTP health server, the optional gRPC listeners and the optional embedded NATS server",
 		Long: "Start the HTTP server with /healthz and /readyz.\n" +
 			"Start one gRPC listener for each --grpc-listen flag. No flag means no gRPC listeners.\n" +
 			"Start the embedded NATS server and consume the ingest stream when --nats-enabled is set.\n" +
@@ -163,6 +163,9 @@ func readyHandler(ready func() bool) http.HandlerFunc {
 	}
 }
 
+// natsFatal returns the fatal error channel of the embedded server. Tests replace it.
+var natsFatal = func(e *natsserver.Embedded) <-chan string { return e.Fatal() }
+
 // natsRuntime is the embedded NATS server with its callout service and its stream consumer.
 type natsRuntime struct {
 	srv          *natsserver.Embedded
@@ -170,12 +173,14 @@ type natsRuntime struct {
 	ready        atomic.Bool
 	stopConsumer context.CancelFunc
 	stopCallout  context.CancelFunc
+	stopWatch    context.CancelFunc
 	consumerDone chan error
 	calloutDone  chan error
+	watchDone    chan error
 }
 
 // startNATS starts the embedded server, the callout service and the stream consumer.
-// An error of the callout service or the consumer calls stop.
+// An error of the callout service or the consumer, or a fatal server error, calls stop.
 func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.Verifier, stop func()) (*natsRuntime, error) {
 	seed, err := os.ReadFile(n.IssuerSeedFile)
 	if err != nil {
@@ -201,7 +206,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 		return nil, err
 	}
 	r := &natsRuntime{srv: srv,
-		consumerDone: make(chan error, 1), calloutDone: make(chan error, 1)}
+		consumerDone: make(chan error, 1), calloutDone: make(chan error, 1), watchDone: make(chan error, 1)}
 	co, err := srv.ConnectCallout()
 	if err != nil {
 		srv.Shutdown()
@@ -226,7 +231,19 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 	base := context.WithoutCancel(ctx)
 	calloutCtx, stopCallout := context.WithCancel(base)
 	consumerCtx, stopConsumer := context.WithCancel(base)
-	r.stopCallout, r.stopConsumer = stopCallout, stopConsumer
+	watchCtx, stopWatch := context.WithCancel(base)
+	r.stopCallout, r.stopConsumer, r.stopWatch = stopCallout, stopConsumer, stopWatch
+	fatal := natsFatal(srv)
+	go func() {
+		select {
+		case msg := <-fatal:
+			log.Error(nil, "NATS server failed; stopping", "reason", msg)
+			stop()
+			r.watchDone <- fmt.Errorf("NATS server failed: %s", msg)
+		case <-watchCtx.Done():
+			r.watchDone <- nil
+		}
+	}()
 	go func() {
 		err := natsserver.RunCallout(calloutCtx, co, issuer, v, log)
 		if err != nil {
@@ -280,6 +297,8 @@ func (r *natsRuntime) shutdown(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("NATS %s: %w", name, ctx.Err()))
 		}
 	}
+	r.stopWatch()
+	wait("server", r.watchDone)
 	r.stopConsumer()
 	wait("consumer", r.consumerDone)
 	r.stopCallout()

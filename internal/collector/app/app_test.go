@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,13 +16,14 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/nats-io/nkeys"
+	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
-
+	"github.com/lablabs/cost-collector/internal/collector/natsserver"
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
@@ -215,7 +217,7 @@ func TestHelpDescribesListeners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out, "only serves health endpoints") || !strings.Contains(out, "gRPC") {
+	if strings.Contains(out, "only serves health endpoints") || !strings.Contains(out, "gRPC") || !strings.Contains(out, "embedded NATS") {
 		t.Errorf("root help is stale:\n%s", out)
 	}
 	out, err = execute(context.Background(), t, "serve", "--help")
@@ -224,6 +226,11 @@ func TestHelpDescribesListeners(t *testing.T) {
 	}
 	if !strings.Contains(out, "gRPC listeners") {
 		t.Errorf("serve help does not name the gRPC listeners:\n%s", out)
+	}
+	if short := NewRootCommand().Commands(); !slices.ContainsFunc(short, func(c *cobra.Command) bool {
+		return c.Name() == "serve" && strings.Contains(c.Short, "embedded NATS")
+	}) {
+		t.Error("serve short help does not name the embedded NATS server")
 	}
 }
 
@@ -257,6 +264,7 @@ func TestValidateNATS(t *testing.T) {
 		{"routes without cluster listen", func(o *Options) { o.NATS.ClusterListen = "" }, "--nats-cluster-listen"},
 		{"route not nats url", func(o *Options) { o.NATS.Routes[0] = "http://a:6222" }, "--nats-routes"},
 		{"route without port", func(o *Options) { o.NATS.Routes[0] = "nats://a" }, "--nats-routes"},
+		{"route with credentials", func(o *Options) { o.NATS.Routes[0] = "nats://u:p@a:6222" }, "--nats-routes"},
 		{"disabled is not checked", func(o *Options) {
 			o.NATS.Enabled = false
 			o.NATS.ServerName = ""
@@ -280,6 +288,21 @@ func TestValidateNATS(t *testing.T) {
 				t.Fatalf("Validate() error = %v, want %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestValidateNATSRoutesHidesSecrets(t *testing.T) {
+	for _, r := range []string{"nats://u:secret@a", "http://u:secret@a:6222", "nats://u:secret@a:bad port"} {
+		o := NewOptions()
+		o.NATS = NATSOptions{Enabled: true, ServerName: "cost-0", ClientListen: ":4222", ClusterListen: ":6222",
+			Routes: []string{r}, StoreDir: "/data/nats", StreamReplicas: 1, IssuerSeedFile: "/seed"}
+		err := o.Validate()
+		if err == nil || !strings.Contains(err.Error(), "--nats-routes") {
+			t.Fatalf("route %q: Validate() = %v, want a --nats-routes error", r, err)
+		}
+		if strings.Contains(err.Error(), "secret") {
+			t.Errorf("route %q: error %q contains the password", r, err)
+		}
 	}
 }
 
@@ -419,6 +442,26 @@ func TestServeWithNATSBecomesReadyAndStops(t *testing.T) {
 
 // TestServeShutdownWithOpenGRPCStream checks that the HTTP, gRPC and NATS shutdowns share one budget:
 // an open gRPC stream uses the full timeout, and serve still returns nil.
+func TestServeStopsOnNATSFatal(t *testing.T) {
+	fatal := make(chan string, 1)
+	orig := natsFatal
+	natsFatal = func(*natsserver.Embedded) <-chan string { return fatal }
+	t.Cleanup(func() { natsFatal = orig })
+
+	addr := freeAddr(t)
+	errc := startServe(context.Background(), t, append([]string{"--log-level", "error", "serve", "--listen-address", addr}, natsArgs(t)...)...)
+	waitReady(t, addr, errc)
+	fatal <- "store failed"
+	select {
+	case err := <-errc:
+		if err == nil || !strings.Contains(err.Error(), "store failed") {
+			t.Fatalf("serve returned %v, want the NATS fatal error", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve did not stop after a NATS fatal error")
+	}
+}
+
 func TestServeShutdownWithOpenGRPCStream(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

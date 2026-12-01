@@ -88,7 +88,7 @@ func (o *Options) addNATSFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&n.ClusterListen, "nats-cluster-listen", n.ClusterListen,
 		"Address of the NATS route port, for example :6222. Empty means a single node.")
 	fs.StringArrayVar(&n.Routes, "nats-routes", n.Routes,
-		"NATS route URL (nats://<host>:<port>). Repeat the flag to list all nodes, including this one.")
+		"NATS route URL (nats://<host>:<port>) without credentials. Repeat the flag to list all nodes, including this one.")
 	fs.StringVar(&n.StoreDir, "nats-store-dir", n.StoreDir, "Directory of the JetStream store.")
 	fs.IntVar(&n.StreamReplicas, "nats-stream-replicas", n.StreamReplicas,
 		"Replicas of the ingest stream: 1, 3 or 5. Must not be larger than the node count.")
@@ -117,10 +117,14 @@ func (n *NATSOptions) validate() []error {
 			errs = append(errs, errors.New("--nats-routes needs --nats-cluster-listen"))
 		}
 	}
-	for _, r := range n.Routes {
+	for i, r := range n.Routes {
+		// The errors show the redacted URL, so a password in a route does not reach the log.
 		u, err := url.Parse(r)
-		if err != nil || u.Scheme != "nats" || u.Hostname() == "" || u.Port() == "" {
-			errs = append(errs, fmt.Errorf("invalid --nats-routes %q: use nats://<host>:<port>", r))
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("invalid --nats-routes (item %d): cannot parse the URL; use nats://<host>:<port>", i+1))
+		case u.Scheme != "nats" || u.Hostname() == "" || u.Port() == "" || u.User != nil:
+			errs = append(errs, fmt.Errorf("invalid --nats-routes %q: use nats://<host>:<port> without credentials", u.Redacted()))
 		}
 	}
 	switch n.StreamReplicas {
