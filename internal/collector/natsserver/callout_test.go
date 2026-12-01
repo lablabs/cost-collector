@@ -3,6 +3,7 @@ package natsserver
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,13 @@ func (l *logLines) add(prefix, args string) {
 	l.lines = append(l.lines, prefix+" "+args)
 }
 
+// snapshot returns a copy of the log lines.
+func (l *logLines) snapshot() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.lines...)
+}
+
 // contains reports whether a log line contains s.
 func (l *logLines) contains(s string) bool {
 	l.mu.Lock()
@@ -51,6 +59,12 @@ type calloutEnv struct {
 // startCallout starts a node, runs RunCallout with the dev verifier and creates the stream "DATA".
 func startCallout(t *testing.T) *calloutEnv {
 	t.Helper()
+	return startCalloutWith(t, identity.NewDevVerifier)
+}
+
+// startCalloutWith is startCallout with a verifier built by newVerifier.
+func startCalloutWith(t *testing.T, newVerifier func(logr.Logger) identity.Verifier) *calloutEnv {
+	t.Helper()
 	cfg := testConfig(t)
 	e, err := Start(cfg, logr.Discard())
 	if err != nil {
@@ -71,7 +85,7 @@ func startCallout(t *testing.T) *calloutEnv {
 	t.Cleanup(co.Close)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- RunCallout(ctx, co, issuer, identity.NewDevVerifier(log), log) }()
+	go func() { done <- RunCallout(ctx, co, issuer, newVerifier(log), log) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -107,18 +121,25 @@ func (c *calloutEnv) connectToken(t *testing.T, token string, opts ...nats.Optio
 	return nc, err
 }
 
-// agentJS connects as tenant "acme" with a token that has no exp and returns a JetStream context.
-func (c *calloutEnv) agentJS(t *testing.T) jetstream.JetStream {
+// connectTenant connects like an agent: a dev token with no exp and the inbox prefix _INBOX.<tenantID>.
+func (c *calloutEnv) connectTenant(t *testing.T, tenantID string, opts ...nats.Option) *nats.Conn {
 	t.Helper()
-	tok, err := identity.NewDevToken("acme", time.Time{})
+	tok, err := identity.NewDevToken(tenantID, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	nc, err := c.connectToken(t, tok)
+	opts = append([]nats.Option{nats.CustomInboxPrefix("_INBOX." + tenantID)}, opts...)
+	nc, err := c.connectToken(t, tok, opts...)
 	if err != nil {
-		t.Fatalf("connect with a dev token: %v", err)
+		t.Fatalf("connect with a dev token for %s: %v", tenantID, err)
 	}
-	js, err := jetstream.New(nc)
+	return nc
+}
+
+// agentJS connects as tenant "acme" like an agent and returns a JetStream context.
+func (c *calloutEnv) agentJS(t *testing.T) jetstream.JetStream {
+	t.Helper()
+	js, err := jetstream.New(c.connectTenant(t, "acme"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +175,7 @@ func TestCalloutAcceptsDevToken(t *testing.T) {
 		t.Errorf("ack stream = %q, want DATA", ack.Stream)
 	}
 	if !c.logs.contains("login accepted") || !c.logs.contains(`"tenantID"="acme"`) {
-		t.Errorf("log has no \"login accepted\" with tenantID acme: %v", c.logs.lines)
+		t.Errorf("log has no \"login accepted\" with tenantID acme: %v", c.logs.snapshot())
 	}
 }
 
@@ -222,11 +243,109 @@ func TestCalloutJetStreamAckWithoutJSAPI(t *testing.T) {
 	if _, err := js.AccountInfo(actx); err == nil {
 		t.Fatal("AccountInfo: want error, the agent must not have $JS.API permissions")
 	}
-	// A JetStream publish ack still comes back on _INBOX.
+	// A JetStream publish ack still comes back on the tenant inbox _INBOX.acme.
 	if _, err := js.Publish(ctx, "cost.agent.v1.data.acme.c1", []byte("x")); err != nil {
 		t.Fatalf("Publish with only the callout permissions: %v", err)
 	}
 	if n := c.streamMsgs(t); n != 1 {
 		t.Fatalf("stream messages = %d, want 1", n)
 	}
+}
+
+func TestCalloutTenantCannotReadOtherInboxes(t *testing.T) {
+	c := startCallout(t)
+	denied := make(chan string, 4)
+	evil := c.connectTenant(t, "evil", nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
+		if errors.Is(err, nats.ErrPermissionViolation) {
+			denied <- err.Error()
+		}
+	}))
+	got := make(chan *nats.Msg, 64)
+	for _, subj := range []string{"_INBOX.evil.>", "_INBOX.>", "_INBOX_COLLECTOR.>"} {
+		if _, err := evil.ChanSubscribe(subj, got); err != nil {
+			t.Fatalf("subscribe %s: %v", subj, err)
+		}
+	}
+	var errs []string
+	for len(errs) < 2 {
+		select {
+		case msg := <-denied:
+			errs = append(errs, msg)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("want 2 subscription permission errors, got %q", errs)
+		}
+	}
+	for _, want := range []string{`Subscription to "_INBOX.>"`, `Subscription to "_INBOX_COLLECTOR.>"`} {
+		if !strings.Contains(strings.Join(errs, "\n"), want) {
+			t.Errorf("no permission error for %s in %q", want, errs)
+		}
+	}
+	if err := evil.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Tenant acme publishes, and the collector fetches the message.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.agentJS(t).Publish(ctx, "cost.agent.v1.data.acme.c1", []byte("secret")); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	cons, err := c.js.CreateConsumer(ctx, "DATA", jetstream.ConsumerConfig{AckPolicy: jetstream.AckExplicitPolicy})
+	if err != nil {
+		t.Fatalf("CreateConsumer: %v", err)
+	}
+	batch, err := cons.Fetch(1, jetstream.FetchMaxWait(2*time.Second))
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	n := 0
+	for m := range batch.Messages() {
+		n++
+		_ = m.Ack()
+	}
+	if n != 1 {
+		t.Fatalf("collector fetched %d messages, want 1", n)
+	}
+
+	select {
+	case m := <-got:
+		t.Fatalf("tenant evil received a message on %s: %q", m.Subject, m.Data)
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
+// blockingVerifier blocks on the token "slow" until ctx is done; it passes other tokens to next.
+type blockingVerifier struct {
+	next identity.Verifier
+}
+
+// Verify blocks for the token "slow" and delegates every other token.
+func (b blockingVerifier) Verify(ctx context.Context, token string) (string, error) {
+	if token == "slow" {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return b.next.Verify(ctx, token)
+}
+
+func TestCalloutVerifyTimeout(t *testing.T) {
+	c := startCalloutWith(t, func(log logr.Logger) identity.Verifier {
+		return blockingVerifier{next: identity.NewDevVerifier(log)}
+	})
+	start := time.Now()
+	_, err := c.connectToken(t, "slow")
+	if err == nil {
+		t.Fatal("slow verifier: want connect error")
+	}
+	if !strings.Contains(err.Error(), "Authorization Violation") {
+		t.Errorf("error %v does not contain Authorization Violation", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("rejection took %s", d)
+	}
+	if !c.logs.contains("login rejected") || !c.logs.contains("deadline exceeded") {
+		t.Errorf("log has no \"login rejected\" with the timeout reason: %v", c.logs.snapshot())
+	}
+	// The handler is not stuck: the next login works.
+	c.connectTenant(t, "acme")
 }

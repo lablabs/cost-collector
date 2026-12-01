@@ -44,6 +44,10 @@ const (
 	accountsConfig = "accounts { " + AccountSystem + ": {}, " + AccountAuth + ": {}, " +
 		AccountCost + ": { jetstream: enabled } }"
 
+	// collectorInboxPrefix is the inbox prefix of the in-process connections.
+	// It is outside "_INBOX.", so no tenant inbox overlaps it.
+	collectorInboxPrefix = "_INBOX_COLLECTOR"
+
 	readyTimeout = 10 * time.Second
 	readyPoll    = 50 * time.Millisecond
 )
@@ -135,6 +139,7 @@ func (e *Embedded) connect(user string) (*nats.Conn, error) {
 	return nats.Connect(e.srv.ClientURL(),
 		nats.InProcessServer(e.srv),
 		nats.UserInfo(user, e.passwords[user]),
+		nats.CustomInboxPrefix(collectorInboxPrefix),
 		nats.Name("cost-collector-"+user))
 }
 

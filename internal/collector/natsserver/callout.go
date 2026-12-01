@@ -22,8 +22,13 @@ const (
 	userJWTMaxAge = time.Hour
 	// dataSubjectPrefix is the start of the agent data subject; the tenant ID follows it.
 	dataSubjectPrefix = "cost.agent.v1.data."
-	// inboxSubjects is the reply subject space; JetStream publish acks come back on it.
-	inboxSubjects = "_INBOX.>"
+	// tenantInboxPrefix is the start of the tenant inbox; the tenant ID follows it.
+	// JetStream publish acks come back on the tenant inbox. Each tenant has its own
+	// inbox, so a tenant cannot read the acks of other tenants or the collector's fetches.
+	tenantInboxPrefix = "_INBOX."
+	// verifyTimeout limits one token check. It is below the server auth timeout (2s without TLS),
+	// so a slow verifier gives a rejection and not a server timeout.
+	verifyTimeout = 1500 * time.Millisecond
 )
 
 // RunCallout answers authorization requests on nc until ctx is done.
@@ -54,7 +59,9 @@ func handleAuthRequest(ctx context.Context, m *nats.Msg, issuer nkeys.KeyPair, v
 	resp := jwt.NewAuthorizationResponseClaims(req.UserNkey)
 	resp.Audience = req.Server.ID
 
-	tenantID, err := v.Verify(ctx, req.ConnectOptions.Token)
+	vctx, cancel := context.WithTimeout(ctx, verifyTimeout)
+	tenantID, err := v.Verify(vctx, req.ConnectOptions.Token)
+	cancel()
 	if err == nil {
 		resp.Jwt, err = userJWT(req.UserNkey, tenantID, req.ConnectOptions.Token, issuer)
 	}
@@ -82,7 +89,7 @@ func userJWT(userNkey, tenantID, token string, issuer nkeys.KeyPair) (string, er
 	uc.Name = tenantID
 	uc.Audience = AccountCost
 	uc.Pub.Allow.Add(dataSubjectPrefix + tenantID + ".>")
-	uc.Sub.Allow.Add(inboxSubjects)
+	uc.Sub.Allow.Add(tenantInboxPrefix + tenantID + ".>")
 	expires := time.Now().Add(userJWTMaxAge)
 	if exp, ok := identity.ExpiryFromToken(token); ok && exp.Before(expires) {
 		expires = exp
