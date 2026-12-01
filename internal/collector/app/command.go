@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/lablabs/cost-collector/internal/cliutil"
+	"github.com/lablabs/cost-collector/internal/collector/ingest"
 	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/version"
 )
@@ -103,9 +104,12 @@ func newDevTokenCommand() *cobra.Command {
 	return cmd
 }
 
-// serve runs the HTTP server until ctx is done, then shuts it down gracefully.
+// serve runs the HTTP server and the gRPC listeners until ctx is done or one of them fails.
+// The first error stops both. Then it shuts both down gracefully.
 func serve(ctx context.Context, o *Options) error {
 	log := o.Logger()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 
 	mux := http.NewServeMux()
 	ok := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }
@@ -117,25 +121,50 @@ func serve(ctx context.Context, o *Options) error {
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	errc := make(chan error, 1)
+	httpErr := make(chan error, 1)
 	go func() {
 		log.Info("starting cost-collector", "version", version.String(), "address", srv.Addr)
-		errc <- srv.ListenAndServe()
+		err := srv.ListenAndServe()
+		if !errors.Is(err, http.ErrServerClosed) {
+			stop()
+		}
+		httpErr <- err
 	}()
 
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
+	specs := o.GRPCListenSpecs()
+	grpcErr := make(chan error, 1)
+	if len(specs) > 0 {
+		var v identity.Verifier
+		for _, s := range specs {
+			if s.Auth == ingest.AuthToken {
+				v = identity.NewDevVerifier(log)
+				break
+			}
+		}
+		go func() {
+			err := ingest.Serve(ctx, log, specs, v)
+			if err != nil {
+				stop()
+			}
+			grpcErr <- err
+		}()
+	} else {
+		grpcErr <- nil
 	}
+
+	<-ctx.Done()
 	log.Info("shutting down")
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.ShutdownTimeout)
 	defer cancel()
+	var errs []error
 	if err := srv.Shutdown(sctx); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+		errs = append(errs, fmt.Errorf("shutdown: %w", err))
 	}
-	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
-		return err
+	if err := <-httpErr; !errors.Is(err, http.ErrServerClosed) {
+		errs = append(errs, err)
 	}
-	return nil
+	if err := <-grpcErr; err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }

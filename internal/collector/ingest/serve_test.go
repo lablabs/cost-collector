@@ -1,0 +1,147 @@
+package ingest
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/go-logr/logr"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/identity"
+)
+
+func testLogger() logr.Logger { return logr.Discard() }
+
+func dial(t *testing.T, target string) *grpc.ClientConn {
+	t.Helper()
+	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+func sendOne(ctx context.Context, conn *grpc.ClientConn) (*costv1.SendResponse, error) {
+	stream, err := costv1.NewIngestServiceClient(conn).Send(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req := &costv1.SendRequest{Body: &costv1.SendRequest_Example{Example: &costv1.ExampleMessage{Id: "1", Text: "x"}}}
+	if err := stream.Send(req); err != nil {
+		// The real status comes from CloseAndRecv.
+		_, rerr := stream.CloseAndRecv()
+		return nil, rerr
+	}
+	return stream.CloseAndRecv()
+}
+
+func TestServeUnixSocket(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "ingest.sock")
+	if err := os.WriteFile(sock, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ParseListenSpec("unix://" + sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, testLogger(), []ListenSpec{spec}, nil) }()
+
+	conn := dial(t, "unix://"+sock)
+	var hresp *grpc_health_v1.HealthCheckResponse
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rctx, rcancel := context.WithTimeout(ctx, time.Second)
+		hresp, err = grpc_health_v1.NewHealthClient(conn).Check(rctx, &grpc_health_v1.HealthCheckRequest{})
+		rcancel()
+		if err == nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hresp.Status != grpc_health_v1.HealthCheckResponse_SERVING {
+		t.Fatalf("health = %v", hresp.Status)
+	}
+
+	mctx := metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1")
+	resp, err := sendOne(mctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Received != 1 {
+		t.Fatalf("Received = %d", resp.Received)
+	}
+	fi, err := os.Stat(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o660 {
+		t.Fatalf("mode = %v, want 0660", fi.Mode().Perm())
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return")
+	}
+	if _, err := os.Stat(sock); !os.IsNotExist(err) {
+		t.Fatalf("socket file should be removed, stat err = %v", err)
+	}
+}
+
+func TestServeTCPNeedsToken(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := ListenSpec{Raw: "tcp://" + l.Addr().String(), Network: "tcp", Address: l.Addr().String(), Auth: AuthToken}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()))
+	}()
+
+	conn := dial(t, l.Addr().String())
+	mctx := metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1")
+	if _, err := sendOne(mctx, conn); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("code = %v, want Unauthenticated (%v)", status.Code(err), err)
+	}
+
+	tok, _ := identity.NewDevToken("acme", time.Now().Add(time.Hour))
+	mctx = metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1", "authorization", "Bearer "+tok)
+	resp, err := sendOne(mctx, conn)
+	if err != nil || resp.Received != 1 {
+		t.Fatalf("resp=%v err=%v", resp, err)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ServeListeners = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServeListeners did not return")
+	}
+}
