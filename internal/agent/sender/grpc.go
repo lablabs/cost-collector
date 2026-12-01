@@ -113,17 +113,26 @@ func NewGRPCSender(cfg GRPCConfig, log logr.Logger) (Sender, error) {
 func tlsCredentials(caFile string) (credentials.TransportCredentials, error) {
 	tc := &tls.Config{MinVersion: tls.VersionTLS12}
 	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
+		pool, err := loadCAPool(caFile)
 		if err != nil {
-			return nil, fmt.Errorf("read CA file: %w", err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("CA file %q has no valid certificate", caFile)
+			return nil, err
 		}
 		tc.RootCAs = pool
 	}
 	return credentials.NewTLS(tc), nil
+}
+
+// loadCAPool reads the PEM CA bundle in caFile into a certificate pool.
+func loadCAPool(caFile string) (*x509.CertPool, error) {
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("read CA file: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("CA file %q has no valid certificate", caFile)
+	}
+	return pool, nil
 }
 
 // openStream opens a stream with the identity metadata. The caller holds mu.

@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
@@ -15,6 +16,7 @@ import (
 	"github.com/lablabs/cost-collector/internal/agent/controller"
 	"github.com/lablabs/cost-collector/internal/agent/sender"
 	"github.com/lablabs/cost-collector/internal/cliutil"
+	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/version"
 )
 
@@ -69,7 +71,7 @@ func run(ctx context.Context, o *Options) error {
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		return fmt.Errorf("add ready check: %w", err)
 	}
-	if o.Transport == "grpc" {
+	if o.Transport != "none" {
 		if err := addSender(ctx, mgr, o, log); err != nil {
 			return err
 		}
@@ -77,12 +79,41 @@ func run(ctx context.Context, o *Options) error {
 	return mgr.Start(ctx)
 }
 
-// addSender builds the gRPC sender and adds the example runnable to mgr.
+// addSender builds the sender of o.Transport and adds the example runnable to mgr.
 func addSender(ctx context.Context, mgr ctrl.Manager, o *Options, log logr.Logger) error {
 	// The API reader is a direct client. It works before the cache starts.
 	id, token, err := loadIdentity(ctx, mgr.GetAPIReader(), o)
 	if err != nil {
 		return err
+	}
+	s, endpoint, err := newSender(o, id, token, log)
+	if err != nil {
+		return fmt.Errorf("create sender: %w", err)
+	}
+	if err := mgr.Add(sender.NewExampleRunnable(s, o.SendInterval, ctrl.Log.WithName("sender"))); err != nil {
+		return fmt.Errorf("add sender: %w", err)
+	}
+	log.Info("sender started", "transport", o.Transport, "endpoint", endpoint,
+		"tenantID", id.TenantID, "clusterID", id.ClusterID)
+	return nil
+}
+
+// newSender builds the sender of o.Transport and returns it with the endpoint that it connects to.
+func newSender(o *Options, id identity.Identity, token string, log logr.Logger) (sender.Sender, string, error) {
+	slog := ctrl.Log.WithName("sender")
+	if o.Transport == "nats" {
+		if strings.HasPrefix(o.NATSURL, "nats://") || strings.HasPrefix(o.NATSURL, "ws://") {
+			log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", o.NATSURL)
+		}
+		s, err := sender.NewNATSSender(sender.NATSConfig{
+			URL:         o.NATSURL,
+			Token:       token,
+			TenantID:    id.TenantID,
+			ClusterID:   id.ClusterID,
+			ClusterName: id.ClusterName,
+			CAFile:      o.CollectorCAFile,
+		}, slog)
+		return s, o.NATSURL, err
 	}
 	if token != "" && !o.CollectorTLS {
 		log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", o.CollectorEndpoint)
@@ -94,14 +125,6 @@ func addSender(ctx context.Context, mgr ctrl.Manager, o *Options, log logr.Logge
 		Token:       token,
 		ClusterID:   id.ClusterID,
 		ClusterName: id.ClusterName,
-	}, ctrl.Log.WithName("sender"))
-	if err != nil {
-		return fmt.Errorf("create sender: %w", err)
-	}
-	if err := mgr.Add(sender.NewExampleRunnable(s, o.SendInterval, ctrl.Log.WithName("sender"))); err != nil {
-		return fmt.Errorf("add sender: %w", err)
-	}
-	log.Info("sender started", "transport", o.Transport, "endpoint", o.CollectorEndpoint,
-		"tenantID", id.TenantID, "clusterID", id.ClusterID)
-	return nil
+	}, slog)
+	return s, o.CollectorEndpoint, err
 }

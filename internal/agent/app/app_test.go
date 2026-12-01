@@ -116,3 +116,36 @@ func TestValidateTransport(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateNATSTransport(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(o *Options)
+		wantErr string
+	}{
+		{"valid", func(o *Options) {}, ""},
+		{"no url", func(o *Options) { o.NATSURL = "" }, "--nats-url"},
+		{"no token file", func(o *Options) { o.CollectorTokenFile = "" }, "--collector-token-file"},
+		{"collector tls", func(o *Options) { o.CollectorTLS = true }, "--collector-tls"},
+		{"ca file with tls url", func(o *Options) { o.NATSURL, o.CollectorCAFile = "tls://nats:4222", "/ca" }, ""},
+		{"ca file with wss url", func(o *Options) { o.NATSURL, o.CollectorCAFile = "wss://nats.example.com:443", "/ca" }, ""},
+		{"ca file with plain url", func(o *Options) { o.CollectorCAFile = "/ca" }, "--collector-ca-file"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := NewOptions()
+			o.Transport, o.NATSURL, o.CollectorTokenFile = "nats", "nats://nats:4222", "/token"
+			tt.mutate(o)
+			err := o.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() = %v, want error that contains %q", err, tt.wantErr)
+			}
+		})
+	}
+}

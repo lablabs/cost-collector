@@ -33,8 +33,10 @@ type Options struct {
 	LeaderElect      bool
 	LeaderElectionID string
 	LeaderElectionNS string
-	// Transport selects how the agent sends data: none or grpc.
+	// Transport selects how the agent sends data: none, grpc or nats.
 	Transport string
+	// NATSURL is the URL of the collector NATS server.
+	NATSURL string
 	// CollectorEndpoint is the gRPC target of the collector.
 	CollectorEndpoint string
 	// CollectorTLS enables TLS on the collector connection.
@@ -70,11 +72,12 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.BoolVar(&o.LeaderElect, "leader-elect", o.LeaderElect, "Enable leader election. Only the leader runs the controllers.")
 	fs.StringVar(&o.LeaderElectionID, "leader-election-id", o.LeaderElectionID, "Name of the leader election lease.")
 	fs.StringVar(&o.LeaderElectionNS, "leader-election-namespace", o.LeaderElectionNS, "Namespace of the leader election lease. Empty means the pod namespace.")
-	fs.StringVar(&o.Transport, "transport", o.Transport, "How the agent sends data to the collector: none or grpc.")
+	fs.StringVar(&o.Transport, "transport", o.Transport, "How the agent sends data to the collector: none, grpc or nats.")
+	fs.StringVar(&o.NATSURL, "nats-url", o.NATSURL, "NATS URL of the collector, for example nats://collector-nats:4222 or wss://nats.example.com:443. Required for --transport=nats.")
 	fs.StringVar(&o.CollectorEndpoint, "collector-endpoint", o.CollectorEndpoint, "gRPC target of the collector, for example dns:///collector:9090 or unix:///run/collector.sock. Required for --transport=grpc.")
 	fs.BoolVar(&o.CollectorTLS, "collector-tls", o.CollectorTLS, "Use TLS for the collector connection. Not allowed with a unix:// endpoint.")
-	fs.StringVar(&o.CollectorCAFile, "collector-ca-file", o.CollectorCAFile, "Path of a CA bundle that verifies the collector certificate. Requires --collector-tls.")
-	fs.StringVar(&o.CollectorTokenFile, "collector-token-file", o.CollectorTokenFile, "Path of the file that holds the JWT for the collector.")
+	fs.StringVar(&o.CollectorCAFile, "collector-ca-file", o.CollectorCAFile, "Path of a CA bundle that verifies the collector certificate. Requires --collector-tls, or a tls:// or wss:// --nats-url.")
+	fs.StringVar(&o.CollectorTokenFile, "collector-token-file", o.CollectorTokenFile, "Path of the file that holds the JWT for the collector. Required for --transport=nats.")
 	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster. The cluster ID comes from the kube-system namespace UID.")
 	fs.DurationVar(&o.SendInterval, "send-interval", o.SendInterval, "Time between two sends to the collector. For now the agent sends example messages.")
 
@@ -104,19 +107,40 @@ func (o *Options) Validate() error {
 		if o.CollectorEndpoint == "" {
 			errs = append(errs, errors.New("--collector-endpoint must not be empty when --transport is grpc"))
 		}
+	case "nats":
+		errs = append(errs, o.validateNATS()...)
 	default:
-		errs = append(errs, fmt.Errorf("--transport must be none or grpc, got %q", o.Transport))
+		errs = append(errs, fmt.Errorf("--transport must be none, grpc or nats, got %q", o.Transport))
 	}
 	if o.CollectorTLS && strings.HasPrefix(o.CollectorEndpoint, "unix:") {
 		errs = append(errs, errors.New("--collector-tls is not allowed with a unix:// endpoint"))
 	}
-	if o.CollectorCAFile != "" && !o.CollectorTLS {
+	if o.Transport != "nats" && o.CollectorCAFile != "" && !o.CollectorTLS {
 		errs = append(errs, errors.New("--collector-ca-file requires --collector-tls"))
 	}
 	if o.SendInterval <= 0 {
 		errs = append(errs, errors.New("--send-interval must be positive"))
 	}
 	return errors.Join(errs...)
+}
+
+// validateNATS returns the problems of the --transport=nats settings.
+// The --nats-url scheme selects TLS, so --collector-tls is not allowed, and --collector-ca-file needs a TLS scheme.
+func (o *Options) validateNATS() []error {
+	var errs []error
+	if o.NATSURL == "" {
+		errs = append(errs, errors.New("--nats-url must not be empty when --transport is nats"))
+	}
+	if o.CollectorTokenFile == "" {
+		errs = append(errs, errors.New("--collector-token-file must not be empty when --transport is nats"))
+	}
+	if o.CollectorTLS {
+		errs = append(errs, errors.New("--collector-tls is not allowed when --transport is nats; use a tls:// or wss:// --nats-url"))
+	}
+	if o.CollectorCAFile != "" && !strings.HasPrefix(o.NATSURL, "tls://") && !strings.HasPrefix(o.NATSURL, "wss://") {
+		errs = append(errs, errors.New("--collector-ca-file requires a tls:// or wss:// --nats-url when --transport is nats"))
+	}
+	return errs
 }
 
 // ManagerOptions converts Options into controller-runtime manager options.

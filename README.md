@@ -147,11 +147,12 @@ Env prefix: `COST_AGENT_`.
 | `--health-probe-bind-address` | `:8081` | Health probe address (`/healthz`, `/readyz`). |
 | `--metrics-bind-address` | `0` | Prometheus metrics address. `0` disables it. |
 | `--kubeconfig` | in-cluster | Path to a kubeconfig. Only for out-of-cluster runs. |
-| `--transport` | `none` | How the agent sends data: `none` or `grpc`. |
+| `--transport` | `none` | How the agent sends data: `none`, `grpc` or `nats`. |
+| `--nats-url` | empty | NATS URL of the collector, for example `nats://collector-nats:4222` or `wss://nats.example.com:443`. Required for `--transport=nats`. A `tls://` or `wss://` URL enables TLS. |
 | `--collector-endpoint` | empty | gRPC target of the collector. Required for `--transport=grpc`. |
-| `--collector-tls` | `false` | Use TLS for the collector connection. Not allowed with a `unix://` endpoint. |
-| `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls`. |
-| `--collector-token-file` | empty | File that holds the JWT for the collector. |
+| `--collector-tls` | `false` | Use TLS for the gRPC collector connection. Not allowed with a `unix://` endpoint or with `--transport=nats`. |
+| `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls` (gRPC) or a `tls://` or `wss://` `--nats-url` (NATS). |
+| `--collector-token-file` | empty | File that holds the JWT for the collector. Required for `--transport=nats`. |
 | `--cluster-name` | empty | Display name of the cluster. |
 | `--send-interval` | `30s` | Time between two sends to the collector. For now the agent sends example messages. |
 | `--zap-devel`, `--zap-encoder`, `--zap-log-level`, `--zap-stacktrace-level`, `--zap-time-encoding` | | Log settings of controller-runtime. |
