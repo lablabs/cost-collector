@@ -24,13 +24,26 @@ const (
 
 	// streamSubjects is the subject filter of the ingest stream.
 	streamSubjects = "cost.agent.v1.>"
-	// consumerFilter is the subject filter of the collector consumer.
-	consumerFilter = "cost.agent.v1.data.>"
+	// consumerFilter is the subject filter of the collector consumer. It covers the whole stream,
+	// so the consumer acknowledges or terminates every stored message.
+	consumerFilter = streamSubjects
 	// duplicateWindow is the time in which the stream drops a message with a known Nats-Msg-Id.
 	duplicateWindow = 2 * time.Minute
-	// StreamRetryInterval is the time between two attempts of WaitForStream.
+	// streamRetention removes a message from the stream when the consumer acknowledges or terminates it.
+	streamRetention = jetstream.WorkQueuePolicy
+	// streamMaxAge is the longest time that the stream keeps a message the consumer has not handled.
+	streamMaxAge = 72 * time.Hour
+	// streamMaxBytes is the largest size of the stream on disk.
+	streamMaxBytes = 512 << 20
+	// streamDiscard removes the oldest messages when the stream reaches a limit.
+	streamDiscard = jetstream.DiscardOld
+	// StreamRetryInterval is the time between two attempts of WaitForStream and EnsureConsumer.
 	StreamRetryInterval = 2 * time.Second
 )
+
+// ErrStreamRetention is returned when the existing ingest stream has another retention policy.
+// JetStream cannot change the retention to or from work queue, so retries do not help.
+var ErrStreamRetention = errors.New("ingest stream has the wrong retention policy")
 
 // EnsureStream creates the ingest stream or updates its config, and returns the stream.
 func EnsureStream(ctx context.Context, js jetstream.JetStream, replicas int) (jetstream.Stream, error) {
@@ -40,6 +53,10 @@ func EnsureStream(ctx context.Context, js jetstream.JetStream, replicas int) (je
 		Storage:    jetstream.FileStorage,
 		Replicas:   replicas,
 		Duplicates: duplicateWindow,
+		Retention:  streamRetention,
+		MaxAge:     streamMaxAge,
+		MaxBytes:   streamMaxBytes,
+		Discard:    streamDiscard,
 		// Tenants share the stream, so no client may remove or replace messages.
 		DenyDelete:        true,
 		DenyPurge:         true,
@@ -48,6 +65,11 @@ func EnsureStream(ctx context.Context, js jetstream.JetStream, replicas int) (je
 		AllowMsgSchedules: false,
 	})
 	if err != nil {
+		if old, ierr := js.Stream(ctx, StreamName); ierr == nil && old.CachedInfo().Config.Retention != streamRetention {
+			return nil, fmt.Errorf("%w: stream %s has retention %s, want %s, and JetStream cannot change it: "+
+				"delete the stream %s (dev only, this drops its messages): %w",
+				ErrStreamRetention, StreamName, old.CachedInfo().Config.Retention, streamRetention, StreamName, err)
+		}
 		return nil, fmt.Errorf("ensure stream %s: %w", StreamName, err)
 	}
 	return s, nil
@@ -66,11 +88,12 @@ func WaitForStream(ctx context.Context, js jetstream.JetStream, replicas int, in
 }
 
 // retry calls fn every interval until fn returns nil or ctx is done. It logs each failure.
+// It returns ErrStreamRetention at once, because a retry cannot fix it.
 func retry(ctx context.Context, interval time.Duration, log logr.Logger, fn func() error) error {
 	for {
 		err := fn()
-		if err == nil {
-			return nil
+		if err == nil || errors.Is(err, ErrStreamRetention) {
+			return err
 		}
 		log.Info("waiting for JetStream", "error", err.Error())
 		select {
@@ -81,18 +104,29 @@ func retry(ctx context.Context, interval time.Duration, log logr.Logger, fn func
 	}
 }
 
-// Consume reads the agent data from stream s with the durable consumer "collector" until ctx is done.
-// It logs and acknowledges each valid message, and logs and terminates each invalid message.
-func Consume(ctx context.Context, s jetstream.Stream, log logr.Logger) error {
-	log = log.WithName("consumer")
-	cons, err := s.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
-		Durable:       ConsumerName,
-		AckPolicy:     jetstream.AckExplicitPolicy,
-		FilterSubject: consumerFilter,
+// EnsureConsumer creates or updates the durable pull consumer "collector" on stream s.
+// It retries every interval until it succeeds or ctx is done.
+func EnsureConsumer(ctx context.Context, s jetstream.Stream, interval time.Duration, log logr.Logger) (jetstream.Consumer, error) {
+	var cons jetstream.Consumer
+	err := retry(ctx, interval, log, func() error {
+		var err error
+		cons, err = s.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
+			Durable:       ConsumerName,
+			AckPolicy:     jetstream.AckExplicitPolicy,
+			FilterSubject: consumerFilter,
+		})
+		if err != nil {
+			return fmt.Errorf("ensure consumer %s: %w", ConsumerName, err)
+		}
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("create consumer %s: %w", ConsumerName, err)
-	}
+	return cons, err
+}
+
+// Consume reads the agent data with consumer cons until ctx is done.
+// It logs and acknowledges each valid message, and logs and terminates each invalid message.
+func Consume(ctx context.Context, cons jetstream.Consumer, log logr.Logger) error {
+	log = log.WithName("consumer")
 	cc, err := cons.Consume(func(m jetstream.Msg) { handleMsg(m, log) },
 		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
 			if ctx.Err() == nil {
@@ -140,6 +174,10 @@ func decodeMsg(m jetstream.Msg) (tenantID, clusterID string, req *costv1.SendReq
 	req = &costv1.SendRequest{}
 	if err := proto.Unmarshal(m.Data(), req); err != nil {
 		return "", "", nil, fmt.Errorf("decode payload: %w", err)
+	}
+	// An empty body or a body type that this version does not know has no example message.
+	if req.GetExample() == nil {
+		return "", "", nil, errors.New("no body")
 	}
 	return tenantID, clusterID, req, nil
 }

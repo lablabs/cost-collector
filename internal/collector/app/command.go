@@ -246,14 +246,18 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 	return r, nil
 }
 
-// consume waits for the ingest stream, marks the runtime ready and consumes the stream until ctx is done.
+// consume waits for the ingest stream and the consumer, marks the runtime ready and consumes the stream until ctx is done.
 func (r *natsRuntime) consume(ctx context.Context, js jetstream.JetStream, replicas int, log logr.Logger) error {
 	s, err := natsserver.WaitForStream(ctx, js, replicas, natsserver.StreamRetryInterval, log)
 	if err != nil {
 		return err
 	}
+	cons, err := natsserver.EnsureConsumer(ctx, s, natsserver.StreamRetryInterval, log)
+	if err != nil {
+		return err
+	}
 	r.ready.Store(true)
-	return natsserver.Consume(ctx, s, log)
+	return natsserver.Consume(ctx, cons, log)
 }
 
 // closeConns closes the in-process connections.
@@ -340,22 +344,28 @@ func serve(ctx context.Context, o *Options) error {
 
 	<-ctx.Done()
 	log.Info("shutting down")
+	// HTTP, gRPC and NATS shut down in parallel and share one --shutdown-timeout budget.
+	// ingest.Serve already stops on ctx done and limits its own stop to the same timeout.
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.ShutdownTimeout)
 	defer cancel()
-	var errs []error
-	if err := srv.Shutdown(sctx); err != nil {
-		errs = append(errs, fmt.Errorf("shutdown: %w", err))
-	}
-	if err := <-httpErr; !errors.Is(err, http.ErrServerClosed) {
-		errs = append(errs, err)
-	}
-	if err := <-grpcErr; err != nil {
-		errs = append(errs, err)
-	}
-	if nr != nil {
-		if err := nr.shutdown(sctx); err != nil {
+	httpDone := make(chan error, 1)
+	go func() {
+		var errs []error
+		if err := srv.Shutdown(sctx); err != nil {
+			errs = append(errs, fmt.Errorf("shutdown: %w", err))
+		}
+		if err := <-httpErr; !errors.Is(err, http.ErrServerClosed) {
 			errs = append(errs, err)
 		}
-	}
-	return errors.Join(errs...)
+		httpDone <- errors.Join(errs...)
+	}()
+	natsDone := make(chan error, 1)
+	go func() {
+		if nr == nil {
+			natsDone <- nil
+			return
+		}
+		natsDone <- nr.shutdown(sctx)
+	}()
+	return errors.Join(<-httpDone, <-grpcErr, <-natsDone)
 }

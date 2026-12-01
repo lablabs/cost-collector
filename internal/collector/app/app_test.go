@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,12 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/nats-io/nkeys"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+
+	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/collector/ingest"
 
 	"github.com/lablabs/cost-collector/internal/identity"
 )
@@ -66,32 +73,12 @@ func TestRootWithoutSubcommandPrintsHelp(t *testing.T) {
 
 func TestServeAnswersHealthAndStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	errc := make(chan error, 1)
-	go func() {
-		_, err := execute(ctx, t, "--log-level", "error", "serve", "--listen-address", "127.0.0.1:18089")
-		errc <- err
-	}()
-
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		resp, err := http.Get("http://127.0.0.1:18089/readyz")
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("readyz status = %d", resp.StatusCode)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("server did not start: %v", err)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-
+	defer cancel()
+	addr := freeAddr(t)
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr)
+	waitReady(t, addr, errc)
 	cancel()
-	if err := <-errc; err != nil {
-		t.Fatalf("serve returned %v, want nil after cancel", err)
-	}
+	waitStopped(t, errc, 5*time.Second)
 }
 
 func TestDevTokenCommand(t *testing.T) {
@@ -356,24 +343,44 @@ func writeSeed(t *testing.T) string {
 	return path
 }
 
-func TestServeWithNATSBecomesReadyAndStops(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+// freeAddr returns a 127.0.0.1 TCP address with a port that is free at the time of the call.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
+// natsArgs returns the serve flags of a single NATS node with a random client port.
+func natsArgs(t *testing.T) []string {
+	return []string{"--nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
+		"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", writeSeed(t)}
+}
+
+// startServe runs the root command with args in the background and returns its error channel.
+func startServe(ctx context.Context, t *testing.T, args ...string) <-chan error {
+	t.Helper()
 	errc := make(chan error, 1)
 	go func() {
-		_, err := execute(ctx, t, "--log-level", "error", "serve", "--listen-address", "127.0.0.1:18090",
-			"--nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
-			"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", writeSeed(t))
+		_, err := execute(ctx, t, args...)
 		errc <- err
 	}()
+	return errc
+}
 
+// waitReady waits until GET /readyz on addr returns 200.
+func waitReady(t *testing.T, addr string, errc <-chan error) {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		resp, err := http.Get("http://127.0.0.1:18090/readyz")
+		resp, err := http.Get("http://" + addr + "/readyz")
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				break
+				return
 			}
 		}
 		if time.Now().After(deadline) {
@@ -385,16 +392,61 @@ func TestServeWithNATSBecomesReadyAndStops(t *testing.T) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
 
-	cancel()
+// waitStopped waits at most limit for serve to return and fails the test unless it returns nil.
+func waitStopped(t *testing.T, errc <-chan error, limit time.Duration) {
+	t.Helper()
 	select {
 	case err := <-errc:
 		if err != nil {
 			t.Fatalf("serve returned %v, want nil after cancel", err)
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("serve did not stop")
+	case <-time.After(limit):
+		t.Fatalf("serve did not stop within %s", limit)
 	}
+}
+
+func TestServeWithNATSBecomesReadyAndStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	errc := startServe(ctx, t, append([]string{"--log-level", "error", "serve", "--listen-address", addr}, natsArgs(t)...)...)
+	waitReady(t, addr, errc)
+	cancel()
+	waitStopped(t, errc, 20*time.Second)
+}
+
+// TestServeShutdownWithOpenGRPCStream checks that the HTTP, gRPC and NATS shutdowns share one budget:
+// an open gRPC stream uses the full timeout, and serve still returns nil.
+func TestServeShutdownWithOpenGRPCStream(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr, grpcAddr := freeAddr(t), freeAddr(t)
+	const timeout = time.Second
+	errc := startServe(ctx, t, append([]string{"--log-level", "error", "serve", "--listen-address", addr,
+		"--shutdown-timeout", timeout.String(), "--grpc-listen", "tcp://" + grpcAddr + "?auth=none"}, natsArgs(t)...)...)
+	waitReady(t, addr, errc)
+
+	conn, err := grpc.NewClient(grpcAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	sctx := metadata.AppendToOutgoingContext(context.Background(), ingest.MDClusterID, "c1")
+	stream, err := costv1.NewIngestServiceClient(conn).Send(sctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&costv1.SendRequest{Body: &costv1.SendRequest_Example{Example: &costv1.ExampleMessage{Id: "1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Header(); err != nil {
+		t.Fatalf("stream header: %v", err)
+	}
+
+	cancel()
+	waitStopped(t, errc, timeout+3*time.Second)
 }
 
 func TestServeWithNATSRejectsBadSeed(t *testing.T) {
@@ -403,7 +455,7 @@ func TestServeWithNATSRejectsBadSeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, seed := range []string{path, filepath.Join(t.TempDir(), "missing")} {
-		_, err := execute(context.Background(), t, "--log-level", "error", "serve", "--listen-address", "127.0.0.1:18091",
+		_, err := execute(context.Background(), t, "--log-level", "error", "serve", "--listen-address", freeAddr(t),
 			"--nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
 			"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", seed)
 		if err == nil || !strings.Contains(err.Error(), "seed") {

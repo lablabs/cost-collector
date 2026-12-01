@@ -3,12 +3,14 @@ package natsserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -60,6 +62,10 @@ func TestEnsureStreamIdempotent(t *testing.T) {
 		cfg.Replicas != 1 || cfg.Duplicates != 2*time.Minute {
 		t.Errorf("config = subjects %v storage %v replicas %d duplicates %s", cfg.Subjects, cfg.Storage, cfg.Replicas, cfg.Duplicates)
 	}
+	if cfg.Retention != jetstream.WorkQueuePolicy || cfg.MaxAge != 72*time.Hour || cfg.MaxBytes != 512<<20 ||
+		cfg.Discard != jetstream.DiscardOld {
+		t.Errorf("limits = retention %v max age %s max bytes %d discard %v", cfg.Retention, cfg.MaxAge, cfg.MaxBytes, cfg.Discard)
+	}
 	// Tenants must not purge, delete, roll up, set TTLs or schedule messages.
 	if !cfg.DenyDelete || !cfg.DenyPurge || cfg.AllowRollup || cfg.AllowMsgTTL || cfg.AllowMsgSchedules {
 		t.Errorf("config = DenyDelete %v DenyPurge %v AllowRollup %v AllowMsgTTL %v AllowMsgSchedules %v",
@@ -71,7 +77,8 @@ func TestEnsureStreamUpdatesSubjects(t *testing.T) {
 	c := startCalloutWith(t, identity.NewDevVerifier)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := c.js.CreateStream(ctx, jetstream.StreamConfig{Name: StreamName, Subjects: []string{"cost.old.>"}}); err != nil {
+	if _, err := c.js.CreateStream(ctx, jetstream.StreamConfig{Name: StreamName, Subjects: []string{"cost.old.>"},
+		Retention: jetstream.WorkQueuePolicy}); err != nil {
 		t.Fatalf("CreateStream: %v", err)
 	}
 	if _, err := EnsureStream(ctx, c.js, 1); err != nil {
@@ -79,6 +86,19 @@ func TestEnsureStreamUpdatesSubjects(t *testing.T) {
 	}
 	if got := streamInfo(t, c.js).Config.Subjects; !slices.Equal(got, []string{"cost.agent.v1.>"}) {
 		t.Fatalf("subjects = %v, want [cost.agent.v1.>]", got)
+	}
+}
+
+func TestEnsureStreamRejectsRetentionChange(t *testing.T) {
+	c := startCalloutWith(t, identity.NewDevVerifier)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.js.CreateStream(ctx, jetstream.StreamConfig{Name: StreamName, Subjects: []string{"cost.agent.v1.>"}}); err != nil {
+		t.Fatalf("CreateStream: %v", err)
+	}
+	_, err := EnsureStream(ctx, c.js, 1)
+	if err == nil || !strings.Contains(err.Error(), StreamName) || !strings.Contains(err.Error(), "delete") {
+		t.Fatalf("error = %v, want a retention error that names %s and says to delete it", err, StreamName)
 	}
 }
 
@@ -103,6 +123,15 @@ func TestRetryUntilOK(t *testing.T) {
 	if err := retry(ctx, time.Millisecond, funcr.New(logs.add, funcr.Options{}), func() error { return errors.New("down") }); err == nil {
 		t.Fatal("canceled ctx: want error")
 	}
+
+	calls.Store(0)
+	err = retry(context.Background(), time.Millisecond, logr.Discard(), func() error {
+		calls.Add(1)
+		return fmt.Errorf("wrapped: %w", ErrStreamRetention)
+	})
+	if !errors.Is(err, ErrStreamRetention) || calls.Load() != 1 {
+		t.Fatalf("err = %v, calls = %d, want ErrStreamRetention after 1 call", err, calls.Load())
+	}
 }
 
 // consumeEnv is a node with a callout service, the ingest stream and a running consumer.
@@ -124,8 +153,14 @@ func startConsume(t *testing.T) *consumeEnv {
 		t.Fatalf("EnsureStream: %v", err)
 	}
 	clogs := &logLines{}
+	log := funcr.New(clogs.add, funcr.Options{})
+	cons, err := EnsureConsumer(sctx, s, time.Millisecond, log)
+	if err != nil {
+		cancel()
+		t.Fatalf("EnsureConsumer: %v", err)
+	}
 	done := make(chan error, 1)
-	go func() { done <- Consume(ctx, s, funcr.New(clogs.add, funcr.Options{})) }()
+	go func() { done <- Consume(ctx, cons, log) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -232,6 +267,32 @@ func TestConsumeDropsMessageWithoutMsgID(t *testing.T) {
 	if n := c.countLog(`"received"`); n != 0 {
 		t.Fatalf("received lines = %d, want 0", n)
 	}
+}
+
+func TestConsumeDropsMessageWithoutBody(t *testing.T) {
+	c := startConsume(t)
+	b, err := proto.Marshal(&costv1.SendRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.publish(t, c.agentJS(t), "empty", b)
+	c.waitLog(t, `"dropped"`, "no body")
+	if n := c.countLog(`"received"`); n != 0 {
+		t.Fatalf("received lines = %d, want 0", n)
+	}
+}
+
+func TestConsumeDropsOtherSubject(t *testing.T) {
+	c := startConsume(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	m := nats.NewMsg("cost.agent.v1.other.acme.c1")
+	m.Data = payload(t, "o1", "other")
+	m.Header.Set(jetstream.MsgIDHeader, "o1")
+	if _, err := c.js.PublishMsg(ctx, m); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	c.waitLog(t, `"dropped"`, `"subject"="cost.agent.v1.other.acme.c1"`)
 }
 
 func TestConsumeDedup(t *testing.T) {
