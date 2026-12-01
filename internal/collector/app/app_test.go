@@ -120,3 +120,47 @@ func TestDevTokenCommandTenantFromEnv(t *testing.T) {
 		t.Fatalf("tenant = %q", got)
 	}
 }
+
+func TestValidateGRPCListen(t *testing.T) {
+	tests := []struct {
+		name    string
+		specs   []string
+		wantErr string
+	}{
+		{"none", nil, ""},
+		{"valid", []string{"tcp://:9090", "unix:///run/cost/grpc.sock"}, ""},
+		{"duplicate", []string{"tcp://:9090", "tcp://:9090?auth=none"}, "duplicate"},
+		{"bad spec", []string{"http://:9090"}, "http://:9090"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := NewOptions()
+			o.GRPCListen = tt.specs
+			err := o.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() error = %v", err)
+				}
+				if len(o.GRPCListenSpecs()) != len(tt.specs) {
+					t.Fatalf("GRPCListenSpecs() = %v", o.GRPCListenSpecs())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() error = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestGRPCListenFlagAndEnv(t *testing.T) {
+	out, err := execute(context.Background(), t, "serve", "--help")
+	if err != nil || !strings.Contains(out, "--grpc-listen") {
+		t.Fatalf("help = %q, err = %v", out, err)
+	}
+	t.Setenv("COST_COLLECTOR_GRPC_LISTEN", "http://:1")
+	_, err = execute(context.Background(), t, "serve")
+	if err == nil || !strings.Contains(err.Error(), "http://:1") {
+		t.Fatalf("error = %v, want invalid spec from env", err)
+	}
+}

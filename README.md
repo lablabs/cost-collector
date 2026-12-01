@@ -99,6 +99,7 @@ Env prefix: `COST_COLLECTOR_`.
 | `--log-format` | all commands | `json` | `json` or `text`. |
 | `--listen-address` | `serve` | `:8080` | HTTP server address. |
 | `--shutdown-timeout` | `serve` | `15s` | Graceful shutdown timeout. |
+| `--grpc-listen` | `serve` | none | gRPC listener: `tcp://<host>:<port>` (auth `token` by default) or `unix://<absolute path>` (auth `none` by default). Add `?auth=token\|none` to change the auth mode. Repeat the flag for more listeners. No flag means no gRPC server. The env variable `COST_COLLECTOR_GRPC_LISTEN` takes one spec. |
 | `--tenant-id` | `dev-token` | | Tenant ID in the token. Required. |
 | `--ttl` | `dev-token` | `0` | Token lifetime. `0` means no `exp` claim. |
 

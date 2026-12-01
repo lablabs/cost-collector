@@ -9,6 +9,8 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/pflag"
+
+	"github.com/lablabs/cost-collector/internal/collector/ingest"
 )
 
 // Options holds all settings of cost-collector.
@@ -17,6 +19,9 @@ type Options struct {
 	LogFormat       string
 	ListenAddress   string
 	ShutdownTimeout time.Duration
+	GRPCListen      []string
+
+	grpcSpecs []ingest.ListenSpec
 }
 
 // NewOptions returns Options with the default values.
@@ -39,6 +44,9 @@ func (o *Options) AddGlobalFlags(fs *pflag.FlagSet) {
 func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.ListenAddress, "listen-address", o.ListenAddress, "Address of the HTTP server.")
 	fs.DurationVar(&o.ShutdownTimeout, "shutdown-timeout", o.ShutdownTimeout, "Graceful shutdown timeout.")
+	fs.StringArrayVar(&o.GRPCListen, "grpc-listen", o.GRPCListen,
+		"gRPC listener as tcp://<host>:<port> or unix://<absolute path>, with optional ?auth=token|none. "+
+			"Repeat the flag for more listeners. The environment variable takes one spec.")
 }
 
 // Validate returns all problems in Options as one joined error.
@@ -56,8 +64,27 @@ func (o *Options) Validate() error {
 	if o.ShutdownTimeout <= 0 {
 		errs = append(errs, errors.New("--shutdown-timeout must be positive"))
 	}
+	o.grpcSpecs = nil
+	seen := map[string]bool{}
+	for _, raw := range o.GRPCListen {
+		spec, err := ingest.ParseListenSpec(raw)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("invalid --grpc-listen: %w", err))
+			continue
+		}
+		key := spec.Network + "://" + spec.Address
+		if seen[key] {
+			errs = append(errs, fmt.Errorf("duplicate --grpc-listen address %q", raw))
+			continue
+		}
+		seen[key] = true
+		o.grpcSpecs = append(o.grpcSpecs, spec)
+	}
 	return errors.Join(errs...)
 }
+
+// GRPCListenSpecs returns the parsed --grpc-listen specs. Call it after Validate.
+func (o *Options) GRPCListenSpecs() []ingest.ListenSpec { return o.grpcSpecs }
 
 // Logger builds the logger from the log options. Call it after Validate.
 func (o *Options) Logger() logr.Logger {
