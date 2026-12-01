@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
@@ -93,9 +94,14 @@ func addSender(ctx context.Context, mgr ctrl.Manager, o *Options, log logr.Logge
 		if tenant, err = identity.TenantFromToken(token); err != nil {
 			return fmt.Errorf("collector token file %q: %w", o.CollectorTokenFile, err)
 		}
+		if !o.CollectorTLS {
+			log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", o.CollectorEndpoint)
+		}
 	}
 	// The API reader is a direct client. It works before the cache starts.
-	clusterID, err := clusterid.Get(ctx, mgr.GetAPIReader())
+	idCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	clusterID, err := clusterid.Get(idCtx, mgr.GetAPIReader())
 	if err != nil {
 		return fmt.Errorf("find cluster ID: %w", err)
 	}

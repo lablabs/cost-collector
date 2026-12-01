@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
@@ -157,4 +159,91 @@ func TestGRPCSenderSendsIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	log.waitFor(t, `"tenantID"="acme" "clusterID"="c1" "clusterName"="prod"`, 1)
+}
+
+func TestGRPCSenderStalledPeer(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	var conns []net.Conn
+	var mu sync.Mutex
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c) // Accept and never answer.
+			mu.Unlock()
+		}
+	}()
+	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+
+	s, err := NewGRPCSender(GRPCConfig{
+		Endpoint: l.Addr().String(), ClusterID: "c1",
+		InitialBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
+		CloseTimeout: 200 * time.Millisecond,
+	}, logr.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := s.Send(ctx, msg("1")); err == nil {
+		t.Fatal("Send to a stalled peer returned nil")
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Send took %v, want under 1s", d)
+	}
+	start = time.Now()
+	_ = s.Close()
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Close took %v, want under 1s", d)
+	}
+}
+
+func TestGRPCSenderRejectedGrowsBackoff(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startServer(t, "tcp://"+l.Addr().String()+"?auth=token", l, identity.NewDevVerifier(logr.Discard()), logr.Discard())
+
+	s, err := NewGRPCSender(GRPCConfig{
+		Endpoint: l.Addr().String(), Token: "not-a-token", ClusterID: "c1",
+		InitialBackoff: 10 * time.Millisecond, MaxBackoff: 80 * time.Millisecond,
+	}, logr.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	gs := s.(*grpcSender)
+	ctx := context.Background()
+	errs := 0
+	for i := 0; i < 12; i++ {
+		err := s.Send(ctx, msg("1"))
+		if err == nil {
+			continue
+		}
+		errs++
+		if c := status.Code(err); c != codes.Unauthenticated {
+			t.Fatalf("code = %v, want Unauthenticated (%v)", c, err)
+		}
+	}
+	if errs != 12 {
+		t.Fatalf("%d errors in 12 sends, want all", errs)
+	}
+	if got := gs.currentBackoff(); got != 80*time.Millisecond {
+		t.Fatalf("backoff = %v, want 80ms (max)", got)
+	}
 }

@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
@@ -28,6 +29,15 @@ const (
 
 	defaultInitialBackoff = time.Second
 	defaultMaxBackoff     = 30 * time.Second
+	defaultCloseTimeout   = 5 * time.Second
+
+	// The collector allows a ping every 5 minutes by default. A shorter period makes it close the connection.
+	// rejectProbe is how long a new stream waits for a rejection before the first write.
+	// The collector rejects a call before the handler runs. An accepted call sends no headers early.
+	rejectProbe = 100 * time.Millisecond
+
+	keepaliveTime    = 6 * time.Minute
+	keepaliveTimeout = 20 * time.Second
 )
 
 // GRPCConfig holds the settings of the gRPC sender.
@@ -48,6 +58,8 @@ type GRPCConfig struct {
 	InitialBackoff time.Duration
 	// MaxBackoff is the longest wait after send errors. Zero means 30 s.
 	MaxBackoff time.Duration
+	// CloseTimeout is the longest wait for the collector reply in Close. Zero means 5 s.
+	CloseTimeout time.Duration
 }
 
 // grpcSender sends messages on one client stream that it opens when needed.
@@ -61,6 +73,8 @@ type grpcSender struct {
 	stream  costv1.IngestService_SendClient
 	cancel  context.CancelFunc
 	backoff time.Duration
+	// sent counts the messages written on the open stream without an error.
+	sent int
 }
 
 // NewGRPCSender creates a Sender that connects to cfg.Endpoint. The connection opens on the first Send.
@@ -79,7 +93,14 @@ func NewGRPCSender(cfg GRPCConfig, log logr.Logger) (Sender, error) {
 		}
 		creds = c
 	}
-	conn, err := grpc.NewClient(cfg.Endpoint, grpc.WithTransportCredentials(creds))
+	if cfg.CloseTimeout <= 0 {
+		cfg.CloseTimeout = defaultCloseTimeout
+	}
+	conn, err := grpc.NewClient(cfg.Endpoint,
+		grpc.WithTransportCredentials(creds),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{
+			Time: keepaliveTime, Timeout: keepaliveTimeout, PermitWithoutStream: false,
+		}))
 	if err != nil {
 		return nil, fmt.Errorf("create gRPC client for %q: %w", cfg.Endpoint, err)
 	}
@@ -110,7 +131,8 @@ func tlsCredentials(caFile string) (credentials.TransportCredentials, error) {
 }
 
 // openStream opens a stream with the identity metadata. The caller holds mu.
-func (g *grpcSender) openStream() error {
+// The stream stops when ctx is done during the call. The caller must run stop after the call.
+func (g *grpcSender) openStream(ctx context.Context) (stop func() bool, err error) {
 	md := metadata.Pairs(MDClusterID, g.cfg.ClusterID)
 	if g.cfg.ClusterName != "" {
 		md.Set(MDClusterName, g.cfg.ClusterName)
@@ -120,12 +142,33 @@ func (g *grpcSender) openStream() error {
 	}
 	// The stream outlives one Send call, so it has its own context.
 	sctx, cancel := context.WithCancel(metadata.NewOutgoingContext(context.Background(), md))
+	stop = context.AfterFunc(ctx, cancel)
 	st, err := g.client.Send(sctx)
 	if err != nil {
+		stop()
 		cancel()
-		return err
+		return nil, err
 	}
-	g.stream, g.cancel = st, cancel
+	g.stream, g.cancel, g.sent = st, cancel, 0
+	return stop, g.probeRejection(ctx, st)
+}
+
+// probeRejection waits a short time for a status that the collector sends before the handler runs.
+// It returns that status as an error. It returns nil when no status arrives in time.
+func (g *grpcSender) probeRejection(ctx context.Context, st costv1.IngestService_SendClient) error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := st.Header() // Ends when the stream ends or when the stream context is cancelled.
+		done <- err
+	}()
+	t := time.NewTimer(rejectProbe)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+	case <-ctx.Done():
+	}
 	return nil
 }
 
@@ -134,18 +177,26 @@ func (g *grpcSender) discardStream() {
 	if g.cancel != nil {
 		g.cancel()
 	}
-	g.stream, g.cancel = nil, nil
+	g.stream, g.cancel, g.sent = nil, nil, 0
+}
+
+// currentBackoff returns the wait that the next send error causes.
+func (g *grpcSender) currentBackoff() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.backoff
 }
 
 // Send sends m on the open stream. It opens a stream first when needed.
-// On an error it drops the stream, waits for the backoff and returns the error.
+// A call that ctx ends drops the stream. On an error it drops the stream, waits for the backoff and returns the error.
+// A client stream buffers a write, so a rejection shows on the next Send. Because of that, the backoff
+// resets only after a second write on the same stream succeeds.
 func (g *grpcSender) Send(ctx context.Context, m *costv1.ExampleMessage) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	err := g.send(m)
+	err := g.send(ctx, m)
 	if err == nil {
-		g.backoff = g.cfg.InitialBackoff
 		return nil
 	}
 	g.discardStream()
@@ -161,11 +212,17 @@ func (g *grpcSender) Send(ctx context.Context, m *costv1.ExampleMessage) error {
 }
 
 // send writes m on the stream. The caller holds mu.
-func (g *grpcSender) send(m *costv1.ExampleMessage) error {
+func (g *grpcSender) send(ctx context.Context, m *costv1.ExampleMessage) error {
 	if g.stream == nil {
-		if err := g.openStream(); err != nil {
+		stop, err := g.openStream(ctx)
+		if stop != nil {
+			defer stop()
+		}
+		if err != nil {
 			return err
 		}
+	} else {
+		defer context.AfterFunc(ctx, g.cancel)()
 	}
 	err := g.stream.Send(&costv1.SendRequest{Body: &costv1.SendRequest_Example{Example: m}})
 	if errors.Is(err, io.EOF) {
@@ -175,7 +232,14 @@ func (g *grpcSender) send(m *costv1.ExampleMessage) error {
 			err = io.EOF
 		}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if g.sent > 0 {
+		g.backoff = g.cfg.InitialBackoff
+	}
+	g.sent++
+	return nil
 }
 
 // Close ends the open stream and closes the connection.
@@ -184,7 +248,11 @@ func (g *grpcSender) Close() error {
 	defer g.mu.Unlock()
 	var errs []error
 	if g.stream != nil {
-		if _, err := g.stream.CloseAndRecv(); err != nil && !errors.Is(err, io.EOF) {
+		// A stalled peer must not block the shutdown.
+		timer := time.AfterFunc(g.cfg.CloseTimeout, g.cancel)
+		_, err := g.stream.CloseAndRecv()
+		timer.Stop()
+		if err != nil && !errors.Is(err, io.EOF) {
 			errs = append(errs, err)
 		}
 		g.discardStream()
