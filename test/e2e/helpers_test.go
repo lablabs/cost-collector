@@ -71,13 +71,23 @@ func kubeSystemUID() (string, error) {
 
 // devToken returns an unsigned development JWT for tenant from `cost-collector dev-token`.
 func devToken(tenant string) (string, error) {
-	cmd := exec.Command("go", "run", "./cmd/cost-collector", "dev-token", "--tenant-id", tenant)
+	return collectorOutput("dev-token", "--tenant-id", tenant)
+}
+
+// devIssuerSeed returns a new NATS account NKey seed from `cost-collector dev-issuer-seed`.
+func devIssuerSeed() (string, error) {
+	return collectorOutput("dev-issuer-seed")
+}
+
+// collectorOutput runs `go run ./cmd/cost-collector` with args and returns its trimmed stdout.
+func collectorOutput(args ...string) (string, error) {
+	cmd := exec.Command("go", append([]string{"run", "./cmd/cost-collector"}, args...)...)
 	cmd.Dir = utils.ProjectDir()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("dev-token: %w: %s", err, stderr.String())
+		return "", fmt.Errorf("%s: %w: %s", args[0], err, stderr.String())
 	}
 	return strings.TrimSpace(string(out)), nil
 }

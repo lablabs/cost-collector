@@ -23,10 +23,11 @@ The project is at its **first step**. The agent logs these records and sends a p
 - **Precedence: flag > env > default.** `cliutil.BindEnv` reads `COST_AGENT_<FLAG>` / `COST_COLLECTOR_<FLAG>` (upper case, `-` → `_`) for every flag in `PersistentPreRunE`. Do not read `os.Getenv` for settings; add a flag instead, so help, env and validation stay in one place.
 - Flags are long, kebab-case and use `--`. The controller-runtime `--zap-*` and `--kubeconfig` flags come into the agent through `pflag.AddGoFlagSet` on a new `flag.FlagSet` (not `flag.CommandLine`).
 - A config file (`--config`) is not supported yet. When needed, decode YAML strictly into the same `Options` and apply env and flags on top (see the research doc).
-- **Protocol:** the proto files are in `proto/cost/v1`. The generated Go code is in `gen/go/cost/v1`. The generated API docs are in `docs/protocol/api.md`. Do not edit generated files. Run `mise run generate`. The protocol is documented in `docs/protocol/grpc.md`.
+- **Protocol:** the proto files are in `proto/cost/v1`. The generated Go code is in `gen/go/cost/v1`. The generated API docs are in `docs/protocol/api.md`. Do not edit generated files. Run `mise run generate`. The protocol is documented in `docs/protocol/grpc.md` and `docs/protocol/nats.md`.
 - **Collector gRPC:** `--grpc-listen` is repeatable. Its value is `tcp://<host>:<port>` (auth `token` by default) or `unix://<path>` (auth `none` by default). The code is in `internal/collector/ingest`. Auth applies only to `IngestService`.
-- **Agent sender:** `internal/agent/sender` keeps one gRPC client stream to the collector. It reads the token file once at start.
-- **Chart modes:** the Helm value `mode` is `local-grpc` (default; one pod, Unix socket, no auth) or `remote-grpc` (separate installs, token). `remote-nats` comes in part 2.
+- **Collector NATS:** `--nats-enabled` starts an embedded NATS server with JetStream (`internal/collector/natsserver`). It has the auth callout (`callout.go`), the stream `COST_INGEST` and the consumer `collector` (`consumer.go`). All nodes share the issuer seed.
+- **Agent sender:** `internal/agent/sender` keeps one gRPC client stream to the collector (`grpc.go`) or publishes to JetStream (`nats.go`, `--nats-url`). It reads the token file once at start.
+- **Chart modes:** the Helm value `mode` is `local-grpc` (default; one pod, Unix socket, no auth) `remote-grpc` (separate installs, token) or `remote-nats` (collector StatefulSet with embedded NATS nodes, agent with `agent.transport.natsUrl` and a token).
 
 ## Commands
 
@@ -39,7 +40,7 @@ Everything runs through **mise** from the repo root. There is no Makefile. `mise
 - `mise run generate` makes the Go code and `docs/protocol/api.md` from the proto files. `mise run generate:check` fails when the committed files differ.
 - `mise run helm:template` renders the chart with each `charts/cost-collector/ci` values file into `build/helm`.
 
-The e2e tests read agent records from the JSON pod logs (`kubectl logs`). They reach the collector through the API server service proxy (`kubectl get --raw .../services/http:<svc>:http/proxy/...`). Use these patterns for new e2e checks; they need no port-forward.
+The e2e tests read agent records from the JSON pod logs (`kubectl logs`). They reach the collector through the API server service proxy (`kubectl get --raw .../services/http:<svc>:http/proxy/...`; NATS `/jsz` on the port `monitor`). Use these patterns for new e2e checks; they need no port-forward.
 
 ## Rules
 

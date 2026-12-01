@@ -1,0 +1,215 @@
+# NATS transport
+
+Status: decided, 2026-12-01. All versions and dates are as of this date (nats-server v2.15.3).
+
+In mode `remote-nats`, `cost-agent` publishes data to an embedded NATS server in `cost-collector`.
+The collector stores the data in a JetStream stream and reads it with one consumer.
+The message types are in [api.md](api.md). The design is in [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
+
+## Development warning
+
+The collector checks the agent token with the development verifier. This verifier does not check the token signature.
+The collector logs this warning at start and for each login:
+
+```text
+token signatures are not verified. Use this only for development, not for production.
+```
+
+The collector logs the start warning at error level with `severity=warning`, so `--log-level=warn` or `--log-level=error` does not hide it.
+Do not use this setup for production data.
+
+## Subject and headers
+
+The agent publishes each message to one subject:
+
+```text
+cost.agent.v1.data.<tenant_id>.<cluster_id>
+```
+
+- `tenant_id` comes from the token claim `tenant_id`.
+- `cluster_id` is the UID of the `kube-system` namespace.
+- Each token must not be empty. It must not contain `.`, `*`, `>` or whitespace. The agent checks this at start.
+
+| Header | Required | Meaning |
+|---|---|---|
+| `Nats-Msg-Id` | Yes | Message ID. JetStream drops a second message with the same ID in the duplicate window. |
+| `Cost-Cluster-Name` | No | Display name of the cluster. |
+
+The payload is one protobuf `cost.v1.SendRequest`.
+
+The duplicate window is 2 minutes. The window applies to the full stream, not to one tenant.
+A publish that times out can still be stored later. A sender that sends the message again with the same `Nats-Msg-Id` causes no copy: JetStream drops it.
+The example sender of this step does not send again. It logs the error and sends the next message.
+
+## Stream and consumer
+
+The collector creates the stream at start, or updates its config.
+
+| Setting | Value |
+|---|---|
+| Name | `COST_INGEST` |
+| Subjects | `cost.agent.v1.>` |
+| Storage | File |
+| Retention | WorkQueue: the stream removes a message when the consumer acknowledges or terminates it. |
+| MaxAge | 72 h |
+| MaxBytes | 512 MiB |
+| Discard | Old: at a limit, the stream removes the oldest messages. |
+| Duplicates | 2 min |
+| DenyDelete, DenyPurge | On. No client can remove messages. |
+| AllowRollup, AllowMsgTTL, AllowMsgSchedules | Off. |
+| Replicas | `--nats-stream-replicas` (1, 3 or 5). |
+
+The limits are constants in the code. There are no flags for them.
+JetStream cannot change the retention of an existing stream. If the stream has another retention, the collector stops with an error. Delete the stream in development only, because this removes its messages.
+
+The consumer `collector` is durable, uses explicit ack and has the filter `cost.agent.v1.>`.
+Each collector pod reads with this consumer. JetStream gives each message to one pod.
+
+The consumer logs `received` and acknowledges each valid message.
+It logs `dropped` with a `reason` and terminates the message in these cases:
+
+- The message has no `Nats-Msg-Id` header.
+- The subject is not `cost.agent.v1.data.<tenant_id>.<cluster_id>`.
+- The payload is not a valid protobuf `SendRequest`.
+- The request has no body that this version knows.
+
+A terminated message is removed from the stream.
+
+### Operator limits
+
+The WorkQueue retention has these limits:
+
+- Do not add a second consumer with an overlapping filter. JetStream rejects it.
+- Do not read the stream with an ordered consumer for debugging. JetStream rejects it.
+- You cannot inspect a terminated message. Only the `dropped` log line remains.
+- When the stream reaches 512 MiB or a message is 72 h old, the stream removes old messages. It does not log or report this. This can occur when the collector cannot read for a long time.
+
+## Accounts and login
+
+The embedded server has three accounts:
+
+| Account | Users | Purpose |
+|---|---|---|
+| `SYS` | none | System account. |
+| `AUTH` | `callout` (in-process only) | The callout service answers the login requests. |
+| `COST` | `collector` (in-process only) and all agents | JetStream account with the stream `COST_INGEST`. |
+
+The static users `callout` and `collector` accept only in-process connections. They get a random password at each start.
+
+### Callout flow
+
+1. The agent connects with its token (`nats.Token`).
+2. The server sends an authorization request to `$SYS.REQ.USER.AUTH`.
+3. The callout service in the collector verifies the token. The limit for one check is 1.5 s.
+4. If the token is valid, the callout service issues a user JWT in account `COST`. The issuer seed signs the JWT.
+5. If the token is not valid, the callout service answers `login rejected`. The server closes the connection.
+
+The callout service subscribes in the queue group `cost-callout`, so one collector pod answers each request.
+Each pod handles logins one at a time. A slow verifier can delay other logins on the same pod. This is a known limit. Add bounded concurrency before a real verifier ships.
+
+### User permissions
+
+| Permission | Subject |
+|---|---|
+| Publish | `cost.agent.v1.data.<tenant_id>.>` |
+| Subscribe | `_INBOX.<tenant_id>.>` |
+
+- The agent uses the inbox prefix `_INBOX.<tenant_id>`. The JetStream publish acks come back on this inbox.
+- The in-process collector connections use the inbox prefix `_INBOX_COLLECTOR`. No tenant inbox overlaps it.
+- The user JWT expires after 1 h, or at the `exp` claim of the token if that is earlier. The agent then logs in again.
+
+### Isolation limits
+
+All tenants share the account `COST` and the stream `COST_INGEST`. This is a development design. It has these known limits:
+
+- **Metadata probes.** A tenant can learn facts about the data of other tenants:
+  - With the header `Nats-Expected-Last-Msg-Id`, a publish fails or succeeds based on the last message ID in the stream.
+  - With the duplicate check, a publish shows if a message ID is in the stream. The window applies to all tenants.
+  - The publish ack shows the stream sequence number. The number tells how many messages all tenants send.
+- **Reply-subject injection.** A tenant can publish with a reply subject on its own data subject. The JetStream ack then goes to the data subject and the stream stores it. The ack has no `Nats-Msg-Id` header, so the consumer drops it.
+
+The tenant cannot read the data of other tenants. The tenant cannot write to the subject of another tenant.
+The long-term fix is one account per tenant.
+
+## Cluster
+
+Each collector pod runs one NATS node. The pods form one NATS cluster with JetStream.
+
+### Route authentication
+
+- A route logs in as the user `route`.
+- The password is `hex(HMAC-SHA256(issuer seed, "cost-collector-route"))`. Each node derives it from the issuer seed.
+- All nodes must use the same issuer seed. A node with another seed cannot join the cluster.
+- Route traffic is plaintext inside the Kubernetes cluster. There is no TLS on routes.
+- Set `collector.nats.networkPolicy.enabled=true` to allow the route port only from collector pods.
+
+### Sizing
+
+JetStream needs a quorum of `size/2 + 1` nodes (integer division).
+
+| Nodes | Quorum | Nodes that can fail |
+|---|---|---|
+| 1 | 1 | 0 |
+| 2 | 2 | 0 |
+| 3 | 2 | 1 |
+| 4 | 3 | 1 |
+| 5 | 3 | 2 |
+
+- Use 1, 3 or 5 nodes. An even number of nodes gives no extra fault tolerance.
+- The stream replicas must be 1, 3 or 5, and not larger than the node count. The chart default is 3 when `collector.replicaCount` is 3 or more, else 1.
+- Without quorum, the agent cannot publish. The agent logs the error, and the message is lost. The next message is sent at the next interval.
+
+### Rules for the nodes
+
+- List every node in `--nats-routes`, including this node. On the first start, JetStream takes the expected cluster size from this list. The chart sets one route for each pod.
+- The server name (`--nats-server-name`) must be unique and stable. The chart uses the pod name.
+- The Raft state and the stream data are in `--nats-store-dir`. Put this directory on a persistent volume. The chart uses one PVC per pod.
+- The StatefulSet `volumeClaimTemplates` cannot change. To change `collector.nats.persistence.size` or `collector.nats.persistence.storageClassName`, delete the StatefulSet with `--cascade=orphan` and upgrade the release. Existing PVCs keep their old size.
+- The PodDisruptionBudget allows one unavailable pod.
+
+## Expose the NATS port
+
+The agent connects with one URL in `agent.transport.natsUrl`:
+
+| URL | Use |
+|---|---|
+| `nats://<service>.<namespace>:4222` | Same Kubernetes cluster. Plaintext. |
+| `tls://<host>:<port>` | TLS on the NATS client protocol. |
+| `wss://<host>:443` | NATS over WebSocket through an Ingress that ends TLS. |
+
+### WebSocket on port 443
+
+The collector opens a plaintext WebSocket listener (`collector.nats.websocket.port`, default 8443).
+Create an Ingress for it with the chart values:
+
+```yaml
+collector:
+  nats:
+    websocket:
+      enabled: true
+      ingress:
+        enabled: true
+        className: traefik
+        hosts: [nats.example.com]
+        tls:
+          - secretName: nats-tls
+            hosts: [nats.example.com]
+```
+
+The Ingress routes path `/` to the WebSocket port and ends TLS.
+Set the agent URL to `wss://nats.example.com:443`.
+If the server certificate has a private CA, set `agent.transport.caSecret.name` to a Secret with the CA bundle.
+
+### Monitor port
+
+The NATS Service `<fullname>-collector-nats` also has the port `monitor` (8222). This port serves `/varz`, `/jsz` and other endpoints without authentication.
+Do not set `collector.nats.service.type=LoadBalancer` without care: it exposes the monitor port and the plaintext client port.
+Expose only the WebSocket port through the Ingress.
+
+Read the monitor data through the API server service proxy:
+
+```bash
+kubectl get --raw "/api/v1/namespaces/<namespace>/services/http:<fullname>-collector-nats:monitor/proxy/jsz"
+```
+
+The field `meta_cluster.leader` names the meta leader. The field `meta_cluster.cluster_size` gives the known cluster size.

@@ -10,6 +10,7 @@ This folder defines what `cost-agent` sends to `cost-collector`, and how it send
 |---|---|---|
 | [cost-agent-data.md](cost-agent-data.md) | The data model v1: which kinds and which fields the agent sends, and why. Each step is explained. | Draft, decided |
 | [grpc.md](grpc.md) | The gRPC ingest API: listeners, metadata, identity, `grpcurl` examples, exposure | Decided |
+| [nats.md](nats.md) | The NATS transport: subject, stream, consumer, accounts, callout, cluster sizing, exposure | Decided |
 | [api.md](api.md) | The generated reference of the protobuf messages | Generated |
 | Protocol v1 message format | The message format and the sync rules | Open |
 
@@ -33,7 +34,7 @@ Background research: [agent-collector-transport.md](../research/agent-collector-
 
 ## Transport
 
-Decided: the agent sends on **one gRPC client stream** to the collector. NATS comes in part 2 (planned). See [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
+Decided: the agent sends on **one gRPC client stream** to the collector, or publishes to **NATS JetStream** in the collector (mode `remote-nats`). See [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
 
 | Topic | Decision |
 |---|---|
@@ -41,9 +42,10 @@ Decided: the agent sends on **one gRPC client stream** to the collector. NATS co
 | Encoding | Protobuf. The schema is in `proto/cost/v1`. [api.md](api.md) is generated from it. |
 | Authentication | JWT as `authorization: Bearer <jwt>` on `tcp` listeners. No auth on `unix` listeners by default. |
 | Identity | Tenant ID from the token. Cluster ID from the metadata `cost-cluster-id`. |
-| Broker | NATS (part 2, planned). |
+| Broker | NATS JetStream, embedded in the collector. Subject `cost.agent.v1.data.<tenant_id>.<cluster_id>`, stream `COST_INGEST`. Token check through the NATS auth callout. |
 
 [grpc.md](grpc.md) has the listener syntax, the metadata, `grpcurl` examples and the exposure options.
+[nats.md](nats.md) has the subject, the stream, the accounts, the cluster sizing and the exposure options.
 
 ## Open decisions
 
@@ -54,4 +56,4 @@ Decided: the agent sends on **one gRPC client stream** to the collector. NATS co
 | Flush interval | How fresh must the data in the platform be? |
 | Token rotation | The agent reads the token file once. A live reload is not decided. |
 
-Closed: the transport (gRPC client stream), the encoding (protobuf) and the authentication (token, with the Unix socket without a token).
+Closed: the transport (gRPC client stream or NATS JetStream), the encoding (protobuf) and the authentication (token, with the Unix socket without a token).
