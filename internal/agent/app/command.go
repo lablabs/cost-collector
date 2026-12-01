@@ -5,14 +5,20 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	"github.com/lablabs/cost-collector/internal/agent/clusterid"
 	"github.com/lablabs/cost-collector/internal/agent/controller"
+	"github.com/lablabs/cost-collector/internal/agent/sender"
 	"github.com/lablabs/cost-collector/internal/cliutil"
+	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/version"
 )
 
@@ -67,5 +73,47 @@ func run(ctx context.Context, o *Options) error {
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		return fmt.Errorf("add ready check: %w", err)
 	}
+	if o.Transport == "grpc" {
+		if err := addSender(ctx, mgr, o, log); err != nil {
+			return err
+		}
+	}
 	return mgr.Start(ctx)
+}
+
+// addSender builds the gRPC sender and adds the example runnable to mgr.
+func addSender(ctx context.Context, mgr ctrl.Manager, o *Options, log logr.Logger) error {
+	token, tenant := "", "local"
+	if o.CollectorTokenFile != "" {
+		b, err := os.ReadFile(o.CollectorTokenFile)
+		if err != nil {
+			return fmt.Errorf("read collector token file: %w", err)
+		}
+		token = strings.TrimSpace(string(b))
+		if tenant, err = identity.TenantFromToken(token); err != nil {
+			return fmt.Errorf("collector token file %q: %w", o.CollectorTokenFile, err)
+		}
+	}
+	// The API reader is a direct client. It works before the cache starts.
+	clusterID, err := clusterid.Get(ctx, mgr.GetAPIReader())
+	if err != nil {
+		return fmt.Errorf("find cluster ID: %w", err)
+	}
+	s, err := sender.NewGRPCSender(sender.GRPCConfig{
+		Endpoint:    o.CollectorEndpoint,
+		TLS:         o.CollectorTLS,
+		CAFile:      o.CollectorCAFile,
+		Token:       token,
+		ClusterID:   clusterID,
+		ClusterName: o.ClusterName,
+	}, ctrl.Log.WithName("sender"))
+	if err != nil {
+		return fmt.Errorf("create sender: %w", err)
+	}
+	if err := mgr.Add(sender.NewExampleRunnable(s, o.SendInterval, ctrl.Log.WithName("sender"))); err != nil {
+		return fmt.Errorf("add sender: %w", err)
+	}
+	log.Info("sender started", "transport", o.Transport, "endpoint", o.CollectorEndpoint,
+		"tenantID", tenant, "clusterID", clusterID)
+	return nil
 }
