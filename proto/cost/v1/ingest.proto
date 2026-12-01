@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package cost.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/lablabs/cost-collector/gen/go/cost/v1;costv1";
+
+// IngestService receives data from cost-agent.
+service IngestService {
+  // Send opens a client stream. The agent sends messages until it closes the stream.
+  // The collector answers once, when the stream ends.
+  rpc Send(stream SendRequest) returns (SendResponse);
+}
+
+// SendRequest is one message on the Send stream.
+message SendRequest {
+  // body holds the payload. Later steps add the real messages here.
+  oneof body {
+    // example is a placeholder message.
+    ExampleMessage example = 1;
+  }
+}
+
+// SendResponse is the answer of the collector when the stream ends.
+message SendResponse {
+  // received is the number of SendRequest messages the collector received on this stream.
+  uint64 received = 1;
+}
+
+// ExampleMessage is a placeholder. The real data model replaces it in a later step.
+message ExampleMessage {
+  // id is a random ID per message.
+  string id = 1;
+  // sent_at is the time at which the agent sent the message.
+  google.protobuf.Timestamp sent_at = 2;
+  // text is free text.
+  string text = 3;
+}

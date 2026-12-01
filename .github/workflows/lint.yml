@@ -20,15 +20,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
 
       - name: Setup Mise
         uses: jdx/mise-action@9dc7d5dd454262207dea3ab5a06a3df6afc8ff26 # v3.4.1
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: go golangci-lint helm
+          install_args: go golangci-lint helm buf protoc-gen-go protoc-gen-go-grpc go:github.com/pseudomuto/protoc-gen-doc/cmd/protoc-gen-doc
 
       - name: Download dependencies
         run: mise run download-deps
 
       - name: Run golangci-lint and helm lint
         run: mise run lint
+
+      - name: Check generated code is current
+        run: mise run generate:check
+
+      - name: Check proto files for breaking changes
+        if: github.event_name == 'pull_request'
+        run: mise run lint:breaking

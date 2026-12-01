@@ -7,6 +7,10 @@ kind = "0.33.0"
 k9s = "0.51.0"
 awscli = "2.42.4"
 pre-commit = "4.7.0"
+buf = "1.75.0"
+protoc-gen-go = "1.36.12"
+protoc-gen-go-grpc = "1.6.2"
+"go:github.com/pseudomuto/protoc-gen-doc/cmd/protoc-gen-doc" = "1.5.1"
 
 [env]
 # Use the Go version that mise installs. This overrides a GOTOOLCHAIN value
@@ -36,7 +40,35 @@ description = "Run golangci-lint and helm lint"
 run = [
   "golangci-lint run ./...",
   "helm lint charts/cost-collector",
+  "buf lint",
+  "buf format --diff --exit-code",
 ]
+
+[tasks.generate]
+description = "Generate Go code and API docs from proto files with buf"
+run = "buf generate"
+
+[tasks."generate:check"]
+description = "Fail when generated code or docs differ from the committed files"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+mise run generate
+git diff --exit-code -- gen docs/protocol/api.md
+test -z "$(git status --porcelain -- gen docs/protocol/api.md)"
+"""
+
+[tasks."lint:breaking"]
+description = "Check proto files for breaking changes against main"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -z "$(git ls-tree main proto/ 2>/dev/null)" ]; then
+  echo "main has no proto files yet; skip the breaking check"
+  exit 0
+fi
+buf breaking --against '.git#branch=main'
+"""
 
 [tasks.tidy]
 description = "Run go mod tidy"
