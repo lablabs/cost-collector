@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/lablabs/cost-collector/internal/cliutil"
+	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/version"
 )
 
@@ -41,8 +43,64 @@ func NewRootCommand() *cobra.Command {
 	}
 	o.AddServeFlags(serve.Flags())
 
-	root.AddCommand(serve, cliutil.NewVersionCommand())
+	root.AddCommand(serve, newDevTokenCommand(), cliutil.NewVersionCommand())
 	return root
+}
+
+// DevTokenOptions holds the settings of the dev-token subcommand.
+type DevTokenOptions struct {
+	TenantID string
+	TTL      time.Duration
+}
+
+// AddFlags registers the flags of the dev-token subcommand.
+func (o *DevTokenOptions) AddFlags(fs *pflag.FlagSet) {
+	fs.StringVar(&o.TenantID, "tenant-id", o.TenantID, "Tenant ID to put in the token (required).")
+	fs.DurationVar(&o.TTL, "ttl", o.TTL, "Token lifetime. 0 means the token does not expire.")
+}
+
+// Validate returns all problems in DevTokenOptions as one joined error.
+func (o *DevTokenOptions) Validate() error {
+	var errs []error
+	if o.TenantID == "" {
+		errs = append(errs, errors.New("--tenant-id is required"))
+	} else if err := identity.ValidToken("tenant_id", o.TenantID); err != nil {
+		errs = append(errs, fmt.Errorf("invalid --tenant-id: %w", err))
+	}
+	if o.TTL < 0 {
+		errs = append(errs, errors.New("--ttl must not be negative"))
+	}
+	return errors.Join(errs...)
+}
+
+// newDevTokenCommand builds the dev-token subcommand, which prints an unsigned development token.
+func newDevTokenCommand() *cobra.Command {
+	o := &DevTokenOptions{}
+	cmd := &cobra.Command{
+		Use:   "dev-token",
+		Short: "Print an unsigned development token",
+		Long: "Print an unsigned JWT for a tenant. The token has no signature.\n" +
+			"Use it only for development. Do not use it in production.\n\n" +
+			cliutil.EnvUsage(EnvPrefix, "tenant-id"),
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := o.Validate(); err != nil {
+				return err
+			}
+			var exp time.Time
+			if o.TTL > 0 {
+				exp = time.Now().Add(o.TTL)
+			}
+			token, err := identity.NewDevToken(o.TenantID, exp)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), token)
+			return err
+		},
+	}
+	o.AddFlags(cmd.Flags())
+	return cmd
 }
 
 // serve runs the HTTP server until ctx is done, then shuts it down gracefully.

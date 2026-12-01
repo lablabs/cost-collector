@@ -87,6 +87,7 @@ Env prefix: `COST_AGENT_`.
 
 ```text
 cost-collector serve     start the HTTP server
+cost-collector dev-token print an unsigned development token
 cost-collector version   print the version
 ```
 
@@ -98,6 +99,8 @@ Env prefix: `COST_COLLECTOR_`.
 | `--log-format` | all commands | `json` | `json` or `text`. |
 | `--listen-address` | `serve` | `:8080` | HTTP server address. |
 | `--shutdown-timeout` | `serve` | `15s` | Graceful shutdown timeout. |
+| `--tenant-id` | `dev-token` | | Tenant ID in the token. Required. |
+| `--ttl` | `dev-token` | `0` | Token lifetime. `0` means no `exp` claim. |
 
 ## Development
 

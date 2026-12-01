@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lablabs/cost-collector/internal/identity"
 )
 
 // execute runs the root command with args and returns its output and error.
@@ -82,5 +84,39 @@ func TestServeAnswersHealthAndStopsOnCancel(t *testing.T) {
 	cancel()
 	if err := <-errc; err != nil {
 		t.Fatalf("serve returned %v, want nil after cancel", err)
+	}
+}
+
+func TestDevTokenCommand(t *testing.T) {
+	out, err := execute(context.Background(), t, "dev-token", "--tenant-id", "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := identity.TenantFromToken(strings.TrimSpace(out))
+	if err != nil || got != "acme" {
+		t.Fatalf("tenant = %q, err = %v, output = %q", got, err, out)
+	}
+}
+
+func TestDevTokenCommandValidates(t *testing.T) {
+	for _, args := range [][]string{
+		{"dev-token", "--tenant-id", "a.b"},
+		{"dev-token"},
+		{"dev-token", "--tenant-id", "acme", "--ttl", "-1s"},
+	} {
+		if _, err := execute(context.Background(), t, args...); err == nil {
+			t.Errorf("args %v: want an error", args)
+		}
+	}
+}
+
+func TestDevTokenCommandTenantFromEnv(t *testing.T) {
+	t.Setenv("COST_COLLECTOR_TENANT_ID", "envco")
+	out, err := execute(context.Background(), t, "dev-token", "--ttl", "1h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := identity.TenantFromToken(strings.TrimSpace(out)); got != "envco" {
+		t.Fatalf("tenant = %q", got)
 	}
 }
