@@ -1,0 +1,128 @@
+[tools]
+go = "1.27.4"
+golangci-lint = "2.15.0"
+helm = "4.3.2"
+kubectl = "1.37.3"
+kind = "0.33.0"
+k9s = "0.51.0"
+awscli = "2.42.4"
+pre-commit = "4.7.0"
+
+[env]
+# Use the Go version that mise installs. This overrides a GOTOOLCHAIN value
+# that `go env -w` stored in the user's Go env file.
+GOTOOLCHAIN = "local"
+# Image used by image:build, kind:load and test:e2e.
+IMG = "ghcr.io/lablabs/cost-collector:dev"
+KIND_CLUSTER = "cost-collector-e2e"
+VERSION = "{{ exec(command='git describe --tags --always --dirty 2>/dev/null || echo dev') }}"
+
+# ── Development ───────────────────────────────────────────────
+
+[tasks.download-deps]
+description = "Download Go modules"
+run = "go mod download"
+
+[tasks.fmt]
+description = "Format Go code"
+run = "go fmt ./..."
+
+[tasks.vet]
+description = "Run go vet, including the e2e build tag"
+run = "go vet -tags e2e ./..."
+
+[tasks.lint]
+description = "Run golangci-lint and helm lint"
+run = [
+  "golangci-lint run ./...",
+  "helm lint charts/cost-collector",
+]
+
+[tasks.tidy]
+description = "Run go mod tidy"
+run = "go mod tidy"
+
+# ── Build ─────────────────────────────────────────────────────
+
+[tasks.build]
+description = "Build cost-agent and cost-collector into ./build"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+LDFLAGS="-X github.com/lablabs/cost-collector/internal/version.Version=${VERSION} \
+ -X github.com/lablabs/cost-collector/internal/version.Commit=$(git rev-parse --short HEAD 2>/dev/null || echo none) \
+ -X github.com/lablabs/cost-collector/internal/version.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+mkdir -p build
+for app in cost-agent cost-collector; do
+  go build -trimpath -ldflags "$LDFLAGS" -o "build/$app" "./cmd/$app"
+  echo "built build/$app"
+done
+"""
+
+[tasks."image:build"]
+description = "Build the container image ($IMG) with both binaries"
+run = """
+docker build -t "$IMG" \
+  --build-arg VERSION="$VERSION" \
+  --build-arg COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo none)" \
+  --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
+"""
+
+[tasks.clean]
+description = "Remove build output"
+run = "rm -rf build"
+
+# ── Test ──────────────────────────────────────────────────────
+
+[tasks.test]
+description = "Run unit tests (no cluster needed)"
+run = [
+  "mkdir -p build",
+  "go test -race -coverprofile build/cover.out ./...",
+]
+
+[tasks."test:e2e"]
+description = "Run e2e tests in a kind cluster. SKIP_CLEANUP=true keeps the cluster"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+mise run kind:up
+trap '[ "${SKIP_CLEANUP:-false}" = "true" ] || mise run kind:down' EXIT
+mise run kind:load
+go test -tags e2e -count=1 -timeout 15m ./test/e2e/ -v -ginkgo.v
+"""
+
+# ── Local cluster ─────────────────────────────────────────────
+
+[tasks."kind:up"]
+description = "Create the kind cluster $KIND_CLUSTER if it does not exist"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+if kind get clusters | grep -qx "$KIND_CLUSTER"; then
+  echo "kind cluster $KIND_CLUSTER exists"
+else
+  kind create cluster --name "$KIND_CLUSTER" --config test/k8s/kind-cluster.yaml --wait 120s
+fi
+kubectl config use-context "kind-$KIND_CLUSTER"
+"""
+
+[tasks."kind:down"]
+description = "Delete the kind cluster $KIND_CLUSTER"
+run = "kind delete cluster --name \"$KIND_CLUSTER\""
+
+[tasks."kind:load"]
+description = "Build the image and load it into the kind cluster"
+depends = ["image:build"]
+run = "kind load docker-image \"$IMG\" --name \"$KIND_CLUSTER\""
+
+[tasks."kind:deploy"]
+description = "Install agent + collector into the kind cluster with Helm"
+depends = ["kind:load"]
+run = """
+helm upgrade --install cost-collector charts/cost-collector \
+  --namespace cost-collector --create-namespace \
+  --set image.fullNameOverride="$IMG" \
+  --set image.pullPolicy=Never \
+  --wait
+"""

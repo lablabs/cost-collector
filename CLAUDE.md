@@ -1,0 +1,54 @@
+# CLAUDE.md
+
+## Description
+
+Kubernetes cost inventory for the Lablabs platform. Two Go applications ship in one image and one Helm chart:
+
+- **cost-agent** (`cmd/cost-agent`) runs in each customer cluster. It is a read-only controller-runtime operator. It watches Nodes and Pods. It logs one record for each change that is relevant for cost.
+- **cost-collector** (`cmd/cost-collector`) runs centrally. It will receive and analyse the agent data.
+
+The project is at its **first step**. The agent only logs these records. The collector only serves `/healthz` and `/readyz`. Add features one at a time on top of this skeleton.
+
+## Architecture
+
+- `internal/agent/controller` has two reconcilers: `PodReconciler` and `NodeReconciler`. Each one builds a record (`PodRecord`, `NodeRecord`) from the object.
+- Predicates drop updates that do not change a trigger field. Pod triggers: `nodeName`, `phase`, `deletionTimestamp` set or removed. Node triggers: `providerID`, `deletionTimestamp` set or removed.
+- A known-records store keeps the last record for each namespace and name. When the uid changes, the reconciler logs `removed` for the old record and `added` for the new one. The reconciler logs a record only when it really changed. It logs `removed` together with the last record.
+- Cache transforms strip the fields that the agent does not use. They keep the memory small.
+- To watch a new kind: add a record type, a trigger predicate, a cache transform and a reconciler. Add a read-only rule (`get/list/watch`) to `charts/cost-collector/templates/agent/rbac.yaml`.
+- One image holds `/cost-agent` and `/cost-collector`. The chart selects the binary with `command`. The image default entrypoint is the collector.
+- **CLI: cobra + pflag in both apps, no viper.** The reasons are in `docs/research/cli-framework.md`. `cmd/<app>/main.go` only executes the root command. The command tree lives in `internal/<app>/app`:
+  - `options.go`: one `Options` struct with `NewOptions` (defaults), `AddFlags` (registers flags only), `Validate` (all errors joined with `errors.Join`) and a converter to run-time config (`ManagerOptions`, `Logger`).
+  - `command.go`: `NewRootCommand` built on `cliutil.NewRoot`, subcommands, and the run function. `RunE` calls `Validate` first.
+- **Precedence: flag > env > default.** `cliutil.BindEnv` reads `COST_AGENT_<FLAG>` / `COST_COLLECTOR_<FLAG>` (upper case, `-` → `_`) for every flag in `PersistentPreRunE`. Do not read `os.Getenv` for settings; add a flag instead, so help, env and validation stay in one place.
+- Flags are long, kebab-case and use `--`. The controller-runtime `--zap-*` and `--kubeconfig` flags come into the agent through `pflag.AddGoFlagSet` on a new `flag.FlagSet` (not `flag.CommandLine`).
+- A config file (`--config`) is not supported yet. When needed, decode YAML strictly into the same `Options` and apply env and flags on top (see the research doc).
+
+## Commands
+
+Everything runs through **mise** from the repo root. There is no Makefile. `mise tasks` lists every task with its description.
+
+- `mise run test` runs unit tests. They use the controller-runtime fake client and `httptest`, not envtest, so they need no cluster.
+- `mise run test:e2e` creates a kind cluster, builds and loads the image, installs the chart and runs `test/e2e` (Ginkgo, build tag `e2e`). It deletes the cluster at the end; `SKIP_CLEANUP=true` keeps it. Needs a running Docker daemon (locally: `colima start`).
+- `mise run build` writes binaries to `./build` (git-ignored).
+- `mise run lint` runs golangci-lint and `helm lint`.
+
+The e2e tests read agent records from the JSON pod logs (`kubectl logs`). They reach the collector through the API server service proxy (`kubectl get --raw .../services/http:<svc>:http/proxy/...`). Use these patterns for new e2e checks; they need no port-forward.
+
+## Rules
+
+- Always use TDD: write the failing test first.
+- Write a one-sentence comment on top of every exported type and function. It states what the type or function does.
+- Run `mise run lint` and `mise run test` before you commit. Run `mise run test:e2e` when you change the chart, RBAC, the Dockerfile or the watched kinds.
+- When you add a flag, add a test for its validation, and add it to `charts/cost-collector/values.yaml`, the matching deployment template and the flag table in `README.md`. Its env variable follows from the flag name; do not add a separate one.
+- Pin tool versions in `mise.toml` and action versions by commit SHA in `.github/workflows`. Renovate updates both.
+
+## How to write
+
+- When you explain something to me (answers, summaries, explanations of files or code), write 80% of the way to ASD-STE100 Simplified Technical English:
+  - One idea per sentence. Keep sentences short (procedures: max 20 words; descriptions: max 25 words).
+  - Use the active voice and the imperative for instructions.
+  - Use one word for one meaning. Do not use synonyms for variety.
+  - Keep product names, code names and domain terms as they are. Do not replace them with simpler words.
+- Write code comments, `README.md` and docs in the same STE style.
+- When you draft or edit text for publication (articles, posts, introductions), do not use STE. Write in a natural voice with varied sentence length.

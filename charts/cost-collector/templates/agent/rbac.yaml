@@ -1,0 +1,58 @@
+{{- if and .Values.agent.enabled .Values.agent.rbac.create }}
+# Read-only access to the objects that the agent watches.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "cost-collector.agent.fullname" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "agent") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "cost-collector.agent.fullname" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "agent") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "cost-collector.agent.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cost-collector.agent.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Leader election lease in the release namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "cost-collector.agent.fullname" . }}-leader-election
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "agent") | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "cost-collector.agent.fullname" . }}-leader-election
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "agent") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "cost-collector.agent.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cost-collector.agent.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

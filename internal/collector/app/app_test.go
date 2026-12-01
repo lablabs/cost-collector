@@ -1,0 +1,86 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// execute runs the root command with args and returns its output and error.
+func execute(ctx context.Context, t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := NewRootCommand()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(ctx)
+	return out.String(), err
+}
+
+func TestServeHelpListsFlagsAndEnv(t *testing.T) {
+	out, err := execute(context.Background(), t, "serve", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"--listen-address", "--shutdown-timeout", "--log-level", "COST_COLLECTOR_"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("help does not contain %s:\n%s", s, out)
+		}
+	}
+}
+
+func TestServeRejectsInvalidLogOptions(t *testing.T) {
+	_, err := execute(context.Background(), t, "--log-level", "loud", "--log-format", "xml", "serve")
+	if err == nil || !strings.Contains(err.Error(), "--log-level") || !strings.Contains(err.Error(), "--log-format") {
+		t.Fatalf("error = %v, want both validation errors", err)
+	}
+}
+
+func TestEnvSetsFlag(t *testing.T) {
+	t.Setenv("COST_COLLECTOR_LOG_LEVEL", "loud")
+	_, err := execute(context.Background(), t, "serve")
+	if err == nil || !strings.Contains(err.Error(), "--log-level") {
+		t.Fatalf("error = %v, want invalid --log-level from env", err)
+	}
+}
+
+func TestRootWithoutSubcommandPrintsHelp(t *testing.T) {
+	out, err := execute(context.Background(), t)
+	if err != nil || !strings.Contains(out, "serve") {
+		t.Fatalf("output = %q, err = %v", out, err)
+	}
+}
+
+func TestServeAnswersHealthAndStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() {
+		_, err := execute(ctx, t, "--log-level", "error", "serve", "--listen-address", "127.0.0.1:18089")
+		errc <- err
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		resp, err := http.Get("http://127.0.0.1:18089/readyz")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("readyz status = %d", resp.StatusCode)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not start: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatalf("serve returned %v, want nil after cancel", err)
+	}
+}

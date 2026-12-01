@@ -1,0 +1,125 @@
+# Default values for cost-collector.
+#
+# One chart deploys two components from one image:
+#   agent     - watches Pods and Nodes and logs a record for each change
+#               that is relevant for cost (first step).
+#               Install it in every customer cluster.
+#   collector - serves health endpoints only (first step).
+#               Install it once, centrally.
+# Enable one or both.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Labels added to all objects of the chart, including Pods.
+labels: {}
+
+image:
+  # Full image reference. When set, it replaces registry/repository/tag.
+  fullNameOverride: ""
+  registry: ghcr.io
+  repository: lablabs/cost-collector
+  # Defaults to the chart appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+agent:
+  enabled: true
+  leaderElection: true
+  replicaCount: 1
+
+  log:
+    # Development mode: console encoder, debug level.
+    devel: false
+    # json or console
+    encoder: json
+    # debug, info, error, or an integer for more verbosity
+    level: info
+
+  health:
+    port: 8081
+  metrics:
+    enabled: true
+    port: 8080
+
+  rbac:
+    create: true
+  serviceAccount:
+    create: true
+    automount: true
+    annotations: {}
+    name: ""
+
+  extraArgs: []
+  extraEnv: []
+  podAnnotations: {}
+  podLabels: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+collector:
+  enabled: true
+  replicaCount: 1
+
+  log:
+    # debug, info, warn, error
+    level: info
+    # json or text
+    format: json
+
+  service:
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+
+  serviceAccount:
+    create: true
+    automount: false
+    annotations: {}
+    name: ""
+
+  extraArgs: []
+  extraEnv: []
+  podAnnotations: {}
+  podLabels: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 512Mi
+  # Extra probe settings (timing only). The chart sets httpGet itself.
+  livenessProbe:
+    periodSeconds: 10
+  readinessProbe:
+    periodSeconds: 5
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

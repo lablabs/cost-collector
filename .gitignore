@@ -1,0 +1,22 @@
+# Local build output (mise run build)
+/build/
+
+# Test artifacts
+*.test
+*.out
+coverage.*
+*.coverprofile
+
+# Go workspace
+go.work
+go.work.sum
+
+# Packaged charts
+*.tgz
+
+# Local env and editor files
+.env
+.envrc
+.idea/
+.vscode/
+.DS_Store
