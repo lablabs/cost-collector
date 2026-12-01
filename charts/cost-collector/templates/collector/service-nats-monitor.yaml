@@ -1,0 +1,19 @@
+{{- if and .Values.collector.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
+# ClusterIP Service for the NATS monitoring port (/varz, /jsz) of the collector.
+# It is always ClusterIP: collector.nats.service.type does not apply, so the monitor is not exposed outside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cost-collector.collector.natsMonitorServiceName" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "cost-collector.selectorLabels" (dict "ctx" . "component" "collector") | nindent 4 }}
+  ports:
+    - name: monitor
+      port: {{ .Values.collector.nats.monitorPort }}
+      targetPort: monitor
+      protocol: TCP
+{{- end }}

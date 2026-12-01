@@ -193,6 +193,7 @@ collector:
     # Container port of the NATS route listener. Only collector pods connect to it.
     clusterPort: 6222
     # Container and Service port of the NATS HTTP monitoring (/varz, /jsz).
+    # The monitoring port has its own ClusterIP Service <collector fullname>-nats-monitor.
     monitorPort: 8222
     # NATS cluster name.
     clusterName: cost
@@ -201,7 +202,7 @@ collector:
     streamReplicas: null
     # Pod termination grace period. Keep it greater than --shutdown-timeout (default 15s).
     terminationGracePeriodSeconds: 30
-    # Service for the NATS client, WebSocket and monitoring ports.
+    # Service for the NATS client and WebSocket ports. The type does not apply to the monitoring Service.
     service:
       type: ClusterIP
       annotations: {}
@@ -236,8 +237,8 @@ collector:
       size: 1Gi
       # StorageClass name. Empty means the cluster default.
       storageClassName: ""
-    # Optional NetworkPolicy. It allows the route port only from collector pods.
-    # All other collector ports stay open.
+    # Optional NetworkPolicy. It allows the route and monitoring ports only from collector pods.
+    # All other collector ports stay open. The API server proxy to the monitoring port can be blocked.
     networkPolicy:
       enabled: false
 

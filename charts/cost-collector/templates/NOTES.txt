@@ -17,6 +17,7 @@ cost-collector NATS (token auth): svc/{{ include "cost-collector.collector.natsS
 {{- end }}
   Agent URL in this cluster: nats://{{ include "cost-collector.collector.natsServiceName" . }}.{{ .Release.Namespace }}:{{ .Values.collector.nats.clientPort }}
   NATS cluster: {{ .Values.collector.replicaCount }} nodes, ingest stream replicas {{ include "cost-collector.collector.natsStreamReplicas" . }}
+  NATS monitor (ClusterIP only): svc/{{ include "cost-collector.collector.natsMonitorServiceName" . }} port {{ .Values.collector.nats.monitorPort }}
 {{- if eq (mod (int .Values.collector.replicaCount) 2) 0 }}
 
 WARNING: collector.replicaCount={{ .Values.collector.replicaCount }} is even. It works, but it gives no

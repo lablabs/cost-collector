@@ -83,7 +83,7 @@ The Helm value `mode` selects the topology. `agent.enabled` and `collector.enabl
 |---|---|---|---|
 | `local-grpc` (default) | Container in the collector pod. One Deployment, two containers. | Same pod. | `unix:///run/cost/grpc.sock` on a shared `emptyDir`. No auth. |
 | `remote-grpc` | Deployment. Agent install: `collector.enabled=false`. | Deployment. Collector install: `agent.enabled=false`. Service port `grpc` (h2c). Optional Ingress and optional Gateway API `GRPCRoute`. | `agent.transport.collectorEndpoint`. Token from a Secret. |
-| `remote-nats` | Deployment. Agent install: `collector.enabled=false`. | StatefulSet with a persistent volume per pod. Each pod is one embedded NATS node with JetStream. Collector install: `agent.enabled=false`. Headless Service (port `cluster`) for the routes. Service `<fullname>-collector-nats` with ports `client`, `websocket` and `monitor`. Optional Ingress for the WebSocket port. PodDisruptionBudget. | `agent.transport.natsUrl`. Token from a Secret. |
+| `remote-nats` | Deployment. Agent install: `collector.enabled=false`. | StatefulSet with a persistent volume per pod. Each pod is one embedded NATS node with JetStream. Collector install: `agent.enabled=false`. Headless Service (port `cluster`) for the routes. Service `<fullname>-collector-nats` with ports `client` and `websocket`. ClusterIP Service `<fullname>-collector-nats-monitor` with port `monitor`. Optional Ingress for the WebSocket port. PodDisruptionBudget. | `agent.transport.natsUrl`. Token from a Secret. |
 
 Rules:
 
@@ -161,7 +161,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.nats.clusterName` | `cost` | NATS cluster name (`remote-nats`). |
 | `collector.nats.streamReplicas` | `null` | Replicas of the ingest stream: 1, 3 or 5, not larger than `collector.replicaCount`. `null` means 3 when `collector.replicaCount` is 3 or more, else 1. |
 | `collector.nats.terminationGracePeriodSeconds` | `30` | Pod termination grace period of the StatefulSet. Keep it greater than `--shutdown-timeout`. |
-| `collector.nats.service.type` | `ClusterIP` | Type of the NATS Service (ports `client`, `websocket`, `monitor`). |
+| `collector.nats.service.type` | `ClusterIP` | Type of the NATS client Service (ports `client`, `websocket`). The monitor Service is always `ClusterIP`. |
 | `collector.nats.service.annotations` | `{}` | Annotations of the NATS Service. |
 | `collector.nats.websocket.enabled` | `true` | Open the plaintext NATS WebSocket listener. End TLS at an Ingress. |
 | `collector.nats.websocket.port` | `8443` | Port of the WebSocket listener. |
@@ -171,7 +171,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.nats.issuerSeed.key` | `seed` | Key of the seed in the Secret. |
 | `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`). |
 | `collector.nats.persistence.storageClassName` | `""` | StorageClass of the volume. Empty means the cluster default. |
-| `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route port only from collector pods. Other ports stay open. |
+| `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods. Other ports stay open. The API server service proxy to the monitor port can then be blocked. |
 | `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-nats`). |
 | `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
 | `image.fullNameOverride` | `""` | Full image reference, for example for a private registry. |

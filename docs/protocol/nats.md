@@ -142,7 +142,7 @@ Each collector pod runs one NATS node. The pods form one NATS cluster with JetSt
 - The password is `hex(HMAC-SHA256(issuer seed, "cost-collector-route"))`. Each node derives it from the issuer seed.
 - All nodes must use the same issuer seed. A node with another seed cannot join the cluster.
 - Route traffic is plaintext inside the Kubernetes cluster. There is no TLS on routes.
-- Set `collector.nats.networkPolicy.enabled=true` to allow the route port only from collector pods.
+- Set `collector.nats.networkPolicy.enabled=true` to allow the route port and the monitor port only from collector pods.
 
 ### Sizing
 
@@ -207,14 +207,20 @@ If the server certificate has a private CA, set `agent.transport.caSecret.name` 
 
 ### Monitor port
 
-The NATS Service `<fullname>-collector-nats` also has the port `monitor` (8222). This port serves `/varz`, `/jsz` and other endpoints without authentication.
-Do not set `collector.nats.service.type=LoadBalancer` without care: it exposes the monitor port and the plaintext client port.
+The port `monitor` (8222) serves `/varz`, `/jsz` and other endpoints without authentication.
+It has its own Service `<fullname>-collector-nats-monitor`. This Service is always `ClusterIP`.
+`collector.nats.service.type` applies only to the client Service `<fullname>-collector-nats`.
+Do not set `collector.nats.service.type=LoadBalancer` without care: it exposes the plaintext client port.
 Expose only the WebSocket port through the Ingress.
 
 Read the monitor data through the API server service proxy:
 
 ```bash
-kubectl get --raw "/api/v1/namespaces/<namespace>/services/http:<fullname>-collector-nats:monitor/proxy/jsz"
+kubectl get --raw "/api/v1/namespaces/<namespace>/services/http:<fullname>-collector-nats-monitor:monitor/proxy/jsz"
 ```
+
+With `collector.nats.networkPolicy.enabled=true`, the NetworkPolicy allows the monitor port only from collector pods.
+Then the API server service proxy can be blocked, because its traffic does not come from a collector pod.
+In that case, use `kubectl port-forward` to a collector pod, or run the request in a collector pod.
 
 The field `meta_cluster.leader` names the meta leader. The field `meta_cluster.cluster_size` gives the known cluster size.

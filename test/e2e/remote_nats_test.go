@@ -20,14 +20,16 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		agentRelease     = "cost-agent-nats"
 		agentNS          = "cost-agent-nats"
 
-		tenant        = "e2e-nats"
-		clusterName   = "kind-e2e-nats"
-		replicas      = 3
-		natsService   = collectorRelease + "-collector-nats"
-		restartedPod  = collectorRelease + "-collector-2"
-		collectorPods = "app.kubernetes.io/component=collector"
-		agentPods     = "app.kubernetes.io/component=agent"
-		container     = "cost-collector"
+		tenant      = "e2e-nats"
+		clusterName = "kind-e2e-nats"
+		replicas    = 3
+		natsService = collectorRelease + "-collector-nats"
+		// The monitor port has its own ClusterIP Service, so a LoadBalancer client Service does not expose it.
+		monitorService = collectorRelease + "-collector-nats-monitor"
+		restartedPod   = collectorRelease + "-collector-2"
+		collectorPods  = "app.kubernetes.io/component=collector"
+		agentPods      = "app.kubernetes.io/component=agent"
+		container      = "cost-collector"
 	)
 
 	BeforeAll(func() {
@@ -64,7 +66,7 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 	// expectMetaCluster checks that the JetStream meta cluster has a leader and all nodes.
 	expectMetaCluster := func(g Gomega) {
 		out, err := utils.Kubectl("get", "--raw",
-			"/api/v1/namespaces/"+collectorNS+"/services/http:"+natsService+":monitor/proxy/jsz")
+			"/api/v1/namespaces/"+collectorNS+"/services/http:"+monitorService+":monitor/proxy/jsz")
 		g.Expect(err).NotTo(HaveOccurred())
 		var jsz struct {
 			MetaCluster struct {

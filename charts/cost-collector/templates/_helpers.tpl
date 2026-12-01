@@ -168,9 +168,14 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- printf "%s-headless" (include "cost-collector.collector.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{/* Name of the Service for the NATS client, WebSocket and monitoring ports in remote-nats. */}}
+{{/* Name of the Service for the NATS client and WebSocket ports in remote-nats. */}}
 {{- define "cost-collector.collector.natsServiceName" -}}
 {{- printf "%s-nats" (include "cost-collector.collector.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Name of the ClusterIP Service for the NATS monitoring port in remote-nats. */}}
+{{- define "cost-collector.collector.natsMonitorServiceName" -}}
+{{- printf "%s-nats-monitor" (include "cost-collector.collector.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/* Name of the Secret with the NATS callout issuer seed. */}}

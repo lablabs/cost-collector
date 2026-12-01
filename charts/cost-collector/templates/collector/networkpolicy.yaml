@@ -1,5 +1,6 @@
 {{- if and .Values.collector.enabled .Values.collector.nats.networkPolicy.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
-# Allow the NATS route port only from collector pods. All other ports stay open.
+# Allow the NATS route and monitoring ports only from collector pods. All other ports stay open.
+# The API server proxy to the monitoring port can be blocked too: its source is not a collector pod.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -20,6 +21,8 @@ spec:
       ports:
         - port: cluster
           protocol: TCP
+        - port: monitor
+          protocol: TCP
     - ports:
         - port: http
           protocol: TCP
@@ -29,6 +32,4 @@ spec:
         - port: websocket
           protocol: TCP
         {{- end }}
-        - port: monitor
-          protocol: TCP
 {{- end }}

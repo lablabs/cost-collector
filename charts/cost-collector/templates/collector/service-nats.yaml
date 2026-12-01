@@ -1,5 +1,6 @@
 {{- if and .Values.collector.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
-# Service for the NATS client, WebSocket and monitoring ports of the collector.
+# Service for the NATS client and WebSocket ports of the collector.
+# The monitoring port has its own ClusterIP Service (service-nats-monitor.yaml).
 apiVersion: v1
 kind: Service
 metadata:
@@ -25,8 +26,4 @@ spec:
       targetPort: websocket
       protocol: TCP
     {{- end }}
-    - name: monitor
-      port: {{ .Values.collector.nats.monitorPort }}
-      targetPort: monitor
-      protocol: TCP
 {{- end }}
