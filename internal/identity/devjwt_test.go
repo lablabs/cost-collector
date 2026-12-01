@@ -1,8 +1,10 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +86,56 @@ func TestDevVerifierLogsWarning(t *testing.T) {
 	}
 	if len(lines) != 2 || !strings.Contains(lines[1], DevWarning) || !strings.Contains(lines[1], `"tenantID"="acme"`) {
 		t.Fatalf("verify lines: %q", lines)
+	}
+}
+
+func TestDevVerifierStartWarningPassesWarnLevel(t *testing.T) {
+	for _, lvl := range []slog.Level{slog.LevelWarn, slog.LevelError} {
+		var buf bytes.Buffer
+		log := logr.FromSlogHandler(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: lvl}))
+		NewDevVerifier(log)
+		if !strings.Contains(buf.String(), DevWarning) {
+			t.Errorf("level %v: start-up warning is filtered out: %q", lvl, buf.String())
+		}
+	}
+}
+
+func TestDevVerifierChecksExpiry(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	v := NewDevVerifier(logr.Discard()).(*devVerifier)
+	v.now = func() time.Time { return now }
+
+	past, _ := NewDevToken("acme", now.Add(-time.Second))
+	if _, err := v.Verify(context.Background(), past); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("expired token: err = %v, want an error that contains expired", err)
+	}
+	future, _ := NewDevToken("acme", now.Add(time.Hour))
+	if tenant, err := v.Verify(context.Background(), future); err != nil || tenant != "acme" {
+		t.Errorf("future exp: %q, %v", tenant, err)
+	}
+	noExp, _ := NewDevToken("acme", time.Time{})
+	if tenant, err := v.Verify(context.Background(), noExp); err != nil || tenant != "acme" {
+		t.Errorf("no exp: %q, %v", tenant, err)
+	}
+	for _, p := range []string{`{"tenant_id":"acme","exp":"soon"}`, `{"tenant_id":"acme","exp":1e300}`} {
+		if _, err := v.Verify(context.Background(), rawToken(p)); err == nil {
+			t.Errorf("%s: want an error for a malformed exp", p)
+		}
+	}
+}
+
+func TestExpiryFromTokenRejectsOutOfRange(t *testing.T) {
+	for _, p := range []string{
+		`{"tenant_id":"acme","exp":1e300}`,
+		`{"tenant_id":"acme","exp":-1e300}`,
+		`{"tenant_id":"acme","exp":9223372036854775807}`,
+		`{"tenant_id":"acme","exp":"soon"}`,
+	} {
+		if exp, ok := ExpiryFromToken(rawToken(p)); ok {
+			t.Errorf("%s: ExpiryFromToken = %v, true; want false", p, exp)
+		}
+	}
+	if exp, ok := ExpiryFromToken(rawToken(`{"tenant_id":"acme","exp":1800000000.5}`)); !ok || exp.Unix() != 1800000000 {
+		t.Errorf("fractional exp = %v, %v", exp, ok)
 	}
 }

@@ -20,6 +20,9 @@ import (
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
+// NoAuthWarning is the log message for a tcp listener without token auth.
+const NoAuthWarning = "gRPC listener on the network accepts calls without a token. All calls get the tenant local."
+
 // Listener pairs a ListenSpec with its open net.Listener.
 type Listener struct {
 	Spec ListenSpec
@@ -80,11 +83,18 @@ func closeListener(l Listener) {
 // ServeListeners serves the ingest service on open listeners until ctx is done or one server fails.
 // After ctx is done, each server stops gracefully for at most stopTimeout. Then it stops at once.
 // It returns nil after a clean shutdown. It returns an error if a listener needs a token and v is nil.
+// It logs NoAuthWarning for each tcp listener with auth=none.
 func ServeListeners(ctx context.Context, log logr.Logger, ls []Listener, v identity.Verifier, stopTimeout time.Duration) error {
 	for _, l := range ls {
 		if l.Spec.Auth == AuthToken && v == nil {
 			closeAllListeners(ls)
 			return fmt.Errorf("listener %s needs a token verifier", l.Spec.Raw)
+		}
+	}
+	for _, l := range ls {
+		if l.Spec.Network == "tcp" && l.Spec.Auth == AuthNone {
+			// log.Error, so a log level of warn or error does not hide the warning.
+			log.Error(nil, NoAuthWarning, "severity", "warning", "listener", l.Spec.Raw)
 		}
 	}
 	servers := make([]*grpc.Server, len(ls))

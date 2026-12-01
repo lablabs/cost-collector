@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -25,16 +27,19 @@ const EnvPrefix = "COST_COLLECTOR"
 func NewRootCommand() *cobra.Command {
 	o := NewOptions()
 	root := cliutil.NewRoot("cost-collector", "Receive and analyse cluster inventory sent by cost-agent",
-		"cost-collector runs centrally. For now it only serves health endpoints.\n\n"+
+		"cost-collector runs centrally. It serves HTTP health endpoints and, optionally,\n"+
+			"gRPC listeners that receive the agent data.\n\n"+
 			cliutil.EnvUsage(EnvPrefix, "log-level"),
 		EnvPrefix)
 	o.AddGlobalFlags(root.PersistentFlags())
 
 	serve := &cobra.Command{
 		Use:   "serve",
-		Short: "Start the HTTP server",
-		Long:  "Start the HTTP server.\n\n" + cliutil.EnvUsage(EnvPrefix, "listen-address"),
-		Args:  cobra.NoArgs,
+		Short: "Start the HTTP health server and the optional gRPC listeners",
+		Long: "Start the HTTP server with /healthz and /readyz.\n" +
+			"Start one gRPC listener for each --grpc-listen flag. No flag means no gRPC listeners.\n\n" +
+			cliutil.EnvUsage(EnvPrefix, "listen-address"),
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := o.Validate(); err != nil {
 				return err
@@ -104,10 +109,22 @@ func newDevTokenCommand() *cobra.Command {
 	return cmd
 }
 
+// newVerifier returns the token verifier when a consumer needs one, else nil.
+// It creates the verifier once, so the start-up warning appears once.
+func newVerifier(log logr.Logger, o *Options) identity.Verifier {
+	needed := slices.ContainsFunc(o.GRPCListenSpecs(), func(s ingest.ListenSpec) bool { return s.Auth == ingest.AuthToken })
+	// Add each new consumer of the verifier here, for example: needed = needed || <condition>.
+	if !needed {
+		return nil
+	}
+	return identity.NewDevVerifier(log)
+}
+
 // serve runs the HTTP server and the gRPC listeners until ctx is done or one of them fails.
 // The first error stops both. Then it shuts both down gracefully.
 func serve(ctx context.Context, o *Options) error {
 	log := o.Logger()
+	verifier := newVerifier(log, o)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
@@ -134,15 +151,8 @@ func serve(ctx context.Context, o *Options) error {
 	specs := o.GRPCListenSpecs()
 	grpcErr := make(chan error, 1)
 	if len(specs) > 0 {
-		var v identity.Verifier
-		for _, s := range specs {
-			if s.Auth == ingest.AuthToken {
-				v = identity.NewDevVerifier(log)
-				break
-			}
-		}
 		go func() {
-			err := ingest.Serve(ctx, log, specs, v, o.ShutdownTimeout)
+			err := ingest.Serve(ctx, log, specs, verifier, o.ShutdownTimeout)
 			if err != nil {
 				stop()
 			}

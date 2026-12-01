@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"time"
@@ -43,7 +44,8 @@ func (o *Options) AddGlobalFlags(fs *pflag.FlagSet) {
 // AddServeFlags registers the flags of the serve subcommand.
 func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.ListenAddress, "listen-address", o.ListenAddress, "Address of the HTTP server.")
-	fs.DurationVar(&o.ShutdownTimeout, "shutdown-timeout", o.ShutdownTimeout, "Graceful shutdown timeout.")
+	fs.DurationVar(&o.ShutdownTimeout, "shutdown-timeout", o.ShutdownTimeout,
+		"Graceful shutdown timeout. Open agent streams can make the shutdown take this long.")
 	fs.StringArrayVar(&o.GRPCListen, "grpc-listen", o.GRPCListen,
 		"gRPC listener as tcp://<host>:<port> or unix://<absolute path>, with optional ?auth=token|none. "+
 			"Repeat the flag for more listeners. The environment variable takes one spec.")
@@ -87,12 +89,15 @@ func (o *Options) Validate() error {
 func (o *Options) GRPCListenSpecs() []ingest.ListenSpec { return o.grpcSpecs }
 
 // Logger builds the logger from the log options. Call it after Validate.
-func (o *Options) Logger() logr.Logger {
+func (o *Options) Logger() logr.Logger { return o.newLogger(os.Stderr) }
+
+// newLogger builds the logger from the log options and writes to w.
+func (o *Options) newLogger(w io.Writer) logr.Logger {
 	lvl, _ := o.slogLevel()
 	opts := &slog.HandlerOptions{Level: lvl}
-	var h slog.Handler = slog.NewJSONHandler(os.Stderr, opts)
+	var h slog.Handler = slog.NewJSONHandler(w, opts)
 	if o.LogFormat == "text" {
-		h = slog.NewTextHandler(os.Stderr, opts)
+		h = slog.NewTextHandler(w, opts)
 	}
 	return logr.FromSlogHandler(h)
 }

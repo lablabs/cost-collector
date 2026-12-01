@@ -66,11 +66,18 @@ The identity is `(tenant ID, cluster ID)`. The tenant ID comes from the token. T
 
 `cost-collector dev-token --tenant-id <tenant>` creates a JWT without a signature.
 The collector verifier for development reads the claim and does not check the signature.
+It rejects a token with an `exp` claim in the past or with a malformed `exp` claim. A token without `exp` does not expire.
 It logs this warning at start:
 
 ```text
 token signatures are not verified. Use this only for development, not for production.
 ```
+
+The collector logs this warning at error level, so `--log-level=warn` or `--log-level=error` does not hide it.
+The collector creates the verifier only when a listener uses `auth=token`.
+
+A `tcp://` listener with `auth=none` accepts calls without a token from the network. All calls get the tenant `local`.
+The collector logs a warning at start for each such listener, also at error level.
 
 ## grpcurl examples
 

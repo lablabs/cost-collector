@@ -1,10 +1,13 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -270,4 +273,44 @@ func TestServerSendsHeadersFirst(t *testing.T) {
 		t.Fatalf("Header() = %v, %v; want headers before any message", md, err)
 	}
 	_, _ = stream.CloseAndRecv()
+}
+
+func TestServeListenersWarnsOnTCPWithoutAuth(t *testing.T) {
+	for _, tt := range []struct {
+		spec string
+		warn bool
+	}{
+		{"tcp://127.0.0.1:9090?auth=none", true},
+		{"tcp://127.0.0.1:9090", false},
+		{"unix:///run/cost/grpc.sock", false},
+	} {
+		t.Run(tt.spec, func(t *testing.T) {
+			spec, err := ParseListenSpec(tt.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if spec.Network == "unix" {
+				// Only the spec matters here. Do not remove a real file at close.
+				spec.Address = filepath.Join(t.TempDir(), "grpc.sock")
+			}
+			var buf bytes.Buffer
+			log := logr.FromSlogHandler(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if err := ServeListeners(ctx, log, []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(logr.Discard()), time.Second); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Contains(buf.String(), NoAuthWarning)
+			if got != tt.warn {
+				t.Fatalf("warning logged = %v, want %v; log: %q", got, tt.warn, buf.String())
+			}
+			if tt.warn && !strings.Contains(buf.String(), tt.spec) {
+				t.Fatalf("warning does not name the listener: %q", buf.String())
+			}
+		})
+	}
 }

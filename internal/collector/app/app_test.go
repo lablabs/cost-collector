@@ -168,3 +168,67 @@ func TestGRPCListenFlagAndEnv(t *testing.T) {
 		t.Fatalf("error = %v, want invalid spec from env", err)
 	}
 }
+
+func TestNewVerifierWarnsAtWarnLevel(t *testing.T) {
+	for _, level := range []string{"warn", "error"} {
+		o := NewOptions()
+		o.LogLevel = level
+		o.GRPCListen = []string{"unix:///run/cost/grpc.sock", "tcp://:9090"}
+		if err := o.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if v := newVerifier(o.newLogger(&buf), o); v == nil {
+			t.Fatalf("level %s: want a verifier for a token listener", level)
+		}
+		if !strings.Contains(buf.String(), identity.DevWarning) {
+			t.Errorf("level %s: start-up warning missing: %q", level, buf.String())
+		}
+	}
+}
+
+func TestNewVerifierOnlyWhenNeeded(t *testing.T) {
+	o := NewOptions()
+	o.GRPCListen = []string{"unix:///run/cost/grpc.sock", "tcp://:9090?auth=none"}
+	if err := o.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if v := newVerifier(o.newLogger(&buf), o); v != nil {
+		t.Fatal("want no verifier without a token listener")
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("want no log output, got %q", buf.String())
+	}
+}
+
+func TestDevTokenCommandTTLSetsExpiry(t *testing.T) {
+	out, err := execute(context.Background(), t, "dev-token", "--tenant-id", "acme", "--ttl", "1h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp, ok := identity.ExpiryFromToken(strings.TrimSpace(out))
+	if !ok {
+		t.Fatalf("token has no exp: %q", out)
+	}
+	if d := time.Until(exp) - time.Hour; d < -time.Minute || d > time.Minute {
+		t.Fatalf("exp = %v, want about now+1h", exp)
+	}
+}
+
+func TestHelpDescribesListeners(t *testing.T) {
+	out, err := execute(context.Background(), t, "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "only serves health endpoints") || !strings.Contains(out, "gRPC") {
+		t.Errorf("root help is stale:\n%s", out)
+	}
+	out, err = execute(context.Background(), t, "serve", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "gRPC listeners") {
+		t.Errorf("serve help does not name the gRPC listeners:\n%s", out)
+	}
+}
