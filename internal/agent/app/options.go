@@ -75,7 +75,7 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.Transport, "transport", o.Transport, "How the agent sends data to the collector: none, grpc or nats.")
 	fs.StringVar(&o.NATSURL, "nats-url", o.NATSURL, "NATS URL of the collector, for example nats://collector-nats:4222 or wss://nats.example.com:443. Required for --transport=nats.")
 	fs.StringVar(&o.CollectorEndpoint, "collector-endpoint", o.CollectorEndpoint, "gRPC target of the collector, for example dns:///collector:9090 or unix:///run/collector.sock. Required for --transport=grpc.")
-	fs.BoolVar(&o.CollectorTLS, "collector-tls", o.CollectorTLS, "Use TLS for the collector connection. Not allowed with a unix:// endpoint.")
+	fs.BoolVar(&o.CollectorTLS, "collector-tls", o.CollectorTLS, "Use TLS for the gRPC collector connection (--transport=grpc only). Not allowed with a unix:// endpoint. For NATS, use a tls:// or wss:// --nats-url.")
 	fs.StringVar(&o.CollectorCAFile, "collector-ca-file", o.CollectorCAFile, "Path of a CA bundle that verifies the collector certificate. Requires --collector-tls, or a tls:// or wss:// --nats-url.")
 	fs.StringVar(&o.CollectorTokenFile, "collector-token-file", o.CollectorTokenFile, "Path of the file that holds the JWT for the collector. Required for --transport=nats.")
 	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster. The cluster ID comes from the kube-system namespace UID.")
@@ -107,6 +107,9 @@ func (o *Options) Validate() error {
 		if o.CollectorEndpoint == "" {
 			errs = append(errs, errors.New("--collector-endpoint must not be empty when --transport is grpc"))
 		}
+		if o.NATSURL != "" {
+			errs = append(errs, errors.New("--nats-url is not allowed when --transport is grpc; use --collector-endpoint"))
+		}
 	case "nats":
 		errs = append(errs, o.validateNATS()...)
 	default:
@@ -133,6 +136,9 @@ func (o *Options) validateNATS() []error {
 	}
 	if o.CollectorTokenFile == "" {
 		errs = append(errs, errors.New("--collector-token-file must not be empty when --transport is nats"))
+	}
+	if o.CollectorEndpoint != "" {
+		errs = append(errs, errors.New("--collector-endpoint is not allowed when --transport is nats; use --nats-url"))
 	}
 	if o.CollectorTLS {
 		errs = append(errs, errors.New("--collector-tls is not allowed when --transport is nats; use a tls:// or wss:// --nats-url"))

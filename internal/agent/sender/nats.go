@@ -5,7 +5,11 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"net/url"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -23,9 +27,13 @@ const (
 	// NATSHeaderClusterName is the message header with the cluster name. It equals natsserver.HeaderClusterName.
 	NATSHeaderClusterName = "Cost-Cluster-Name"
 
-	defaultPublishTimeout = 10 * time.Second
-	natsReconnectWait     = 2 * time.Second
+	defaultPublishTimeout   = 10 * time.Second
+	defaultReconnectWait    = 2 * time.Second
+	defaultMaxReconnectWait = 30 * time.Second
 )
+
+// errNATSClosed is the error of a Send on a closed connection.
+var errNATSClosed = errors.New("NATS connection is closed")
 
 // NATSConfig holds the settings of the NATS sender.
 type NATSConfig struct {
@@ -45,20 +53,29 @@ type NATSConfig struct {
 	PublishTimeout time.Duration
 	// CloseTimeout limits the drain in Close. Zero means 5 s.
 	CloseTimeout time.Duration
+	// ReconnectWait is the first wait between two connect attempts. It doubles up to MaxReconnectWait. Zero means 2 s.
+	ReconnectWait time.Duration
+	// MaxReconnectWait is the longest wait between two connect attempts. Zero means 30 s.
+	MaxReconnectWait time.Duration
 }
 
-// natsSender publishes messages to JetStream on one NATS connection.
+// natsSender publishes messages to JetStream on one NATS connection that it opens on the first Send.
 type natsSender struct {
 	cfg     NATSConfig
 	subject string
-	nc      *nats.Conn
-	js      jetstream.JetStream
+	opts    []nats.Option
+	log     logr.Logger
+	// closing is true after Close starts. The closed callback reads it to tell an expected close.
+	closing atomic.Bool
 	closed  chan struct{}
-	once    sync.Once
+
+	mu sync.Mutex
+	nc *nats.Conn
+	js jetstream.JetStream
 }
 
-// NewNATSSender connects to cfg.URL and returns a Sender. A server that is down does not fail the call:
-// the connection retries in the background without a limit.
+// NewNATSSender checks cfg and returns a Sender. It connects to cfg.URL on the first Send.
+// A server that is down or rejects the token does not close the connection: it retries without a limit.
 func NewNATSSender(cfg NATSConfig, log logr.Logger) (Sender, error) {
 	var errs []error
 	if cfg.URL == "" {
@@ -78,15 +95,28 @@ func NewNATSSender(cfg NATSConfig, log logr.Logger) (Sender, error) {
 	if cfg.CloseTimeout <= 0 {
 		cfg.CloseTimeout = defaultCloseTimeout
 	}
-	closed := make(chan struct{})
-	opts := []nats.Option{
+	if cfg.ReconnectWait <= 0 {
+		cfg.ReconnectWait = defaultReconnectWait
+	}
+	if cfg.MaxReconnectWait <= 0 {
+		cfg.MaxReconnectWait = defaultMaxReconnectWait
+	}
+	n := &natsSender{
+		cfg:     cfg,
+		subject: NATSSubjectPrefix + cfg.TenantID + "." + cfg.ClusterID,
+		log:     log,
+		closed:  make(chan struct{}),
+	}
+	n.opts = []nats.Option{
 		nats.Name("cost-agent"),
 		nats.Token(cfg.Token),
 		// The callout allows the tenant to subscribe to _INBOX.<tenant_id>.> only. JetStream acks use the inbox.
 		nats.CustomInboxPrefix("_INBOX." + cfg.TenantID),
 		nats.MaxReconnects(-1),
-		nats.ReconnectWait(natsReconnectWait),
 		nats.RetryOnFailedConnect(true),
+		// Without this option, two auth errors in a row close the connection for good.
+		nats.IgnoreAuthErrorAbort(),
+		nats.CustomReconnectDelay(n.reconnectDelay),
 		nats.ConnectHandler(func(nc *nats.Conn) {
 			log.Info("connected to NATS", "url", nc.ConnectedUrlRedacted())
 		}),
@@ -102,31 +132,34 @@ func NewNATSSender(cfg NATSConfig, log logr.Logger) (Sender, error) {
 		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
 			log.Error(err, "NATS error")
 		}),
-		nats.ClosedHandler(func(*nats.Conn) { close(closed) }),
+		nats.ClosedHandler(n.onClosed),
 	}
 	if cfg.CAFile != "" {
 		pool, err := loadCAPool(cfg.CAFile)
 		if err != nil {
 			return nil, err
 		}
-		opts = append(opts, nats.Secure(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}))
+		n.opts = append(n.opts, nats.Secure(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}))
 	}
-	nc, err := nats.Connect(cfg.URL, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("connect to NATS: %w", err)
+	return n, nil
+}
+
+// reconnectDelay returns the wait before the next connect attempt: it doubles from ReconnectWait up to
+// MaxReconnectWait, plus a random jitter up to ReconnectWait. attempts counts the tries since the last connect.
+func (n *natsSender) reconnectDelay(attempts int) time.Duration {
+	d := n.cfg.MaxReconnectWait
+	if shift := attempts - 1; shift >= 0 && shift < 16 {
+		d = min(n.cfg.ReconnectWait<<shift, d)
 	}
-	js, err := jetstream.New(nc)
-	if err != nil {
-		nc.Close()
-		return nil, fmt.Errorf("create JetStream context: %w", err)
+	return d + rand.N(n.cfg.ReconnectWait) //nolint:gosec // The jitter needs no secure random numbers.
+}
+
+// onClosed marks the connection as closed. A close that Close did not start is an error: the sender stops.
+func (n *natsSender) onClosed(nc *nats.Conn) {
+	close(n.closed)
+	if !n.closing.Load() {
+		n.log.Error(nc.LastError(), "NATS connection closed for good; the sender stops until the agent restarts")
 	}
-	return &natsSender{
-		cfg:     cfg,
-		subject: NATSSubjectPrefix + cfg.TenantID + "." + cfg.ClusterID,
-		nc:      nc,
-		js:      js,
-		closed:  closed,
-	}, nil
 }
 
 // errString returns the text of err, or an empty string for nil.
@@ -137,6 +170,40 @@ func errString(err error) string {
 	return err.Error()
 }
 
+// RedactURL returns the NATS URL list s without user info, so a log line shows no token or password.
+func RedactURL(s string) string {
+	parts := strings.Split(s, ",")
+	for i, p := range parts {
+		u, err := url.Parse(strings.TrimSpace(p))
+		if err != nil {
+			return "<invalid URL>"
+		}
+		u.User = nil
+		parts[i] = u.String()
+	}
+	return strings.Join(parts, ",")
+}
+
+// conn returns the JetStream context. It connects on the first call. The caller holds mu.
+func (n *natsSender) conn() (*nats.Conn, jetstream.JetStream, error) {
+	if n.closing.Load() {
+		return nil, nil, errNATSClosed
+	}
+	if n.nc == nil {
+		nc, err := nats.Connect(n.cfg.URL, n.opts...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("connect to NATS: %w", err)
+		}
+		js, err := jetstream.New(nc)
+		if err != nil {
+			nc.Close()
+			return nil, nil, fmt.Errorf("create JetStream context: %w", err)
+		}
+		n.nc, n.js = nc, js
+	}
+	return n.nc, n.js, nil
+}
+
 // Send publishes m to JetStream and waits for the ack. The message ID is the JetStream dedup ID.
 // Without a ctx deadline, the publish timeout limits the call.
 func (n *natsSender) Send(ctx context.Context, m *costv1.ExampleMessage) error {
@@ -144,9 +211,14 @@ func (n *natsSender) Send(ctx context.Context, m *costv1.ExampleMessage) error {
 	if err != nil {
 		return fmt.Errorf("encode message: %w", err)
 	}
-	// Before the first connect the client does not know that the server supports headers, so a publish fails.
-	if !n.nc.HeadersSupported() {
-		return errors.New("not connected to NATS yet")
+	n.mu.Lock()
+	nc, js, err := n.conn()
+	n.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := checkConn(nc); err != nil {
+		return err
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -158,26 +230,46 @@ func (n *natsSender) Send(ctx context.Context, m *costv1.ExampleMessage) error {
 	if n.cfg.ClusterName != "" {
 		msg.Header.Set(NATSHeaderClusterName, n.cfg.ClusterName)
 	}
-	if _, err := n.js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.GetId())); err != nil {
+	if _, err := js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.GetId())); err != nil {
 		return fmt.Errorf("publish to %s: %w", n.subject, err)
 	}
 	return nil
 }
 
+// checkConn returns an error when a publish with headers cannot work on nc now.
+// A publish while the connection reconnects would wait for an ack until the timeout, so it fails at once.
+func checkConn(nc *nats.Conn) error {
+	switch {
+	case nc.IsClosed():
+		return errNATSClosed
+	case !nc.IsConnected():
+		// The INFO of a server that rejects the token sets the headers flag, so check the state first.
+		return fmt.Errorf("not connected to NATS (%s): %s", nc.Status(), errString(nc.LastError()))
+	case !nc.HeadersSupported():
+		return errors.New("NATS server does not support headers")
+	default:
+		return nil
+	}
+}
+
 // Close drains the connection and waits for the end of the drain. After the close timeout it closes the connection.
+// A sender that never connected has nothing to close.
 func (n *natsSender) Close() error {
-	n.once.Do(func() {
-		if err := n.nc.Drain(); err != nil {
-			// The connection is closed, or Drain closed it because it was not connected.
-			n.nc.Close()
-		}
-		t := time.NewTimer(n.cfg.CloseTimeout)
-		defer t.Stop()
-		select {
-		case <-n.closed:
-		case <-t.C:
-			n.nc.Close()
-		}
-	})
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closing.Swap(true) || n.nc == nil {
+		return nil
+	}
+	if err := n.nc.Drain(); err != nil {
+		// The connection is closed, or Drain closed it because it was not connected.
+		n.nc.Close()
+	}
+	t := time.NewTimer(n.cfg.CloseTimeout)
+	defer t.Stop()
+	select {
+	case <-n.closed:
+	case <-t.C:
+		n.nc.Close()
+	}
 	return nil
 }

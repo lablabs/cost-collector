@@ -102,8 +102,9 @@ func addSender(ctx context.Context, mgr ctrl.Manager, o *Options, log logr.Logge
 func newSender(o *Options, id identity.Identity, token string, log logr.Logger) (sender.Sender, string, error) {
 	slog := ctrl.Log.WithName("sender")
 	if o.Transport == "nats" {
+		url := sender.RedactURL(o.NATSURL)
 		if strings.HasPrefix(o.NATSURL, "nats://") || strings.HasPrefix(o.NATSURL, "ws://") {
-			log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", o.NATSURL)
+			log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", url)
 		}
 		s, err := sender.NewNATSSender(sender.NATSConfig{
 			URL:         o.NATSURL,
@@ -113,7 +114,7 @@ func newSender(o *Options, id identity.Identity, token string, log logr.Logger) 
 			ClusterName: id.ClusterName,
 			CAFile:      o.CollectorCAFile,
 		}, slog)
-		return s, o.NATSURL, err
+		return s, url, err
 	}
 	if token != "" && !o.CollectorTLS {
 		log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", o.CollectorEndpoint)

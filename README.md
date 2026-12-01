@@ -148,9 +148,9 @@ Env prefix: `COST_AGENT_`.
 | `--metrics-bind-address` | `0` | Prometheus metrics address. `0` disables it. |
 | `--kubeconfig` | in-cluster | Path to a kubeconfig. Only for out-of-cluster runs. |
 | `--transport` | `none` | How the agent sends data: `none`, `grpc` or `nats`. |
-| `--nats-url` | empty | NATS URL of the collector, for example `nats://collector-nats:4222` or `wss://nats.example.com:443`. Required for `--transport=nats`. A `tls://` or `wss://` URL enables TLS. |
-| `--collector-endpoint` | empty | gRPC target of the collector. Required for `--transport=grpc`. |
-| `--collector-tls` | `false` | Use TLS for the gRPC collector connection. Not allowed with a `unix://` endpoint or with `--transport=nats`. |
+| `--nats-url` | empty | NATS URL of the collector, for example `nats://collector-nats:4222` or `wss://nats.example.com:443`. Required for `--transport=nats`. Not allowed with `--transport=grpc`. A `tls://` or `wss://` URL enables TLS. |
+| `--collector-endpoint` | empty | gRPC target of the collector. Required for `--transport=grpc`. Not allowed with `--transport=nats`. |
+| `--collector-tls` | `false` | Use TLS for the gRPC collector connection (`--transport=grpc` only). Not allowed with a `unix://` endpoint. For NATS, use a `tls://` or `wss://` `--nats-url`. |
 | `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls` (gRPC) or a `tls://` or `wss://` `--nats-url` (NATS). |
 | `--collector-token-file` | empty | File that holds the JWT for the collector. Required for `--transport=nats`. |
 | `--cluster-name` | empty | Display name of the cluster. |

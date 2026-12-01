@@ -97,6 +97,9 @@ func TestValidateTransport(t *testing.T) {
 		}, "--collector-ca-file"},
 		{"zero send interval", func(o *Options) { o.SendInterval = 0 }, "--send-interval"},
 		{"unknown transport", func(o *Options) { o.Transport = "kafka" }, "--transport"},
+		{"grpc with nats url", func(o *Options) {
+			o.Transport, o.CollectorEndpoint, o.NATSURL = "grpc", "dns:///x:443", "nats://n:4222"
+		}, "--nats-url"},
 		{"cluster name with space", func(o *Options) { o.ClusterName = "a b" }, ""},
 	}
 	for _, tt := range tests {
@@ -130,6 +133,7 @@ func TestValidateNATSTransport(t *testing.T) {
 		{"ca file with tls url", func(o *Options) { o.NATSURL, o.CollectorCAFile = "tls://nats:4222", "/ca" }, ""},
 		{"ca file with wss url", func(o *Options) { o.NATSURL, o.CollectorCAFile = "wss://nats.example.com:443", "/ca" }, ""},
 		{"ca file with plain url", func(o *Options) { o.CollectorCAFile = "/ca" }, "--collector-ca-file"},
+		{"collector endpoint", func(o *Options) { o.CollectorEndpoint = "dns:///x:443" }, "--collector-endpoint"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
