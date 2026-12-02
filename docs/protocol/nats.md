@@ -130,7 +130,8 @@ All tenants share the account `COST` and the stream `COST_INGEST`. This is a dev
 - **Reply-subject injection.** A tenant can publish with a reply subject on its own data subject. The JetStream ack then goes to the data subject and the stream stores it. The ack has no `Nats-Msg-Id` header, so the consumer drops it.
 
 The tenant cannot read the data of other tenants. The tenant cannot write to the subject of another tenant.
-The long-term fix is one account per tenant.
+The probes come from the shared stream, not from the shared account. One account per tenant does not remove them.
+The planned fix is one stream per tenant (`COST_INGEST_<tenant_id>`). Each PubAck then shows only the sequence and the duplicates of that tenant.
 
 ## Cluster
 
