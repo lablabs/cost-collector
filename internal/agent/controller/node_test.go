@@ -93,3 +93,55 @@ func TestNodeReconcileUnknownNotFound(t *testing.T) {
 		t.Fatalf("lines = %v, want none", lines)
 	}
 }
+
+var nodeReq = reconcile.Request{NamespacedName: types.NamespacedName{Name: "n1"}}
+
+func reconcileNode(t *testing.T, r *NodeReconciler) {
+	t.Helper()
+	if _, err := r.Reconcile(context.Background(), nodeReq); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+}
+
+func TestNodeReconcileN5DeleteStarts(t *testing.T) {
+	var lines []string
+	node := testNode("a")
+	node.Finalizers = []string{"test/hold"}
+	c := fake.NewClientBuilder().WithObjects(node).Build()
+	r := NewNodeReconciler(c, captureLogger(&lines))
+	reconcileNode(t, r)
+
+	if err := c.Delete(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	reconcileNode(t, r)
+	removeFinalizers(t, c, node)
+	reconcileNode(t, r)
+	expectLines(t, lines,
+		[]string{`"change"="added"`, `"deleted_at"=""`},
+		[]string{`"change"="updated"`, `"changed"=["deleted_at"]`},
+		[]string{`"change"="removed"`},
+	)
+	if strings.Contains(lines[1], `"deleted_at"=""`) {
+		t.Errorf("line 1 = %s, want deleted_at set", lines[1])
+	}
+	if _, ok := r.known.get(nodeReq.NamespacedName); ok {
+		t.Fatal("store still holds the removed Node")
+	}
+}
+
+func TestNodeReconcileN4LabelsIgnored(t *testing.T) {
+	var lines []string
+	node := testNode("a")
+	c := fake.NewClientBuilder().WithObjects(node).Build()
+	r := NewNodeReconciler(c, captureLogger(&lines))
+	reconcileNode(t, r)
+
+	node.Labels = map[string]string{"a": "b"}
+	node.Spec.Taints = []corev1.Taint{{Key: "k", Effect: corev1.TaintEffectNoSchedule}}
+	if err := c.Update(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	reconcileNode(t, r)
+	expectLines(t, lines, []string{`"change"="added"`})
+}

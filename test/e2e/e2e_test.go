@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -126,6 +127,84 @@ var _ = Describe("cost-agent watcher", Ordered, func() {
 		}, timeout, interval).Should(Succeed())
 		for _, r := range podRecords {
 			_, _ = fmt.Fprintf(GinkgoWriter, "pod record: %+v\n", r)
+		}
+	})
+
+	It("logs Node removed and Pod removed when a Node is deleted with no drain", func() {
+		// Case N6: the Node object is removed first. The podgc controller then sets
+		// the orphan Pod to Failed and deletes it. So the Pod records come after the Node record.
+		node, err := utils.Kubectl("get", "nodes", "-l", "cost-e2e/role=drain", "-o", "jsonpath={.items[*].metadata.name}")
+		Expect(err).NotTo(HaveOccurred())
+		if node == "" {
+			Skip("no Node with label cost-e2e/role=drain: an earlier run deleted it. Delete the kind cluster and run again.")
+		}
+
+		By("creating a Pod on the drain worker")
+		manifest := fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata:
+  name: orphan
+  namespace: %s
+spec:
+  nodeName: %s
+  tolerations:
+    - key: cost-e2e/drain
+      operator: Exists
+  containers:
+    - name: pause
+      image: registry.k8s.io/pause:3.10
+`, workloadNS, node)
+		_, err = utils.KubectlInput(manifest, "apply", "-f", "-")
+		Expect(err).NotTo(HaveOccurred())
+
+		var uid string
+		Eventually(func(g Gomega) {
+			records, err := agentRecords()
+			g.Expect(err).NotTo(HaveOccurred())
+			for _, r := range records {
+				if r.Msg == "pod record" && r.Namespace == workloadNS && r.Name == "orphan" && r.NodeName == node && r.Phase == "Running" {
+					uid = r.UID
+				}
+			}
+			g.Expect(uid).NotTo(BeEmpty())
+		}, timeout, interval).Should(Succeed())
+
+		By("checking that the agent does not run on the drain worker")
+		agentNode, err := utils.Kubectl("-n", releaseNamespace, "get", "pods", "-l", localSelector, "-o", "jsonpath={.items[0].spec.nodeName}")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(agentNode).NotTo(Equal(node))
+
+		By("deleting the Node with no drain")
+		_, err = utils.Kubectl("delete", "node", node, "--wait=true")
+		Expect(err).NotTo(HaveOccurred())
+
+		var podRecords []record
+		Eventually(func(g Gomega) {
+			records, err := agentRecords()
+			g.Expect(err).NotTo(HaveOccurred())
+			// Keep the log order: index of the Node removed, of the Pod Failed and of the Pod removed.
+			nodeRemoved, podFailed, podRemoved := -1, -1, -1
+			podRecords = nil
+			for i, r := range records {
+				switch {
+				case r.Msg == "node record" && r.Name == node && r.Change == "removed":
+					nodeRemoved = i
+				case r.UID == uid:
+					podRecords = append(podRecords, r)
+					if r.Change == "updated" && r.Phase == "Failed" && podFailed < 0 {
+						podFailed = i
+					}
+					if r.Change == "removed" {
+						podRemoved = i
+					}
+				}
+			}
+			g.Expect(nodeRemoved).To(BeNumerically(">=", 0), "Node removed record")
+			g.Expect(podFailed).To(BeNumerically(">", nodeRemoved), "Pod Failed after Node removed")
+			g.Expect(podRemoved).To(BeNumerically(">", podFailed), "Pod removed after Pod Failed")
+		}, 3*time.Minute, interval).Should(Succeed())
+		for _, r := range podRecords {
+			_, _ = fmt.Fprintf(GinkgoWriter, "orphan pod record: %+v\n", r)
 		}
 	})
 })

@@ -45,6 +45,10 @@ func TestPodTrigger(t *testing.T) {
 			p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 		}), false},
 		{"startTime only", mod(func(p *corev1.Pod) { p.Status.StartTime = &now }), false},
+		{"P7 restartCount only", mod(func(p *corev1.Pod) {
+			p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "c", RestartCount: 1}}
+		}), false},
+		{"P7 podIP only", mod(func(p *corev1.Pod) { p.Status.PodIP = "10.0.0.1" }), false},
 		{"nodeName", mod(func(p *corev1.Pod) { p.Spec.NodeName = "n1" }), true},
 		{"phase", mod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodRunning }), true},
 		{"deletionTimestamp", mod(func(p *corev1.Pod) { p.DeletionTimestamp = &now }), true},
@@ -95,6 +99,10 @@ func TestNodeTrigger(t *testing.T) {
 		}), false},
 		{"images only", mod(func(n *corev1.Node) {
 			n.Status.Images = []corev1.ContainerImage{{Names: []string{"a"}}}
+		}), false},
+		{"N4 labels only", mod(func(n *corev1.Node) { n.Labels = map[string]string{"a": "b"} }), false},
+		{"N4 taints only", mod(func(n *corev1.Node) {
+			n.Spec.Taints = []corev1.Taint{{Key: "k", Effect: corev1.TaintEffectNoSchedule}}
 		}), false},
 		{"providerID", mod(func(n *corev1.Node) { n.Spec.ProviderID = "aws://x" }), true},
 		{"deletionTimestamp", mod(func(n *corev1.Node) { n.DeletionTimestamp = &now }), true},

@@ -160,3 +160,175 @@ func TestPodReconcileGetError(t *testing.T) {
 		t.Fatal("Reconcile() error = nil, want error")
 	}
 }
+
+// expectLines fails the test when lines does not have one entry for each want, or when line i misses a substring of want[i].
+func expectLines(t *testing.T, lines []string, want ...[]string) {
+	t.Helper()
+	if len(lines) != len(want) {
+		t.Fatalf("got %d lines, want %d:\n%s", len(lines), len(want), strings.Join(lines, "\n"))
+	}
+	for i, subs := range want {
+		for _, s := range subs {
+			if !strings.Contains(lines[i], s) {
+				t.Errorf("line %d = %s\nwant substring %s", i, lines[i], s)
+			}
+		}
+	}
+}
+
+// removeFinalizers clears the finalizers of obj, so the fake client removes an object that is marked for delete.
+func removeFinalizers(t *testing.T, c client.Client, obj client.Object) {
+	t.Helper()
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(obj), obj); err != nil {
+		t.Fatal(err)
+	}
+	obj.SetFinalizers(nil)
+	if err := c.Update(context.Background(), obj); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPodReconcileP2Bound(t *testing.T) {
+	var lines []string
+	pod := testPod("a", "Pending")
+	pod.Spec.NodeName = ""
+	c := fake.NewClientBuilder().WithObjects(pod).Build()
+	r := NewPodReconciler(c, captureLogger(&lines))
+	reconcilePod(t, r)
+
+	pod.Spec.NodeName = "n1"
+	if err := c.Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	reconcilePod(t, r)
+	expectLines(t, lines,
+		[]string{`"change"="added"`, `"node_name"=""`},
+		[]string{`"change"="updated"`, `"changed"=["node_name"]`, `"node_name"="n1"`},
+	)
+}
+
+func TestPodReconcileP3CreatedBound(t *testing.T) {
+	var lines []string
+	c := fake.NewClientBuilder().WithObjects(testPod("a", "Running")).Build()
+	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines)))
+	expectLines(t, lines, []string{`"change"="added"`, `"node_name"="n1"`, `"phase"="Running"`})
+}
+
+func TestPodReconcileP4Unschedulable(t *testing.T) {
+	var lines []string
+	pod := testPod("a", "Pending")
+	pod.Spec.NodeName = ""
+	c := fake.NewClientBuilder().WithObjects(pod).Build()
+	r := NewPodReconciler(c, captureLogger(&lines))
+	for range 3 {
+		reconcilePod(t, r)
+	}
+	expectLines(t, lines, []string{`"change"="added"`, `"node_name"=""`})
+}
+
+func TestPodReconcileP8JobSucceeded(t *testing.T) {
+	var lines []string
+	pod := testPod("a", "Running")
+	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
+	r := NewPodReconciler(c, captureLogger(&lines))
+	reconcilePod(t, r)
+
+	pod.Status.Phase = corev1.PodSucceeded
+	if err := c.Status().Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	reconcilePod(t, r)
+	if err := c.Delete(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	reconcilePod(t, r)
+	expectLines(t, lines,
+		[]string{`"change"="added"`},
+		[]string{`"change"="updated"`, `"changed"=["phase"]`, `"phase"="Succeeded"`},
+		[]string{`"change"="removed"`, `"phase"="Succeeded"`},
+	)
+}
+
+func TestPodReconcileP9Evicted(t *testing.T) {
+	var lines []string
+	pod := testPod("a", "Running")
+	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
+	r := NewPodReconciler(c, captureLogger(&lines))
+	reconcilePod(t, r)
+
+	pod.Status.Phase = corev1.PodFailed
+	pod.Status.Reason = "Evicted"
+	if err := c.Status().Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	reconcilePod(t, r)
+	expectLines(t, lines,
+		[]string{`"change"="added"`},
+		[]string{`"change"="updated"`, `"changed"=["phase"]`, `"phase"="Failed"`},
+	)
+}
+
+func TestPodReconcileP10DeleteStarts(t *testing.T) {
+	var lines []string
+	pod := testPod("a", "Running")
+	pod.Finalizers = []string{"test/hold"}
+	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
+	r := NewPodReconciler(c, captureLogger(&lines))
+	reconcilePod(t, r)
+
+	if err := c.Delete(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	reconcilePod(t, r)
+	if rec, ok := r.known.get(podReq.NamespacedName); !ok || rec.DeletedAt == "" {
+		t.Fatalf("store = %+v, %v; want the Pod with deleted_at", rec, ok)
+	}
+	removeFinalizers(t, c, pod)
+	reconcilePod(t, r)
+	if _, ok := r.known.get(podReq.NamespacedName); ok {
+		t.Fatal("store still holds the removed Pod")
+	}
+	expectLines(t, lines,
+		[]string{`"change"="added"`, `"deleted_at"=""`},
+		[]string{`"change"="updated"`, `"changed"=["deleted_at"]`},
+		[]string{`"change"="removed"`},
+	)
+	if strings.Contains(lines[1], `"deleted_at"=""`) || strings.Contains(lines[2], `"deleted_at"=""`) {
+		t.Errorf("lines = %v, want deleted_at set after the delete starts", lines)
+	}
+}
+
+func TestPodReconcileP12ForceDelete(t *testing.T) {
+	var lines []string
+	pod := testPod("a", "Running")
+	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
+	r := NewPodReconciler(c, captureLogger(&lines))
+	reconcilePod(t, r)
+
+	if err := c.Delete(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	reconcilePod(t, r)
+	expectLines(t, lines,
+		[]string{`"change"="added"`},
+		[]string{`"change"="removed"`, `"deleted_at"=""`, `"node_name"="n1"`},
+	)
+}
+
+func TestPodReconcileN9UnknownNode(t *testing.T) {
+	var lines []string
+	pod := testPod("a", "Running")
+	pod.Spec.NodeName = "ghost"
+	c := fake.NewClientBuilder().WithObjects(pod).Build()
+	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines)))
+	expectLines(t, lines, []string{`"change"="added"`, `"node_name"="ghost"`})
+}
+
+func TestPodReconcileA1Restart(t *testing.T) {
+	var lines1, lines2 []string
+	c := fake.NewClientBuilder().WithObjects(testPod("a", "Running")).Build()
+	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines1)))
+	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines2)))
+	expectLines(t, lines1, []string{`"change"="added"`, `"uid"="a"`})
+	expectLines(t, lines2, []string{`"change"="added"`, `"uid"="a"`})
+}

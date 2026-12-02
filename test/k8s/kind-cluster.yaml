@@ -6,3 +6,16 @@ nodes:
     labels:
       topology.kubernetes.io/zone: eu-central-1a
       node.kubernetes.io/instance-type: kind-worker
+  # drain worker: the e2e test deletes this Node (case N6). The taint keeps
+  # the agent, the collector and the other test Pods off it.
+  - role: worker
+    labels:
+      cost-e2e/role: drain
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          taints:
+            - key: cost-e2e/drain
+              value: "true"
+              effect: NoSchedule
