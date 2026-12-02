@@ -14,6 +14,7 @@ The project is at its **first step**. The agent logs these records and sends a p
 - `internal/agent/controller` has two reconcilers: `PodReconciler` and `NodeReconciler`. Each one builds a record (`PodRecord`, `NodeRecord`) from the object.
 - Predicates drop updates that do not change a trigger field. Pod triggers: `nodeName`, `phase`, `deletionTimestamp` set or removed. Node triggers: `providerID`, `deletionTimestamp` set or removed.
 - A known-records store keeps the last record for each namespace and name. When the uid changes, the reconciler logs `removed` for the old record and `added` for the new one. The reconciler logs a record only when it really changed. It logs `removed` together with the last record.
+- The Pod record links to its Node by `node_name`. A Node change does not touch Pod entries. The edge cases and their tests are listed in `docs/protocol/cost-agent-data.md` (Step 7a).
 - Cache transforms strip the fields that the agent does not use. They keep the memory small.
 - To watch a new kind: add a record type, a trigger predicate, a cache transform and a reconciler. Add a read-only rule (`get/list/watch`) to `charts/cost-collector/templates/agent/rbac.yaml`.
 - One image holds `/cost-agent` and `/cost-collector`. The chart selects the binary with `command`. The image default entrypoint is the collector.

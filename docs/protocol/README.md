@@ -29,6 +29,8 @@ Background research: [agent-collector-transport.md](../research/agent-collector-
 | 7 | No annotations on Pod or Node. | Size, frequent changes, sensitive data and low value. An allow-list can come later. |
 | 8 | The agent sends a record only when the record changes (hash per `uid`). | Node heartbeats and Pod status noise cause no send. |
 | 9 | Time fields come from the Kubernetes object. | A late record must not change the time range. |
+| 10 | The Pod record links to its Node by `node_name` only. The collector joins by `node_name` and time. | One send for each change. A Node change does not rewrite the Pods. |
+| 11 | The collector caps the Pod end at the Node end. The agent does not generate Pod records. | A Pod cannot run longer than its Node. Kubernetes deletes the orphan Pods. |
 
 [cost-agent-data.md](cost-agent-data.md) explains each decision.
 

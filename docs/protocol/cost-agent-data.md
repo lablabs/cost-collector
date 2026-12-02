@@ -14,6 +14,7 @@ This document defines the data that `cost-agent` sends to `cost-collector`. It e
 - [Step 5: Select the Node fields](#step-5-select-the-node-fields)
 - [Step 6: Do not send Node annotations](#step-6-do-not-send-node-annotations)
 - [Step 7: Send a record only when it changes](#step-7-send-a-record-only-when-it-changes)
+- [Step 7a: Pod → Node and edge cases](#step-7a-pod--node-and-edge-cases)
 - [Step 8: Check the size](#step-8-check-the-size)
 - [Deferred items](#deferred-items)
 - [Sources](#sources)
@@ -263,6 +264,86 @@ This is about 5–6 sends per Pod. If the agent collects changes for a short tim
 | Heartbeat, condition update, image list update | (not in the record) | **No** |
 | Deletion starts | `deleted_at` | Yes |
 | Node object removed | (delete record) | Yes |
+
+## Step 7a: Pod → Node and edge cases
+
+### The Pod → Node link
+
+The Pod record holds `node_name`. It holds no Node data. The Node has its own record. The collector joins a Pod to its Node by `node_name` and by time.
+
+The reasons:
+
+- Kubernetes sets `nodeName` once. A Pod never moves to a different Node. So a Pod record stays correct for the full life of the Pod.
+- A Node change does not rewrite the Pods on that Node. One change gives one send. With Node data in each Pod record, one Node change on a Node with 100 Pods gives 100 sends.
+- Two Nodes can have the same name (a Node is recreated). The time ranges of the Node records tell them apart. So the Pod record needs no `node_uid`.
+
+The agent keeps the last record for each Pod and each Node (the known-records store). For each event it builds the new record and compares it with the stored record. When the record is different, the agent replaces it and sends it. When the record is equal, the agent forgets the event.
+
+### Pod cases
+
+| # | Case | Records |
+|---|---|---|
+| P1 | Pod created, not scheduled | `added`, `node_name` empty |
+| P2 | Scheduler binds the Pod | `updated [node_name]` |
+| P3 | Pod created already bound (DaemonSet, static Pod) | `added` with `node_name` |
+| P4 | Pod is unschedulable for ever | `added` only |
+| P5 | Pod starts | `updated [phase, started_at]` |
+| P6 | Only `startTime` changes | None (filtered) |
+| P7 | Restart, probe, IP, conditions | None (filtered) |
+| P8 | Job Pod ends and stays until TTL | `updated [phase]`, later `removed` |
+| P9 | Pod is evicted | `updated [phase]` (Failed) |
+| P10 | Delete starts | `updated [deleted_at]` |
+| P11 | Pod removed | `removed` with the last record |
+| P12 | Pod removed with no `deleted_at` before (force delete) | `removed`, `deleted_at` empty |
+| P13 | Same name, new `uid` (StatefulSet) | `removed` (old), `added` (new) |
+| P14 | Resync or duplicate event | None (record equal) |
+| P15 | Delete event with unknown final state | `removed` |
+
+### Node cases
+
+| # | Case | Records |
+|---|---|---|
+| N1 | Node joins | `added` |
+| N2 | Cloud controller sets `providerID` | `updated [provider_id]` |
+| N3 | Heartbeat (status every 5 min, Lease every 10 s) | None (filtered; Leases are not watched) |
+| N4 | Labels or taints change | None (labels are not in the record yet) |
+| N5 | Scale-down with drain | Pods: `updated [deleted_at]`, `removed`. Then Node: `updated [deleted_at]`, `removed`. |
+| N6 | Node deleted with no drain (`kubectl delete node`) | Node: `removed`. Then `podgc` sets each orphan Pod to Failed and deletes it. Pods: `updated [phase]` (Failed), `updated [deleted_at]`, `removed`. |
+| N7 | Node lost (spot reclaim, crash) | Pods: `updated [deleted_at]` about 5 min late. Node: `removed`. Pods: `removed`. |
+| N8 | Same Node name, new `uid` | `removed` (old), `added` (new) |
+| N9 | Pod refers to a Node that the agent does not know | Pod records as usual |
+
+### Agent cases
+
+| # | Case | Result |
+|---|---|---|
+| A1 | Agent restart or leader change | `added` for every object again. The collector ignores duplicates by `uid`. |
+| A2 | Object deleted while the agent is down | No `removed`. Only a full snapshot can fix this. See the open "Sync" point in [README.md](README.md). |
+| A3 | Reconcile error | Retry. The store does not change. |
+
+### End of a Pod
+
+A Pod cannot run longer than its Node. The collector calculates:
+
+```
+pod_end = min(pod end, node end)
+pod end = deleted_at, or the time of the removed record when deleted_at is empty
+```
+
+The timelines show why the collector needs this rule:
+
+- **N6:** the Node is removed at 10:00. `podgc` sets the Pod to Failed and deletes it about 40 s later. The Pod record ends late, but the Node record ends at 10:00.
+- **N7:** the instance stops at 10:00. Kubernetes marks the Pods for delete at 10:05, so `deleted_at` is 10:05. The cloud controller removes the Node when it sees that the instance is gone.
+
+The agent does not send Pod `removed` records when a Node is removed:
+
+- Kubernetes (drain or `podgc`) deletes the Pods, and each Pod sends its own records.
+- A Node with the same name can come back.
+- A second source for the same event can send records in the wrong order.
+
+### Tests
+
+The unit tests in `internal/agent/controller` have the case number in their names (for example `TestPodReconcileP12ForceDelete`). `scenario_test.go` runs N5, N6 and N7 with a Pod and a Node on one client. The e2e test deletes a kind worker Node and checks the N6 records.
 
 ## Step 8: Check the size
 
