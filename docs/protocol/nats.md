@@ -6,17 +6,10 @@ In mode `remote-nats`, `cost-agent` publishes data to an embedded NATS server in
 The collector stores the data in a JetStream stream and reads it with one consumer.
 The message types are in [api.md](api.md). The design is in [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
 
-## Development warning
+## Authentication
 
-The collector checks the agent token with the development verifier. This verifier does not check the token signature.
-The collector logs this warning at start and for each login:
-
-```text
-token signatures are not verified. Use this only for development, not for production.
-```
-
-The collector logs the start warning at error level with `severity=warning`, so `--log-level=warn` or `--log-level=error` does not hide it.
-Do not use this setup for production data.
+The collector verifies the agent token with the JWT verifier. It checks the signature against a public JWK set.
+See [auth.md](auth.md) for the token format, the flags and key rotation.
 
 ## Subject and headers
 
@@ -112,7 +105,7 @@ The static users `callout` and `collector` accept only in-process connections. T
 6. If the token or the tenant ID is not valid, the callout service answers `login rejected`. The server closes the connection.
 
 The callout service subscribes in the queue group `cost-callout`, so one collector pod answers each request.
-Each pod handles logins one at a time. A slow verifier can delay other logins on the same pod. This is a known limit. Add bounded concurrency before a real verifier ships.
+Each pod handles logins one at a time. A slow verifier can delay other logins on the same pod. For example, a slow JWK set URL can do this after an unknown `kid`. This is a known limit. Add bounded concurrency later.
 
 ### User permissions
 
@@ -123,7 +116,7 @@ Each pod handles logins one at a time. A slow verifier can delay other logins on
 
 - The agent uses the inbox prefix `_INBOX.<tenant_id>`. The JetStream publish acks come back on this inbox.
 - The in-process collector connections use the inbox prefix `_INBOX_COLLECTOR`. No tenant inbox overlaps it.
-- The user JWT expires after 1 h, or at the `exp` claim of the token if that is earlier. The agent then logs in again.
+- The user JWT expires at `min(1 h, token exp)`. The `exp` comes from the verified token. The agent then logs in again.
 
 ### Isolation limits
 
