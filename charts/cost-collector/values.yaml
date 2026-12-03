@@ -293,6 +293,26 @@ collector:
       memory: 64Mi
     limits:
       memory: 512Mi
+  # ClickHouse storage. An empty url turns storage off. The collector then only validates and logs reports.
+  clickhouse:
+    # ClickHouse URL: clickhouse://host:9000, clickhouses://host:9440, http://host:8123 or https://host:8443. No user info.
+    url: ""
+    # Database of the tables. The init container creates it.
+    database: k8s_cost
+    # Plain user name of the serve user. When set, the chart passes --clickhouse-username, not the username file.
+    username: ""
+    # Secret of the serve user (INSERT, SELECT). It is mounted read-only at /etc/cost-collector/clickhouse.
+    existingSecret: ""
+    # Keys of the user name and the password in the Secrets.
+    usernameKey: username
+    passwordKey: password
+    migrate:
+      # Add the init container migrate (cost-collector migrate up). It needs url.
+      enabled: true
+      # Secret of the DDL user. Empty means existingSecret. It is mounted only in the init container.
+      existingSecret: ""
+      # Plain user name of the DDL user. When set, the init container gets --clickhouse-username.
+      username: ""
   # Extra probe settings (timing only). The chart sets httpGet itself.
   livenessProbe:
     periodSeconds: 10

@@ -345,6 +345,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     - "--nats-callout-issuer-seed-file={{ include "cost-collector.collector.issuerDir" . }}/seed"
     - "--nats-monitor-listen=:{{ $nats.monitorPort }}"
     {{- end }}
+    {{- if .Values.collector.clickhouse.url }}
+    {{- include "cost-collector.collector.clickhouseArgs" (dict "ctx" . "path" (include "cost-collector.collector.clickhouseDir" .) "username" .Values.collector.clickhouse.username "secret" .Values.collector.clickhouse.existingSecret) | nindent 4 }}
+    {{- end }}
     {{- range .Values.collector.extraArgs }}
     - {{ . | quote }}
     {{- end }}
@@ -398,17 +401,116 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     {{- with .Values.collector.readinessProbe }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
-  {{- if eq $mode "local-grpc" }}
+  {{- $chSecret := and .Values.collector.clickhouse.url .Values.collector.clickhouse.existingSecret }}
+  {{- if or (eq $mode "local-grpc") (eq $mode "remote-nats") $chSecret }}
   volumeMounts:
+    {{- if eq $mode "local-grpc" }}
     - name: socket
       mountPath: {{ include "cost-collector.local.socketDir" . }}
-  {{- else if eq $mode "remote-nats" }}
-  volumeMounts:
+    {{- else if eq $mode "remote-nats" }}
     # Writable JetStream store. The root filesystem stays read-only.
     - name: data
       mountPath: /data
     - name: issuer-seed
       mountPath: {{ include "cost-collector.collector.issuerDir" . }}
+      readOnly: true
+    {{- end }}
+    {{- if $chSecret }}
+    - name: clickhouse
+      mountPath: {{ include "cost-collector.collector.clickhouseDir" . }}
+      readOnly: true
+    {{- end }}
+  {{- end }}
+  {{- with .Values.collector.securityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.collector.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+
+{{/* Directory with the ClickHouse serve user files in the collector container. */}}
+{{- define "cost-collector.collector.clickhouseDir" -}}
+/etc/cost-collector/clickhouse
+{{- end }}
+
+{{/* Directory with the ClickHouse DDL user files in the init container migrate. */}}
+{{- define "cost-collector.collector.clickhouseMigrateDir" -}}
+/etc/cost-collector/clickhouse-migrate
+{{- end }}
+
+{{/* Secret of the ClickHouse DDL user: migrate.existingSecret, else existingSecret. */}}
+{{- define "cost-collector.collector.clickhouseMigrateSecret" -}}
+{{- default .Values.collector.clickhouse.existingSecret .Values.collector.clickhouse.migrate.existingSecret }}
+{{- end }}
+
+{{/* True (non-empty) when the pod gets the init container migrate. */}}
+{{- define "cost-collector.collector.clickhouseMigrate" -}}
+{{- if and .Values.collector.clickhouse.url .Values.collector.clickhouse.migrate.enabled }}true{{ end }}
+{{- end }}
+
+{{/*
+ClickHouse flags of serve and migrate, one list item for each flag.
+Call with (dict "ctx" . "path" <mount path> "username" <plain user name> "secret" <Secret name>).
+A plain user name replaces the username file. The files exist only with a Secret.
+*/}}
+{{- define "cost-collector.collector.clickhouseArgs" -}}
+{{- $ch := .ctx.Values.collector.clickhouse -}}
+- "--clickhouse-url={{ $ch.url }}"
+- "--clickhouse-database={{ $ch.database }}"
+{{- if .username }}
+- "--clickhouse-username={{ .username }}"
+{{- end }}
+{{- if .secret }}
+{{- if not .username }}
+- "--clickhouse-username-file={{ .path }}/{{ $ch.usernameKey }}"
+{{- end }}
+- "--clickhouse-password-file={{ .path }}/{{ $ch.passwordKey }}"
+{{- end }}
+{{- end }}
+
+{{/*
+Secret volumes for ClickHouse. It adds the serve volume with the Secret and the migrate volume with the init container.
+*/}}
+{{- define "cost-collector.collector.clickhouseVolumes" -}}
+{{- $ch := .Values.collector.clickhouse -}}
+{{- if and $ch.url $ch.existingSecret }}
+- name: clickhouse
+  secret:
+    secretName: {{ $ch.existingSecret }}
+    defaultMode: 0440
+{{- end }}
+{{- if and (include "cost-collector.collector.clickhouseMigrate" .) (include "cost-collector.collector.clickhouseMigrateSecret" .) }}
+- name: clickhouse-migrate
+  secret:
+    secretName: {{ include "cost-collector.collector.clickhouseMigrateSecret" . }}
+    defaultMode: 0440
+{{- end }}
+{{- end }}
+
+{{/* The init container migrate: cost-collector migrate up with the DDL user. */}}
+{{- define "cost-collector.collector.clickhouseMigrateInitContainer" -}}
+{{- $secret := include "cost-collector.collector.clickhouseMigrateSecret" . -}}
+- name: migrate
+  image: {{ include "cost-collector.image" (dict "root" . "image" .Values.collector.image) | quote }}
+  imagePullPolicy: {{ .Values.image.pullPolicy }}
+  command: ["/cost-collector"]
+  args:
+    - "--log-level={{ .Values.collector.log.level }}"
+    - "--log-format={{ .Values.collector.log.format }}"
+    - migrate
+    - up
+    {{- include "cost-collector.collector.clickhouseArgs" (dict "ctx" . "path" (include "cost-collector.collector.clickhouseMigrateDir" .) "username" .Values.collector.clickhouse.migrate.username "secret" $secret) | nindent 4 }}
+  {{- with .Values.collector.extraEnv }}
+  env:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if $secret }}
+  volumeMounts:
+    - name: clickhouse-migrate
+      mountPath: {{ include "cost-collector.collector.clickhouseMigrateDir" . }}
       readOnly: true
   {{- end }}
   {{- with .Values.collector.securityContext }}

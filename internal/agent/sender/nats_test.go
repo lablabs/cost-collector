@@ -21,6 +21,7 @@ import (
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/report"
 )
@@ -90,7 +91,7 @@ func startNATSCollectorWS(t *testing.T, wsListen string) (*natsserver.Embedded, 
 		t.Fatalf("EnsureConsumer: %v", err)
 	}
 	consumeDone := make(chan error, 1)
-	go func() { consumeDone <- natsserver.Consume(ctx, cons, log) }()
+	go func() { consumeDone <- natsserver.Consume(ctx, cons, log, store.Nop{}) }()
 	t.Cleanup(func() {
 		cancel()
 		for _, ch := range []chan error{calloutDone, consumeDone} {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -16,12 +17,14 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
+	"github.com/pressly/goose/v3"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/lablabs/cost-collector/internal/cliutil"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/version"
 )
@@ -57,7 +60,7 @@ func NewRootCommand() *cobra.Command {
 	}
 	o.AddServeFlags(serve.Flags())
 
-	root.AddCommand(serve, newDevTokenCommand(), newDevIssuerSeedCommand(), cliutil.NewVersionCommand())
+	root.AddCommand(serve, newMigrateCommand(o), newDevTokenCommand(), newDevIssuerSeedCommand(), cliutil.NewVersionCommand())
 	return root
 }
 
@@ -181,7 +184,7 @@ type natsRuntime struct {
 
 // startNATS starts the embedded server, the callout service and the stream consumer.
 // An error of the callout service or the consumer, or a fatal server error, calls stop.
-func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.Verifier, stop func()) (*natsRuntime, error) {
+func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.Verifier, w store.Writer, stop func()) (*natsRuntime, error) {
 	seed, err := os.ReadFile(n.IssuerSeedFile)
 	if err != nil {
 		return nil, fmt.Errorf("read NATS issuer seed file: %w", err)
@@ -252,7 +255,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 		r.calloutDone <- err
 	}()
 	go func() {
-		err := r.consume(consumerCtx, js, n.StreamReplicas, log)
+		err := r.consume(consumerCtx, js, n.StreamReplicas, log, w)
 		if err != nil && consumerCtx.Err() == nil {
 			stop()
 		} else {
@@ -264,7 +267,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 }
 
 // consume waits for the ingest stream and the consumer, marks the runtime ready and consumes the stream until ctx is done.
-func (r *natsRuntime) consume(ctx context.Context, js jetstream.JetStream, replicas int, log logr.Logger) error {
+func (r *natsRuntime) consume(ctx context.Context, js jetstream.JetStream, replicas int, log logr.Logger, w store.Writer) error {
 	s, err := natsserver.WaitForStream(ctx, js, replicas, natsserver.StreamRetryInterval, log)
 	if err != nil {
 		return err
@@ -274,7 +277,7 @@ func (r *natsRuntime) consume(ctx context.Context, js jetstream.JetStream, repli
 		return err
 	}
 	r.ready.Store(true)
-	return natsserver.Consume(ctx, cons, log)
+	return natsserver.Consume(ctx, cons, log, w)
 }
 
 // closeConns closes the in-process connections.
@@ -318,11 +321,27 @@ func serve(ctx context.Context, o *Options) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
+	// serve never migrates. Run "cost-collector migrate up" before it.
+	var w store.Writer = store.Nop{}
+	if o.ClickHouse.Enabled() {
+		cfg, err := o.ClickHouse.Config()
+		if err != nil {
+			return err
+		}
+		ch, err := store.Open(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = ch.Close() }()
+		w = ch
+		log.Info("clickhouse enabled", "host", cfg.Host(), "database", cfg.Database)
+	}
+
 	ready := func() bool { return true }
 	var nr *natsRuntime
 	if o.NATS.Enabled {
 		var err error
-		if nr, err = startNATS(ctx, log, o.NATS, verifier, stop); err != nil {
+		if nr, err = startNATS(ctx, log, o.NATS, verifier, w, stop); err != nil {
 			return err
 		}
 		ready = nr.ready.Load
@@ -351,7 +370,7 @@ func serve(ctx context.Context, o *Options) error {
 	grpcErr := make(chan error, 1)
 	if len(specs) > 0 {
 		go func() {
-			err := ingest.Serve(ctx, log, specs, verifier, o.ShutdownTimeout)
+			err := ingest.Serve(ctx, log, specs, verifier, w, o.ShutdownTimeout)
 			if err != nil {
 				stop()
 			}
@@ -387,4 +406,102 @@ func serve(ctx context.Context, o *Options) error {
 		natsDone <- nr.shutdown(sctx)
 	}()
 	return errors.Join(<-httpDone, <-grpcErr, <-natsDone)
+}
+
+// newMigrateCommand builds the migrate command with the subcommands up, down and status.
+func newMigrateCommand(o *Options) *cobra.Command {
+	ch := store.NewOptions()
+	cmd := &cobra.Command{
+		Use:   "migrate",
+		Short: "Change or show the ClickHouse schema",
+		Long: "Change or show the ClickHouse schema. Run \"migrate up\" before \"serve\".\n" +
+			"The serve command does not change the schema.\n\n" +
+			cliutil.EnvUsage(EnvPrefix, "clickhouse-url"),
+	}
+	ch.AddFlags(cmd.PersistentFlags())
+
+	// open validates the flags and opens the migrator. The caller closes it.
+	// When create is true, it creates the database if it is missing.
+	open := func(cmd *cobra.Command, create bool) (*store.Migrator, logr.Logger, error) {
+		errs := o.validateLog()
+		if !ch.Enabled() {
+			errs = append(errs, errors.New("--clickhouse-url is required"))
+		}
+		errs = append(errs, ch.Validate()...)
+		if err := errors.Join(errs...); err != nil {
+			return nil, logr.Logger{}, err
+		}
+		cfg, err := ch.Config()
+		if err != nil {
+			return nil, logr.Logger{}, err
+		}
+		log := o.Logger()
+		newMigrator := store.NewMigrator
+		if !create {
+			newMigrator = store.NewStatusMigrator
+		}
+		m, err := newMigrator(cmd.Context(), cfg, log)
+		return m, log, err
+	}
+
+	up := &cobra.Command{
+		Use:   "up",
+		Short: "Apply all pending schema changes",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			m, log, err := open(cmd, true)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = m.Close() }()
+			applied, err := m.Up(cmd.Context())
+			if err != nil {
+				return err
+			}
+			log.Info("migrate done", "applied", applied)
+			return nil
+		},
+	}
+	down := &cobra.Command{
+		Use:   "down",
+		Short: "Revert the last applied schema change",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			m, _, err := open(cmd, true)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = m.Close() }()
+			return m.Down(cmd.Context())
+		},
+	}
+	statusCmd := &cobra.Command{
+		Use:   "status",
+		Short: "Print the state of each schema file",
+		Long:  "Print one line for each schema file: <version> <applied|pending> <file>.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			m, _, err := open(cmd, false)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = m.Close() }()
+			st, err := m.Status(cmd.Context())
+			if err != nil {
+				return err
+			}
+			for _, s := range st {
+				state := "pending"
+				if s.State == goose.StateApplied {
+					state = "applied"
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%d %s %s\n", s.Source.Version, state, path.Base(s.Source.Path)); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	cmd.AddCommand(up, down, statusCmd)
+	return cmd
 }

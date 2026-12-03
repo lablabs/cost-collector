@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
@@ -81,7 +82,7 @@ func TestServeRefusesNonSocketFile(t *testing.T) {
 	// The timeout stops Serve if it starts to listen by mistake.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	err = Serve(ctx, testLogger(), []ListenSpec{spec}, nil, time.Second)
+	err = Serve(ctx, testLogger(), []ListenSpec{spec}, nil, store.Nop{}, time.Second)
 	if err == nil || !strings.Contains(err.Error(), "not a socket") {
 		t.Fatalf("Serve = %v, want an error that contains \"not a socket\"", err)
 	}
@@ -100,7 +101,7 @@ func TestServeUnixSocket(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, testLogger(), []ListenSpec{spec}, nil, time.Second) }()
+	go func() { done <- Serve(ctx, testLogger(), []ListenSpec{spec}, nil, store.Nop{}, time.Second) }()
 
 	conn := dial(t, "unix://"+sock)
 	var hresp *grpc_health_v1.HealthCheckResponse
@@ -157,7 +158,7 @@ func TestServeTCPNeedsToken(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), time.Second)
+		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), store.Nop{}, time.Second)
 	}()
 
 	conn := dial(t, l.Addr().String())
@@ -193,7 +194,7 @@ func TestServeListenersStopsWithOpenStream(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, nil, 200*time.Millisecond)
+		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, nil, store.Nop{}, 200*time.Millisecond)
 	}()
 
 	conn := dial(t, l.Addr().String())
@@ -222,7 +223,7 @@ func TestServeListenersNeedsVerifier(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := ListenSpec{Raw: "tcp://x", Network: "tcp", Address: l.Addr().String(), Auth: AuthToken}
-	err = ServeListeners(context.Background(), testLogger(), []Listener{{Spec: spec, L: l}}, nil, time.Second)
+	err = ServeListeners(context.Background(), testLogger(), []Listener{{Spec: spec, L: l}}, nil, store.Nop{}, time.Second)
 	if err == nil {
 		t.Fatal("want an error for a token listener without a verifier")
 	}
@@ -239,7 +240,7 @@ func TestHealthAndReflectionStayOpen(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() {
-				done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), time.Second)
+				done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), store.Nop{}, time.Second)
 			}()
 			defer func() {
 				cancel()
@@ -298,7 +299,7 @@ func TestServeListenersWarnsOnTCPWithoutAuth(t *testing.T) {
 			log := logr.FromSlogHandler(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			if err := ServeListeners(ctx, log, []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(logr.Discard()), time.Second); err != nil {
+			if err := ServeListeners(ctx, log, []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(logr.Discard()), store.Nop{}, time.Second); err != nil {
 				t.Fatal(err)
 			}
 			got := strings.Contains(buf.String(), NoAuthWarning)

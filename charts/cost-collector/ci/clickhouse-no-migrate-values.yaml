@@ -1,0 +1,7 @@
+# Collector with ClickHouse storage and without the init container migrate.
+collector:
+  clickhouse:
+    url: clickhouse://clickhouse.db:9000
+    existingSecret: ch-creds
+    migrate:
+      enabled: false

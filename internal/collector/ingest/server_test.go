@@ -2,8 +2,10 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/report"
 )
@@ -51,6 +54,35 @@ func (r *logRecorder) count(sub string) int {
 // reportServer serves one listener and returns a client connection and the log recorder.
 func reportServer(t *testing.T, auth AuthMode) (*grpc.ClientConn, *logRecorder) {
 	t.Helper()
+	return reportServerWith(t, auth, store.Nop{})
+}
+
+// fakeWriter records the batches it gets and returns err.
+type fakeWriter struct {
+	mu      sync.Mutex
+	batches []store.Batch
+	err     error
+}
+
+func (f *fakeWriter) Write(_ context.Context, b store.Batch) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.batches = append(f.batches, b)
+	return nil
+}
+
+func (f *fakeWriter) got() []store.Batch {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.batches)
+}
+
+// reportServerWith is reportServer with a given store writer.
+func reportServerWith(t *testing.T, auth AuthMode, w store.Writer) (*grpc.ClientConn, *logRecorder) {
+	t.Helper()
 	rec := &logRecorder{}
 	var spec ListenSpec
 	var l net.Listener
@@ -75,7 +107,7 @@ func reportServer(t *testing.T, auth AuthMode) (*grpc.ClientConn, *logRecorder) 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = ServeListeners(ctx, rec.logger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), time.Second)
+		_ = ServeListeners(ctx, rec.logger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), w, time.Second)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return dial(t, target), rec
@@ -151,5 +183,60 @@ func TestReportBadClusterID(t *testing.T) {
 	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "a.b"), validReport())
 	if status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("code = %v, want InvalidArgument (%v)", status.Code(err), err)
+	}
+}
+
+func TestServerReport_Writes(t *testing.T) {
+	w := &fakeWriter{}
+	conn, rec := reportServerWith(t, AuthToken, w)
+	r := validReport()
+	if _, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "c1"), r); err != nil {
+		t.Fatal(err)
+	}
+	bs := w.got()
+	if len(bs) != 1 {
+		t.Fatalf("batches = %d, want 1", len(bs))
+	}
+	b := bs[0]
+	if b.Identity.TenantID != "acme" || b.Identity.ClusterID != "c1" || b.ReportID != report.ID("c1", r) ||
+		b.Transport != "grpc" || b.ReceivedAt.IsZero() || b.Report == nil {
+		t.Errorf("batch = %+v", b)
+	}
+	if rec.count(`"received"`) != 1 {
+		t.Errorf("want one received line: %v", rec.lines)
+	}
+}
+
+func TestServerReport_WriteError(t *testing.T) {
+	w := &fakeWriter{err: errors.New("dial ch.internal:9000 refused")}
+	conn, rec := reportServerWith(t, AuthToken, w)
+	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "c1"), validReport())
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("code = %v, want Unavailable (%v)", status.Code(err), err)
+	}
+	if strings.Contains(err.Error(), "ch.internal") {
+		t.Errorf("error %q shows the store error", err)
+	}
+	for _, sub := range []string{`"store failed"`, `"transport"="grpc"`, `"tenantID"="acme"`, `"clusterID"="c1"`, "ch.internal"} {
+		if rec.count(sub) != 1 {
+			t.Errorf("log lines with %s = %d, want 1: %v", sub, rec.count(sub), rec.lines)
+		}
+	}
+	if rec.count(`"received"`) != 0 {
+		t.Errorf("received logged after a failed write: %v", rec.lines)
+	}
+}
+
+func TestServerReport_InvalidNotWritten(t *testing.T) {
+	w := &fakeWriter{}
+	conn, _ := reportServerWith(t, AuthToken, w)
+	r := validReport()
+	r.ChunkCount = 0
+	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "c1"), r)
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("code = %v, want InvalidArgument", status.Code(err))
+	}
+	if n := len(w.got()); n != 0 {
+		t.Fatalf("batches = %d, want 0", n)
 	}
 }

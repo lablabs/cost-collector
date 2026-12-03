@@ -1,0 +1,17 @@
+# Central collector install with embedded NATS and with ClickHouse storage.
+# Each of the three pods runs the init container migrate before the collector.
+mode: remote-nats
+agent:
+  enabled: false
+collector:
+  replicaCount: 3
+  extraEnv:
+    - name: TZ
+      value: UTC
+  nats:
+    issuerSeed:
+      # Development seed from `cost-collector dev-issuer-seed`. Do not use it in production.
+      value: SAAGEYMT5WL3OOQBOPFKFAD3CFDXQUNNRCPRQAWA7J5Z24VKQHCAWXEWJE
+  clickhouse:
+    url: clickhouse://clickhouse.db:9000
+    existingSecret: ch-creds

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,7 +19,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 	"github.com/lablabs/cost-collector/internal/identity"
+	"github.com/lablabs/cost-collector/internal/report"
 )
 
 // streamInfo returns the config and state of the ingest stream.
@@ -143,6 +146,37 @@ type consumeEnv struct {
 // startConsume starts a node with a callout service, creates the ingest stream and runs Consume.
 func startConsume(t *testing.T) *consumeEnv {
 	t.Helper()
+	return startConsumeWith(t, store.Nop{})
+}
+
+// fakeWriter records the batches it gets. It fails the first fails writes.
+type fakeWriter struct {
+	mu      sync.Mutex
+	batches []store.Batch
+	fails   int
+	calls   int
+}
+
+func (f *fakeWriter) Write(_ context.Context, b store.Batch) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.calls <= f.fails {
+		return errors.New("store down")
+	}
+	f.batches = append(f.batches, b)
+	return nil
+}
+
+func (f *fakeWriter) got() []store.Batch {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.batches)
+}
+
+// startConsumeWith is startConsume with a given store writer.
+func startConsumeWith(t *testing.T, w store.Writer) *consumeEnv {
+	t.Helper()
 	c := startCalloutWith(t, identity.NewDevVerifier)
 	ctx, cancel := context.WithCancel(context.Background())
 	sctx, scancel := context.WithTimeout(ctx, 5*time.Second)
@@ -160,7 +194,7 @@ func startConsume(t *testing.T) *consumeEnv {
 		t.Fatalf("EnsureConsumer: %v", err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- Consume(ctx, cons, log) }()
+	go func() { done <- Consume(ctx, cons, log, w) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -379,6 +413,76 @@ func TestParseDataSubject(t *testing.T) {
 		tenant, cluster, err := parseDataSubject(tt.subject)
 		if (err == nil) != tt.ok || tenant != tt.tenant || cluster != tt.cluster {
 			t.Errorf("%s: got %q %q %v", tt.subject, tenant, cluster, err)
+		}
+	}
+}
+
+func TestConsume_Writes(t *testing.T) {
+	w := &fakeWriter{}
+	c := startConsumeWith(t, w)
+	c.publish(t, c.agentJS(t), "c1-r1", payload(t, 1))
+	c.waitNoPending(t)
+	bs := w.got()
+	if len(bs) != 1 {
+		t.Fatalf("batches = %d, want 1", len(bs))
+	}
+	b := bs[0]
+	if b.Identity.TenantID != "acme" || b.Identity.ClusterID != "c1" || b.Identity.ClusterName != "prod" ||
+		b.ReportID != report.ID("c1", b.Report) || b.ReportID == "c1-r1" || b.Transport != "nats" || b.ReceivedAt.IsZero() || b.Report == nil {
+		t.Errorf("batch = %+v", b)
+	}
+	c.waitLog(t, `"received"`)
+}
+
+func TestConsume_WriteError(t *testing.T) {
+	old := nakDelay
+	nakDelay = 50 * time.Millisecond
+	t.Cleanup(func() { nakDelay = old })
+	w := &fakeWriter{fails: 1}
+	c := startConsumeWith(t, w)
+	c.publish(t, c.agentJS(t), "c1-r1", payload(t, 1))
+	c.waitLog(t, `"store failed"`, `"transport"="nats"`, `"tenantID"="acme"`, `"clusterID"="c1"`, `"id"="c1-r1"`, "store down")
+	c.waitNoPending(t)
+	if n := len(w.got()); n != 1 {
+		t.Fatalf("batches = %d, want 1 after the retry", n)
+	}
+	if n := c.countLog(`"received"`); n != 1 {
+		t.Errorf("received lines = %d, want 1", n)
+	}
+}
+
+// fakeMsg is a jetstream.Msg that records NakWithDelay.
+type fakeMsg struct {
+	jetstream.Msg
+	subject string
+	hdr     nats.Header
+	data    []byte
+	nak     time.Duration
+	naked   bool
+}
+
+func (m *fakeMsg) Subject() string      { return m.subject }
+func (m *fakeMsg) Headers() nats.Header { return m.hdr }
+func (m *fakeMsg) Data() []byte         { return m.data }
+func (m *fakeMsg) NakWithDelay(d time.Duration) error {
+	m.nak, m.naked = d, true
+	return nil
+}
+
+func TestHandleMsg_WriteErrorAtShutdown(t *testing.T) {
+	logs := &logLines{}
+	log := funcr.New(logs.add, funcr.Options{})
+	m := &fakeMsg{subject: "cost.agent.v1.data.acme.c1", hdr: nats.Header{}, data: payload(t, 1)}
+	m.hdr.Set(jetstream.MsgIDHeader, "c1-r1")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	handleMsg(ctx, m, log, &fakeWriter{fails: 1})
+	if !m.naked || m.nak != nakDelay {
+		t.Errorf("naked = %v, delay = %v, want NakWithDelay(%v)", m.naked, m.nak, nakDelay)
+	}
+	for _, l := range logs.snapshot() {
+		if strings.Contains(l, "store failed") {
+			t.Errorf("shutdown logged an error: %s", l)
 		}
 	}
 }

@@ -4,6 +4,7 @@ run:
   timeout: 5m
   build-tags:
     - e2e
+    - clickhouse
 
 linters:
   default: standard

@@ -43,6 +43,10 @@ spec:
       terminationGracePeriodSeconds: {{ .Values.collector.nats.terminationGracePeriodSeconds }}
       securityContext:
         {{- toYaml $psc | nindent 8 }}
+      {{- if include "cost-collector.collector.clickhouseMigrate" . }}
+      initContainers:
+        {{- include "cost-collector.collector.clickhouseMigrateInitContainer" . | nindent 8 }}
+      {{- end }}
       containers:
         {{- include "cost-collector.collector.container" . | nindent 8 }}
       volumes:
@@ -53,6 +57,9 @@ spec:
             items:
               - key: {{ .Values.collector.nats.issuerSeed.key }}
                 path: seed
+        {{- with (include "cost-collector.collector.clickhouseVolumes" .) }}
+        {{- trim . | nindent 8 }}
+        {{- end }}
       {{- with .Values.collector.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
@@ -31,7 +32,7 @@ type Listener struct {
 
 // Serve opens one listener per spec and serves the ingest service on each until ctx is done.
 // After ctx is done, each server stops gracefully for at most stopTimeout. Then it stops at once.
-func Serve(ctx context.Context, log logr.Logger, specs []ListenSpec, v identity.Verifier, stopTimeout time.Duration) error {
+func Serve(ctx context.Context, log logr.Logger, specs []ListenSpec, v identity.Verifier, w store.Writer, stopTimeout time.Duration) error {
 	var ls []Listener
 	closeAll := func() {
 		for _, l := range ls {
@@ -46,7 +47,7 @@ func Serve(ctx context.Context, log logr.Logger, specs []ListenSpec, v identity.
 		}
 		ls = append(ls, Listener{Spec: spec, L: l})
 	}
-	return ServeListeners(ctx, log, ls, v, stopTimeout)
+	return ServeListeners(ctx, log, ls, v, w, stopTimeout)
 }
 
 // listen opens the listener of one spec. A unix socket gets mode 0660 and replaces a stale socket.
@@ -103,7 +104,7 @@ func closeListener(l Listener) {
 // After ctx is done, each server stops gracefully for at most stopTimeout. Then it stops at once.
 // It returns nil after a clean shutdown. It returns an error if a listener needs a token and v is nil.
 // It logs NoAuthWarning for each tcp listener with auth=none.
-func ServeListeners(ctx context.Context, log logr.Logger, ls []Listener, v identity.Verifier, stopTimeout time.Duration) error {
+func ServeListeners(ctx context.Context, log logr.Logger, ls []Listener, v identity.Verifier, w store.Writer, stopTimeout time.Duration) error {
 	for _, l := range ls {
 		if l.Spec.Auth == AuthToken && v == nil {
 			closeAllListeners(ls)
@@ -125,7 +126,7 @@ func ServeListeners(ctx context.Context, log logr.Logger, ls []Listener, v ident
 				logUnaryRejections(log, l.Spec.Raw, UnaryAuthInterceptor(l.Spec.Auth, v)),
 			),
 		)
-		costv1.RegisterIngestServiceServer(gs, NewServer(log))
+		costv1.RegisterIngestServiceServer(gs, NewServer(log, w))
 		hs := health.NewServer()
 		hs.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
 		grpc_health_v1.RegisterHealthServer(gs, hs)

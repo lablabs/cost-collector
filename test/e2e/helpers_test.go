@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,4 +211,17 @@ func newTestPKI(dir string, hosts ...string) (testPKI, error) {
 		}
 	}
 	return p, nil
+}
+
+// clickhouseImage returns the ClickHouse image that the e2e run loads into kind.
+func clickhouseImage() string {
+	return utils.Env("CLICKHOUSE_E2E_IMAGE", "cost-e2e/clickhouse:25.8.33.6")
+}
+
+// clickhouseQuery runs sql in the e2e ClickHouse through the API server service proxy and returns the trimmed result.
+func clickhouseQuery(sql string) (string, error) {
+	path := "/api/v1/namespaces/clickhouse/services/http:clickhouse:http/proxy/?query=" + url.QueryEscape(sql) +
+		"&user=cost&password=" + url.QueryEscape("e2e-p@ss")
+	out, err := utils.Kubectl("get", "--raw", path)
+	return strings.TrimSpace(out), err
 }

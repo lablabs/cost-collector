@@ -19,6 +19,7 @@ import (
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
@@ -69,7 +70,7 @@ func startServer(t *testing.T, spec string, l net.Listener, v identity.Verifier,
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- ingest.ServeListeners(ctx, log, []ingest.Listener{{Spec: ls, L: l}}, v, time.Second)
+		done <- ingest.ServeListeners(ctx, log, []ingest.Listener{{Spec: ls, L: l}}, v, store.Nop{}, time.Second)
 	}()
 	var once sync.Once
 	stop = func() {

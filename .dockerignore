@@ -4,3 +4,4 @@
 **/*_test.go
 !go.mod
 !go.sum
+!internal/collector/store/migrations/*.sql

@@ -1,0 +1,5 @@
+# Collector with ClickHouse storage. One Secret holds the user name and the password.
+collector:
+  clickhouse:
+    url: clickhouse://clickhouse.db:9000
+    existingSecret: ch-creds

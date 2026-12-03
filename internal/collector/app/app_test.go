@@ -509,3 +509,70 @@ func TestNewVerifierForNATS(t *testing.T) {
 		t.Fatal("want a verifier when NATS is enabled")
 	}
 }
+
+func TestClickHouseFlagEnv(t *testing.T) {
+	t.Setenv("COST_COLLECTOR_CLICKHOUSE_PASSWORD_FILE", "/x")
+	_, err := execute(context.Background(), t, "serve")
+	if err == nil || !strings.Contains(err.Error(), "--clickhouse-password-file") {
+		t.Fatalf("error = %v, want the password file flag from env", err)
+	}
+}
+
+func TestMigrateCommand_RequiresURL(t *testing.T) {
+	for _, sub := range []string{"up", "down", "status"} {
+		_, err := execute(context.Background(), t, "migrate", sub)
+		if err == nil || !strings.Contains(err.Error(), "--clickhouse-url") {
+			t.Errorf("migrate %s: error = %v, want --clickhouse-url required", sub, err)
+		}
+	}
+}
+
+func TestMigrateCommand_ValidatesFlags(t *testing.T) {
+	_, err := execute(context.Background(), t, "migrate", "status",
+		"--clickhouse-url", "clickhouse://h:9000", "--clickhouse-database", "a-b")
+	if err == nil || !strings.Contains(err.Error(), "--clickhouse-database") {
+		t.Fatalf("error = %v, want invalid database", err)
+	}
+}
+
+func TestMigrateCommand_URLFromEnv(t *testing.T) {
+	t.Setenv("COST_COLLECTOR_CLICKHOUSE_URL", "clickhouse://h:9000")
+	t.Setenv("COST_COLLECTOR_CLICKHOUSE_DATABASE", "a-b")
+	_, err := execute(context.Background(), t, "migrate", "status")
+	// The env URL passes the URL check; the next error is the database name from env.
+	if err == nil || strings.Contains(err.Error(), "--clickhouse-url is required") || !strings.Contains(err.Error(), "--clickhouse-database") {
+		t.Fatalf("error = %v, want the env URL accepted and the env database rejected", err)
+	}
+}
+
+func TestMigrateCommand_Tree(t *testing.T) {
+	root := NewRootCommand()
+	m, _, err := root.Find([]string{"migrate"})
+	if err != nil || m.Name() != "migrate" {
+		t.Fatalf("Find migrate = %v, %v", m, err)
+	}
+	var names []string
+	for _, c := range m.Commands() {
+		names = append(names, c.Name())
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"down", "status", "up"}) {
+		t.Fatalf("subcommands = %v, want [down status up]", names)
+	}
+	flags := []string{"clickhouse-url", "clickhouse-database", "clickhouse-username", "clickhouse-username-file",
+		"clickhouse-password", "clickhouse-password-file"}
+	for _, c := range m.Commands() {
+		for _, f := range flags {
+			if c.InheritedFlags().Lookup(f) == nil {
+				t.Errorf("migrate %s: missing flag --%s", c.Name(), f)
+			}
+		}
+	}
+	if serve, _, _ := root.Find([]string{"serve"}); serve.Flags().Lookup("clickhouse-migrate") != nil {
+		t.Error("serve has a --clickhouse-migrate flag")
+	}
+	out, err := execute(context.Background(), t, "migrate")
+	if err != nil || !strings.Contains(out, "Available Commands") {
+		t.Fatalf("migrate alone: out = %q, err = %v, want help", out, err)
+	}
+}

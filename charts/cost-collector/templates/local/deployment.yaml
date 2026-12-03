@@ -31,13 +31,22 @@ spec:
       {{- end }}
       serviceAccountName: {{ include "cost-collector.agent.serviceAccountName" . }}
       automountServiceAccountToken: {{ .Values.agent.serviceAccount.automount }}
-      {{- with .Values.collector.podSecurityContext }}
+      {{- /* The ClickHouse Secret files have mode 0440. Add fsGroup 65532 so the non-root user can read them. */}}
+      {{- $psc := deepCopy (.Values.collector.podSecurityContext | default dict) }}
+      {{- if and (include "cost-collector.collector.clickhouseVolumes" .) (not (hasKey $psc "fsGroup")) }}
+      {{- $_ := set $psc "fsGroup" 65532 }}
+      {{- end }}
+      {{- with $psc }}
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.agent.hostAliases }}
       hostAliases:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if include "cost-collector.collector.clickhouseMigrate" . }}
+      initContainers:
+        {{- include "cost-collector.collector.clickhouseMigrateInitContainer" . | nindent 8 }}
       {{- end }}
       containers:
         {{- include "cost-collector.collector.container" . | nindent 8 }}
@@ -46,6 +55,9 @@ spec:
         # Writable directory for the gRPC socket. The root filesystem stays read-only.
         - name: socket
           emptyDir: {}
+        {{- with (include "cost-collector.collector.clickhouseVolumes" .) }}
+        {{- trim . | nindent 8 }}
+        {{- end }}
       {{- with .Values.collector.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -34,6 +34,13 @@ EKS_NATS_HOST = "{{ get_env(name='EKS_NATS_HOST', default='') }}"
 # Optional agent NATS URL in remote-nats, for example wss://<EKS_NATS_HOST>:443. Empty: the in-cluster nats:// URL.
 EKS_AGENT_NATS_URL = "{{ get_env(name='EKS_AGENT_NATS_URL', default='') }}"
 KIND_CLUSTER = "cost-collector-e2e"
+# ClickHouse version of the integration and e2e tests. It is the 25.8 line of the platform ClickHouse.
+# renovate: datasource=docker depName=clickhouse/clickhouse-server
+CLICKHOUSE_VERSION = "25.8.33.6"
+# ClickHouse image of the integration tests (test:clickhouse).
+CLICKHOUSE_IMAGE = "clickhouse/clickhouse-server:{{ env.CLICKHOUSE_VERSION }}"
+# Single-platform copy of CLICKHOUSE_IMAGE under a local tag. kind:load builds it and the e2e tests use it.
+CLICKHOUSE_E2E_IMAGE = "cost-e2e/clickhouse:{{ env.CLICKHOUSE_VERSION }}"
 # Traefik Helm chart for the e2e ingress controller (repo https://traefik.github.io/charts).
 # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik
 TRAEFIK_CHART_VERSION = "42.4.1"
@@ -50,8 +57,8 @@ description = "Format Go code"
 run = "go fmt ./..."
 
 [tasks.vet]
-description = "Run go vet, including the e2e build tag"
-run = "go vet -tags e2e ./..."
+description = "Run go vet, including the e2e and clickhouse build tags"
+run = "go vet -tags e2e,clickhouse ./..."
 
 [tasks.lint]
 description = "Run golangci-lint, helm lint (plain and with each ci values file) and buf lint"
@@ -199,6 +206,23 @@ run = [
   "go test -race -coverprofile build/cover.out ./...",
 ]
 
+[tasks."test:clickhouse"]
+description = "Run the ClickHouse integration tests in a Docker container ($CLICKHOUSE_IMAGE)"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+# testcontainers-go reads DOCKER_HOST. When it is not set, use the endpoint of the current
+# Docker context (for example colima). The Ryuk container mounts the socket of the Docker VM.
+if [ -z "${DOCKER_HOST:-}" ]; then
+  host="$(docker context inspect --format '{% raw %}{{.Endpoints.docker.Host}}{% endraw %}' 2>/dev/null || true)"
+  if [ -n "$host" ] && [ "$host" != "unix:///var/run/docker.sock" ]; then
+    export DOCKER_HOST="$host"
+    export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
+  fi
+fi
+go test -race -tags clickhouse -count=1 -timeout 10m ./internal/collector/store/...
+"""
+
 [tasks."test:e2e"]
 description = "Run e2e tests in a kind cluster. SKIP_CLEANUP=true keeps the cluster"
 run = """
@@ -281,9 +305,18 @@ description = "Delete the kind cluster $KIND_CLUSTER"
 run = "kind delete cluster --name \"$KIND_CLUSTER\""
 
 [tasks."kind:load"]
-description = "Build both images and load them into the kind cluster"
+description = "Build both images, make the local copy $CLICKHOUSE_E2E_IMAGE of $CLICKHOUSE_IMAGE and load all three into the kind cluster"
 depends = ["image:build"]
-run = "kind load docker-image \"$IMG_AGENT\" \"$IMG_COLLECTOR\" --name \"$KIND_CLUSTER\""
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+docker image inspect "$CLICKHOUSE_IMAGE" >/dev/null 2>&1 || docker pull "$CLICKHOUSE_IMAGE"
+# With the containerd image store, a multi-arch image that has one local platform breaks `kind load`
+# (ctr: content digest not found). Build a single-platform copy under a local tag.
+# This leaves the official tag of $CLICKHOUSE_IMAGE as it is.
+printf 'FROM %s\\n' "$CLICKHOUSE_IMAGE" | docker build -q -t "$CLICKHOUSE_E2E_IMAGE" - >/dev/null
+kind load docker-image "$IMG_AGENT" "$IMG_COLLECTOR" "$CLICKHOUSE_E2E_IMAGE" --name "$KIND_CLUSTER"
+"""
 
 [tasks."kind:deploy"]
 description = "Install agent + collector into the kind cluster with Helm"

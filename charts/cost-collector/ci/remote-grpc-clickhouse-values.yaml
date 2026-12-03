@@ -1,0 +1,21 @@
+# Central collector install with gRPC through an Ingress and with ClickHouse storage.
+# The init container migrate runs before the collector.
+mode: remote-grpc
+agent:
+  enabled: false
+collector:
+  extraEnv:
+    - name: TZ
+      value: UTC
+  grpc:
+    ingress:
+      enabled: true
+      hosts:
+        - cost.example.com
+      tls:
+        - secretName: cost-tls
+          hosts:
+            - cost.example.com
+  clickhouse:
+    url: clickhouse://clickhouse.db:9000
+    existingSecret: ch-creds

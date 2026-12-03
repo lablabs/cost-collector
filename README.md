@@ -160,6 +160,14 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`, `remote-nats`). In `remote-nats` each pod is one NATS node: use 1, 3 or 5. `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
 | `collector.service.port` | `8080` | Port of the HTTP server. |
 | `collector.log.level` | `info` | `debug`, `info`, `warn`, `error`. |
+| `collector.clickhouse.url` | `""` | ClickHouse URL (`clickhouse://host:9000`, `clickhouses://host:9440`, `http://host:8123`, `https://host:8443`), without user info. Empty turns storage off and removes the init container. |
+| `collector.clickhouse.database` | `k8s_cost` | Database of the tables. |
+| `collector.clickhouse.username` | `""` | Plain user name of the serve user. When set, the chart passes `--clickhouse-username`, not the username file. |
+| `collector.clickhouse.existingSecret` | `""` | Secret of the serve user (`INSERT`, `SELECT`). Mounted read-only at `/etc/cost-collector/clickhouse`. |
+| `collector.clickhouse.usernameKey`, `passwordKey` | `username`, `password` | Keys of the user name and the password in the Secrets. |
+| `collector.clickhouse.migrate.enabled` | `true` | Add the init container `migrate`. |
+| `collector.clickhouse.migrate.existingSecret` | `""` | Secret of the DDL user. Empty means `collector.clickhouse.existingSecret`. Mounted only in the init container, at `/etc/cost-collector/clickhouse-migrate`. |
+| `collector.clickhouse.migrate.username` | `""` | Plain user name of the DDL user. |
 | `collector.http.ingress.*` | disabled | Optional Ingress for the HTTP server: `enabled`, `className`, `annotations`, `hosts`, `tls`. |
 | `collector.grpc.port` | `9090` | Port of the gRPC listener with token auth (`remote-grpc`). |
 | `collector.grpc.ingress.*` | disabled | Optional Ingress for the gRPC port (`remote-grpc`). Same keys as `collector.http.ingress`. Most controllers need an annotation for gRPC backends. For Traefik, set the Service annotation `traefik.ingress.kubernetes.io/service.serversscheme: h2c` in `collector.service.annotations`. This annotation applies to all ports of the collector Service, so an HTTP Ingress through Traefik on the same Service does not work. |
@@ -236,6 +244,7 @@ Env prefix: `COST_AGENT_`.
 cost-collector serve     start the HTTP health server and the optional gRPC listeners
 cost-collector dev-token print an unsigned development token
 cost-collector dev-issuer-seed print a new NATS account seed for development and tests
+cost-collector migrate   apply or undo the ClickHouse migrations: up, down, status
 cost-collector version   print the version
 ```
 
@@ -259,8 +268,39 @@ Env prefix: `COST_COLLECTOR_`.
 | `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream: 1, 3 or 5. Not larger than the node count. |
 | `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers. Required when NATS is enabled. |
 | `--nats-monitor-listen` | `serve` | empty | NATS HTTP monitoring port, for example `:8222`. Empty disables it. |
+| `--clickhouse-url` | `serve`, `migrate` | empty | `clickhouse://host:9000`, `clickhouses://host:9440` (TLS), `http://host:8123` or `https://host:8443`. No user info, no path, no query. Empty turns storage off in `serve`. `migrate` requires it. |
+| `--clickhouse-database` | `serve`, `migrate` | `k8s_cost` | Database of the tables. |
+| `--clickhouse-username` | `serve`, `migrate` | empty | ClickHouse user name. |
+| `--clickhouse-username-file` | `serve`, `migrate` | empty | File with the user name. |
+| `--clickhouse-password` | `serve`, `migrate` | empty | ClickHouse password. For local use. Prefer the env variable or the file. |
+| `--clickhouse-password-file` | `serve`, `migrate` | empty | File with the password. |
 | `--tenant-id` | `dev-token` | | Tenant ID in the token. Required. |
 | `--ttl` | `dev-token` | `0` | Token lifetime. `0` means no `exp` claim. |
+
+### ClickHouse
+
+When `--clickhouse-url` is set, `serve` stores each report in the tables `pod_usage`, `node_usage`, `namespace_info` and `report_log`. The design is in [`docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md`](docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md).
+
+The command `cost-collector migrate` manages the schema:
+
+- `migrate up` applies the pending files. It creates the database when it is missing. It needs the DDL user.
+- `migrate status` prints each file and its state. It does not create the database. When the database is missing, it prints every file as pending. It needs `SELECT` on `system.databases`, `system.tables` and `<db>.goose_db_version`. The DDL user has these grants.
+- `migrate down` undoes the last file. It needs the DDL user. Use it only for development and tests. In production, fix a bad change with a new `up` file.
+
+The chart runs `migrate up` as the init container `migrate` before each collector pod starts. With N replicas, N init containers run in parallel. `migrate up` takes the fast path when no file is pending: one `SELECT`, no lock. Otherwise it takes the lock table `_migration_lock`, so only one pod applies the files. A lock older than 10 minutes is stale and a new pod removes it. A failed migration stops the new pods. During a rolling update, the old pods keep serving.
+
+The init container ties the start of a pod to ClickHouse. A pod that starts or restarts while ClickHouse is not reachable waits in its init container (`Init:CrashLoopBackOff`) until ClickHouse is back. In `local-grpc`, this also blocks the agent of that pod. Running pods are not affected. To remove this coupling, set `collector.clickhouse.migrate.enabled=false` and run `cost-collector migrate up` by hand before each release.
+
+To turn storage on for a running release, upgrade it with `collector.clickhouse.url`. During the rollout, old pods still acknowledge reports without storing them. The windows that they acknowledge are not stored.
+
+Rule: a release makes only additive changes (for example `ADD COLUMN ... DEFAULT ...`). During a rolling update, old pods still write to the new schema. A drop or rename comes in a later release.
+
+Use two ClickHouse users:
+
+| User | Grants | Used by |
+|---|---|---|
+| DDL user (`collector.clickhouse.migrate.existingSecret`) | `CREATE DATABASE`, `CREATE TABLE`, `ALTER`, `DROP TABLE`, `INSERT`, `SELECT` on `<db>.*`, and `SELECT` on `system.tables` | init container `migrate` |
+| Serve user (`collector.clickhouse.existingSecret`) | `INSERT`, `SELECT` on `<db>.*` | container `cost-collector` |
 
 ### Shutdown
 
@@ -276,6 +316,7 @@ Install [mise](https://mise.jdx.dev), then run `mise install` in the repo root. 
 |---|---|
 | `mise run test` | Unit tests. No cluster needed. |
 | `mise run test:e2e` | E2E tests in a kind cluster. It installs Traefik (`TRAEFIK_CHART_VERSION`) as the ingress controller. It refuses to run when the kubectl context is not `kind-$KIND_CLUSTER`. Needs Docker. `SKIP_CLEANUP=true` keeps the cluster. |
+| `mise run test:clickhouse` | ClickHouse integration tests in a Docker container (`$CLICKHOUSE_IMAGE`). Needs Docker. |
 | `mise run build` | Build both binaries into `./build`. |
 | `mise run lint` | golangci-lint, helm lint (plain and with each `ci/` values file) and buf lint. |
 | `mise run helm:template` | Render the chart with each `ci/` values file into `build/helm/`. |

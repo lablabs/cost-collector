@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 )
 
 // Options holds all settings of cost-collector.
@@ -23,6 +24,7 @@ type Options struct {
 	ShutdownTimeout time.Duration
 	GRPCListen      []string
 	NATS            NATSOptions
+	ClickHouse      store.Options
 
 	grpcSpecs []ingest.ListenSpec
 }
@@ -49,6 +51,7 @@ func NewOptions() *Options {
 		LogFormat:       "json",
 		ListenAddress:   ":8080",
 		ShutdownTimeout: 15 * time.Second,
+		ClickHouse:      store.NewOptions(),
 		NATS: NATSOptions{
 			ClientListen:   ":4222",
 			ClusterName:    "cost",
@@ -73,6 +76,7 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 		"gRPC listener as tcp://<host>:<port> or unix://<absolute path>, with optional ?auth=token|none. "+
 			"Repeat the flag for more listeners. The environment variable takes one spec.")
 	o.addNATSFlags(fs)
+	o.ClickHouse.AddFlags(fs)
 }
 
 // addNATSFlags registers the flags of the embedded NATS server.
@@ -139,8 +143,8 @@ func (n *NATSOptions) validate() []error {
 	return errs
 }
 
-// Validate returns all problems in Options as one joined error.
-func (o *Options) Validate() error {
+// validateLog returns the problems in the log options.
+func (o *Options) validateLog() []error {
 	var errs []error
 	if _, err := o.slogLevel(); err != nil {
 		errs = append(errs, err)
@@ -148,6 +152,12 @@ func (o *Options) Validate() error {
 	if o.LogFormat != "json" && o.LogFormat != "text" {
 		errs = append(errs, fmt.Errorf("invalid --log-format %q: use json or text", o.LogFormat))
 	}
+	return errs
+}
+
+// Validate returns all problems in Options as one joined error.
+func (o *Options) Validate() error {
+	errs := o.validateLog()
 	if o.ListenAddress == "" {
 		errs = append(errs, errors.New("--listen-address must not be empty"))
 	}
@@ -171,6 +181,7 @@ func (o *Options) Validate() error {
 		o.grpcSpecs = append(o.grpcSpecs, spec)
 	}
 	errs = append(errs, o.NATS.validate()...)
+	errs = append(errs, o.ClickHouse.Validate()...)
 	return errors.Join(errs...)
 }
 

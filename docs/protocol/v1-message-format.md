@@ -211,24 +211,7 @@ When the context ends (SIGTERM, lost leadership):
 2. A bad report: gRPC returns `InvalidArgument`. NATS terminates the message and logs `dropped`.
 3. A good report: it logs one `received` line and acks. Fields: `transport`, `tenantID`, `clusterID`, `clusterName`, `id`, `windowStart`, `windowEnd`, `observedFrom`, `observedTo`, `chunk` (`i/n`), `pods`, `nodes`, `namespaces`.
 
-ClickHouse storage is a later step with its own plan. The table design for it:
-
-```sql
-CREATE TABLE pod_usage
-(
-    tenant_id LowCardinality(String), cluster_id String, window_start DateTime,
-    pod_uid UUID, namespace LowCardinality(String), pod_name String,
-    workload_kind LowCardinality(String), workload_name String,
-    node_uid String, node_name String, labels Map(String, String),
-    requests Map(String, Int64), scheduled_at DateTime, ended_at Nullable(DateTime),
-    run_seconds UInt32, computed_at DateTime64(3)
-)
-ENGINE = ReplacingMergeTree(computed_at)
-PARTITION BY toYYYYMM(window_start)
-ORDER BY (tenant_id, cluster_id, window_start, pod_uid);
-```
-
-`node_usage` uses the same pattern with `node_uid`. `report_log` has one row per chunk.
+When `--clickhouse-url` is set, the collector also stores each report in ClickHouse. The tables are `pod_usage`, `node_usage`, `namespace_info` and `report_log` (one row for each chunk). The design, the columns and the migrations are in [`docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md`](../superpowers/specs/2026-12-03-clickhouse-storage-design.md).
 
 ## Restart cases
 
@@ -265,7 +248,6 @@ Vantage, CloudZero and OpenCost also use periodic reports or samples, not change
 
 ## Later steps
 
-- ClickHouse writer in the collector.
 - A PersistentVolume for the send queue.
 - Usage (avg and max CPU and memory per window) from kubelet `/metrics/resource`, as new `PodUsage` fields.
 - zstd compression when the volume needs it.

@@ -12,6 +12,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/collector/store"
+	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/report"
 )
 
@@ -41,6 +43,9 @@ const (
 	// StreamRetryInterval is the time between two attempts of WaitForStream and EnsureConsumer.
 	StreamRetryInterval = 2 * time.Second
 )
+
+// nakDelay is the time before JetStream delivers a message again after a store failure. Tests change it.
+var nakDelay = 10 * time.Second
 
 // ErrStreamRetention is returned when the existing ingest stream has another retention policy.
 // JetStream cannot change the retention to or from work queue, so retries do not help.
@@ -125,10 +130,11 @@ func EnsureConsumer(ctx context.Context, s jetstream.Stream, interval time.Durat
 }
 
 // Consume reads the agent reports with consumer cons until ctx is done.
-// It logs and acknowledges each valid report, and logs and terminates each invalid message.
-func Consume(ctx context.Context, cons jetstream.Consumer, log logr.Logger) error {
+// It stores each valid report with w, logs it and acknowledges it. If the store fails, it asks for a new delivery later.
+// It logs and terminates each invalid message.
+func Consume(ctx context.Context, cons jetstream.Consumer, log logr.Logger, w store.Writer) error {
 	log = log.WithName("consumer")
-	cc, err := cons.Consume(func(m jetstream.Msg) { handleMsg(m, log) },
+	cc, err := cons.Consume(func(m jetstream.Msg) { handleMsg(ctx, m, log, w) },
 		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
 			if ctx.Err() == nil {
 				log.Error(err, "consume")
@@ -143,8 +149,9 @@ func Consume(ctx context.Context, cons jetstream.Consumer, log logr.Logger) erro
 	return nil
 }
 
-// handleMsg logs and acknowledges one valid report, or logs and terminates an invalid message.
-func handleMsg(m jetstream.Msg, log logr.Logger) {
+// handleMsg stores, logs and acknowledges one valid report, or logs and terminates an invalid message.
+// If the store fails, it asks JetStream to deliver the message again after nakDelay.
+func handleMsg(ctx context.Context, m jetstream.Msg, log logr.Logger, w store.Writer) {
 	subject := m.Subject()
 	tenantID, clusterID, r, err := decodeMsg(m)
 	if err != nil {
@@ -154,9 +161,29 @@ func handleMsg(m jetstream.Msg, log logr.Logger) {
 		}
 		return
 	}
+	clusterName := m.Headers().Get(HeaderClusterName)
+	rid := m.Headers().Get(jetstream.MsgIDHeader)
+	b := store.Batch{
+		Identity:   identity.Identity{TenantID: tenantID, ClusterID: clusterID, ClusterName: clusterName},
+		ReportID:   report.ID(clusterID, r), // The server computes the ID; the agent header is not trusted.
+		Transport:  "nats",
+		ReceivedAt: time.Now().UTC(),
+		Report:     r,
+	}
+	if err := w.Write(ctx, b); err != nil {
+		if ctx.Err() != nil {
+			// Shutdown cancelled the write. JetStream delivers the message again, so this is no error.
+			log.V(1).Info("store interrupted by shutdown", "transport", "nats", "tenantID", tenantID, "clusterID", clusterID, "id", rid)
+		} else {
+			log.Error(err, "store failed", "transport", "nats", "tenantID", tenantID, "clusterID", clusterID, "id", rid)
+		}
+		if err := m.NakWithDelay(nakDelay); err != nil {
+			log.Error(err, "request redelivery", "subject", subject)
+		}
+		return
+	}
 	kv := []any{"transport", "nats",
-		"tenantID", tenantID, "clusterID", clusterID, "clusterName", m.Headers().Get(HeaderClusterName),
-		"id", m.Headers().Get(jetstream.MsgIDHeader)}
+		"tenantID", tenantID, "clusterID", clusterID, "clusterName", clusterName, "id", rid}
 	log.Info("received", append(kv, report.KeysAndValues(r)...)...)
 	if err := m.Ack(); err != nil {
 		log.Error(err, "acknowledge message", "subject", subject)
