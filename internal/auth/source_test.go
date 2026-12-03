@@ -244,11 +244,13 @@ type jwksServer struct {
 	block    atomic.Pointer[chan struct{}]
 	redirect atomic.Pointer[string]
 	caFile   string
+	// aborted gets a value when the client cancels a blocked request.
+	aborted chan struct{}
 }
 
 func newJWKSServer(t *testing.T, body []byte) *jwksServer {
 	t.Helper()
-	s := &jwksServer{}
+	s := &jwksServer{aborted: make(chan struct{}, 16)}
 	s.status.Store(http.StatusOK)
 	s.body.Store(&body)
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -261,6 +263,7 @@ func newJWKSServer(t *testing.T, body []byte) *jwksServer {
 			select {
 			case <-*ch:
 			case <-r.Context().Done():
+				s.aborted <- struct{}{}
 				return
 			}
 		}
@@ -505,5 +508,52 @@ func TestURLSourceRefreshHonoursCallerContext(t *testing.T) {
 	}
 	if !hasKey(t, src, iss.KeyID) {
 		t.Fatal("set is lost")
+	}
+}
+
+func TestURLSourceShutdownStopsRunningLoad(t *testing.T) {
+	srv := newJWKSServer(t, setJSON(t, authtest.NewIssuer(t, "ES256")))
+	clock := newFakeClock()
+	src := newURLSource(t, srv.URL, srv.caFile, testOptions(clock))
+	startCtx, stop := context.WithCancel(t.Context())
+	defer stop()
+	if err := src.Start(startCtx); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	srv.block.Store(&release)
+	t.Cleanup(func() { close(release) })
+	clock.Advance(2 * time.Minute)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	src.Refresh(ctx)
+	stop()
+	select {
+	case <-srv.aborted:
+	case <-time.After(time.Second):
+		t.Fatal("the running fetch did not stop after the Start context was cancelled")
+	}
+}
+
+func TestURLSourceRetriesSoonWhileNotReady(t *testing.T) {
+	iss := authtest.NewIssuer(t, "ES256")
+	srv := newJWKSServer(t, setJSON(t, iss))
+	srv.status.Store(http.StatusServiceUnavailable)
+	opts := auth.SourceOptions{RefreshInterval: time.Hour, MinRefreshInterval: 10 * time.Millisecond}
+	src := newURLSource(t, srv.URL, srv.caFile, opts)
+	if err := src.Start(t.Context()); err == nil {
+		t.Fatal("expected an error for a 503")
+	}
+	srv.status.Store(http.StatusOK)
+	deadline := time.Now().Add(5 * time.Second)
+	for !src.Ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("source did not retry within MinRefreshInterval while not ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !hasKey(t, src, iss.KeyID) {
+		t.Fatal("key is missing after the retry")
 	}
 }

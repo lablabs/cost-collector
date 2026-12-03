@@ -73,6 +73,7 @@ type ReloadingSource struct {
 	log  logr.Logger
 
 	mu       sync.Mutex
+	base     context.Context
 	set      jwk.Set
 	lastLoad time.Time
 	running  *flight
@@ -85,7 +86,11 @@ func newReloadingSource(name string, load loadFunc, opts SourceOptions, log logr
 
 // Start loads the set for the first time and returns the error of that load.
 // It then starts a reload loop that runs until ctx is done, also when the first load failed.
+// Each later load is bound to ctx, so the end of ctx also stops a running load.
 func (s *ReloadingSource) Start(ctx context.Context) error {
+	s.mu.Lock()
+	s.base = ctx
+	s.mu.Unlock()
 	err := s.reload(ctx, true)
 	go s.loop(ctx)
 	return err
@@ -142,6 +147,7 @@ func (s *ReloadingSource) nextDelay() time.Duration {
 // reload joins the running load or starts a new one, and waits until the load ends or ctx is done.
 // Without force, it skips the load when the last load is younger than MinRefreshInterval.
 // The load does not stop when ctx is done, because other callers can wait for it.
+// The load stops when the Start context is done. Before Start, the load has no such bound.
 func (s *ReloadingSource) reload(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	f := s.running
@@ -152,7 +158,11 @@ func (s *ReloadingSource) reload(ctx context.Context, force bool) error {
 		}
 		f = &flight{done: make(chan struct{})}
 		s.running = f
-		go s.run(context.WithoutCancel(ctx), f)
+		base := s.base
+		if base == nil {
+			base = context.Background()
+		}
+		go s.run(base, f)
 	}
 	s.mu.Unlock()
 
@@ -165,11 +175,14 @@ func (s *ReloadingSource) reload(ctx context.Context, force bool) error {
 }
 
 // run does one load, stores a good set, logs a failure and then releases the waiting callers.
+// It does not log a failure that the end of ctx caused.
 func (s *ReloadingSource) run(ctx context.Context, f *flight) {
 	set, err := s.fetchSet(ctx)
 	if err != nil {
 		err = fmt.Errorf("load JWK set from %s: %w", s.name, err)
-		s.log.Error(err, "JWK set load failed, the last good set stays in use", "source", s.name)
+		if ctx.Err() == nil {
+			s.log.Error(err, "JWK set load failed, the last good set stays in use", "source", s.name)
+		}
 	}
 	s.mu.Lock()
 	if err == nil {
