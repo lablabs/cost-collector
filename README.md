@@ -121,6 +121,7 @@ kubectl -n cost-collector create secret generic cost-collector-issuer \
 The collector always runs an embedded NATS server for the jobs. Read these changes before you upgrade:
 
 - In `remote-grpc`, the collector is a StatefulSet. It replaces the collector Deployment. Helm deletes the old Deployment and creates the StatefulSet, so the collector has a short outage. The agents keep their reports in the queue and send them again.
+- In `remote-grpc`, a StatefulSet with one replica has no surge. Each `helm upgrade` stops the collector pod before the new pod starts. Ingest has a short outage at each rollout. The agents queue their reports, so no data is lost.
 - In `remote-grpc`, each collector pod gets a PVC (`collector.nats.persistence`, default `1Gi`). The cluster needs a default StorageClass, or set `collector.nats.persistence.storageClassName`. When you uninstall the release, the PVCs stay. Delete them yourself.
 - In `remote-grpc` with `collector.replicaCount` greater than 1, set the issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). The chart fails without it.
 - In `local-grpc`, the pod gets an `emptyDir` volume `nats-store` at `/data/nats`.

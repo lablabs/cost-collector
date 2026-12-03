@@ -83,7 +83,7 @@ func collectorLogs(ns, selector string) (map[string]string, error) {
 	return logs, nil
 }
 
-// expectJobStreamReady checks that pods collector pods match selector and that each one logs "job stream ready".
+// expectJobStreamReady checks that exactly `pods` collector pods match the selector and that each one logs "job stream ready".
 func expectJobStreamReady(g Gomega, ns, selector string, pods int) {
 	logs, err := collectorLogs(ns, selector)
 	g.Expect(err).NotTo(HaveOccurred())

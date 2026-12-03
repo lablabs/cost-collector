@@ -3,6 +3,7 @@ package pricing
 import (
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,5 +75,19 @@ func TestParseOfferTermsFirstFails(t *testing.T) {
 	defer f.Close()
 	if _, err := ParseOffer(f, "eu-west-1", "p", []string{"Linux"}, time.Time{}); err == nil {
 		t.Fatal("want error when terms precede products")
+	}
+}
+
+func TestParseOfferMissingPublicationDateFails(t *testing.T) {
+	for name, doc := range map[string]string{
+		"absent":      `{"products":{},"terms":{"OnDemand":{}}}`,
+		"after terms": `{"products":{},"terms":{"OnDemand":{}},"publicationDate":"2026-12-01T19:55:09Z"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseOffer(strings.NewReader(doc), "eu-west-1", "p", []string{"Linux"}, time.Time{})
+			if err == nil || !strings.Contains(err.Error(), "publicationDate") {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 }

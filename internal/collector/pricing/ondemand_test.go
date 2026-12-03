@@ -70,3 +70,20 @@ func TestOnDemandJobRegionMissingInIndex(t *testing.T) {
 		t.Fatalf("eu-west-1 not loaded: %+v", store.od)
 	}
 }
+
+func TestOnDemandJobZeroRowsIsError(t *testing.T) {
+	var hits atomic.Int32
+	srv := newOnDemandServer(t, &hits)
+	store := newFakeStore()
+	job := NewOnDemandJob(OnDemandConfig{Regions: []string{"eu-west-1"}, OperatingSystems: []string{"linux"}, BaseURL: srv.URL},
+		srv.Client(), store, time.Now, logr.Discard())
+	err := job.Run(context.Background())
+	for _, want := range []string{"eu-west-1", "20261201195509", "linux"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want %q in error, got %v", want, err)
+		}
+	}
+	if len(store.od) != 0 {
+		t.Fatalf("stored %+v", store.od)
+	}
+}

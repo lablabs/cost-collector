@@ -79,6 +79,9 @@ func ParseOffer(r io.Reader, region, publicationID string, operatingSystems []st
 			if !sawProducts {
 				return nil, errors.New("offer file has terms before products")
 			}
+			if effective.IsZero() {
+				return nil, errors.New("offer file has no publicationDate before terms")
+			}
 			rows, err = parseTerms(dec, kept, region, publicationID, effective, fetchedAt)
 			if err != nil {
 				return nil, fmt.Errorf("read terms: %w", err)
@@ -91,6 +94,9 @@ func ParseOffer(r io.Reader, region, publicationID string, operatingSystems []st
 	}
 	if err := expectDelim(dec, '}'); err != nil {
 		return nil, err
+	}
+	if effective.IsZero() {
+		return nil, errors.New("offer file has no publicationDate")
 	}
 	// Drain trailing bytes (whitespace) so the input is consumed exactly once.
 	if _, err := io.Copy(io.Discard, io.MultiReader(dec.Buffered(), r)); err != nil {

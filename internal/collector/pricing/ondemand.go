@@ -100,6 +100,9 @@ func (j *OnDemandJob) runRegion(ctx context.Context, region string, index map[st
 	if err != nil {
 		return fmt.Errorf("parse offer: %w", err)
 	}
+	if len(rows) == 0 {
+		return fmt.Errorf("no prices for publication %s matched operating systems %q", pub, j.cfg.OperatingSystems)
+	}
 	if err := j.store.InsertOnDemandPrices(ctx, rows); err != nil {
 		return fmt.Errorf("insert on-demand prices: %w", err)
 	}
