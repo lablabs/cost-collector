@@ -32,6 +32,8 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 		traefikSvc    = "traefik"
 		collectorPods = "app.kubernetes.io/component=collector"
 		agentPods     = "app.kubernetes.io/component=agent"
+		// Three collector pods form one embedded NATS cluster for the jobs.
+		replicas = 3
 	)
 
 	var traefikIP string
@@ -59,13 +61,17 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		caSum := fmt.Sprintf("%x", sha256.Sum256(caPEM))
 
-		By("installing the collector with a gRPC Ingress and the public JWK set")
+		By("installing the collector with 3 pods, a gRPC Ingress and the public JWK set")
 		_, publicJWKS, err := authKeys()
+		Expect(err).NotTo(HaveOccurred())
+		seed, err := devIssuerSeed()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(helmInstall(collectorRelease, collectorNS,
 			"--set", "mode=remote-grpc",
 			"--set", "agent.enabled=false",
 			"--set-file", "collector.auth.jwks.value="+publicJWKS,
+			"--set", fmt.Sprintf("collector.replicaCount=%d", replicas),
+			"--set", "collector.nats.issuerSeed.value="+seed,
 			// Traefik 3.7 ignores appProtocol kubernetes.io/h2c on Ingress backends; it needs this annotation.
 			"--set", `collector.service.annotations.traefik\.ingress\.kubernetes\.io/service\.serversscheme=h2c`,
 			"--set", "collector.grpc.ingress.enabled=true",
@@ -100,6 +106,20 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 		dumpLogs(traefikNS, "app.kubernetes.io/name=traefik")
 		helmUninstall(agentRelease, agentNS)
 		helmUninstall(collectorRelease, collectorNS)
+	})
+
+	It("starts the job stream", func() {
+		Eventually(func(g Gomega) {
+			expectJobStreamReady(g, collectorNS, collectorPods, replicas)
+		}, timeout, interval).Should(Succeed())
+	})
+
+	It("forms a JetStream cluster", func() {
+		Eventually(func(g Gomega) {
+			logs, err := collectorLogs(collectorNS, collectorPods)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(logs).To(ContainElement(ContainSubstring("JetStream cluster new metadata leader")))
+		}, timeout, interval).Should(Succeed())
 	})
 
 	It("receives reports through the ingress", func() {

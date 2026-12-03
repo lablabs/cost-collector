@@ -1,6 +1,8 @@
-{{- if and .Values.collector.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
-# Collector StatefulSet for remote-nats. Each pod runs one embedded NATS server
-# with JetStream. The pods form one NATS cluster over the headless Service.
+{{- if and .Values.collector.enabled (ne (include "cost-collector.mode" .) "local-grpc") }}
+# Collector StatefulSet for remote-grpc and remote-nats. Each pod runs one
+# embedded NATS server with JetStream and keeps its store on a PVC. With more
+# than one pod, the pods form one NATS cluster over the headless Service.
+{{- $seed := include "cost-collector.collector.needsIssuerSeed" . }}
 {{- $psc := deepCopy (.Values.collector.podSecurityContext | default dict) }}
 {{- if not (hasKey $psc "fsGroup") }}
 {{- $_ := set $psc "fsGroup" 65532 }}
@@ -22,8 +24,10 @@ spec:
   template:
     metadata:
       annotations:
+        {{- if $seed }}
         # Restart the pods when the issuer seed changes.
         checksum/issuer-seed: {{ printf "%s/%s" .Values.collector.nats.issuerSeed.value .Values.collector.nats.issuerSeed.existingSecret | sha256sum }}
+        {{- end }}
         # Restart the pods when the inline JWK set changes.
         {{- include "cost-collector.collector.authPodAnnotations" . | nindent 8 }}
         {{- with .Values.collector.podAnnotations }}
@@ -51,7 +55,10 @@ spec:
       {{- end }}
       containers:
         {{- include "cost-collector.collector.container" . | nindent 8 }}
+      {{- $vols := printf "%s\n%s" (include "cost-collector.collector.authVolumes" . | trim) (include "cost-collector.collector.clickhouseVolumes" . | trim) | trim }}
+      {{- if or $seed $vols }}
       volumes:
+        {{- if $seed }}
         - name: issuer-seed
           secret:
             secretName: {{ include "cost-collector.collector.issuerSecretName" . }}
@@ -59,10 +66,11 @@ spec:
             items:
               - key: {{ .Values.collector.nats.issuerSeed.key }}
                 path: seed
-        {{- include "cost-collector.collector.authVolumes" . | trim | nindent 8 }}
-        {{- with (include "cost-collector.collector.clickhouseVolumes" .) }}
-        {{- trim . | nindent 8 }}
         {{- end }}
+        {{- with $vols }}
+        {{- . | nindent 8 }}
+        {{- end }}
+      {{- end }}
       {{- with .Values.collector.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -29,9 +29,13 @@ type Options struct {
 	NATS            NATSOptions
 	ClickHouse      store.Options
 	Auth            AuthOptions
+	Pricing         PricingOptions
 
 	grpcSpecs []ingest.ListenSpec
 }
+
+// defaultNATSServerName is the NATS server name when --nats-server-name is empty.
+const defaultNATSServerName = "cost-collector"
 
 // NATSOptions holds the settings of the embedded NATS server.
 type NATSOptions struct {
@@ -73,6 +77,15 @@ func NewOptions() *Options {
 			StoreDir:       "/data/nats",
 			StreamReplicas: 1,
 		},
+		Pricing: PricingOptions{
+			SpotSchedule:             "0 5 * * * *",
+			SpotInitialLookback:      24 * time.Hour,
+			SpotProductDescriptions:  []string{"Linux/UNIX"},
+			OnDemandSchedule:         "0 0 */6 * * *",
+			OnDemandOperatingSystems: []string{"Linux"},
+			OnDemandBaseURL:          "https://pricing.us-east-1.amazonaws.com",
+			JobTimeout:               30 * time.Minute,
+		},
 	}
 }
 
@@ -93,6 +106,7 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 	o.addNATSFlags(fs)
 	o.ClickHouse.AddFlags(fs)
 	o.Auth.addFlags(fs)
+	o.addPricingFlags(fs)
 }
 
 // newAuthOptions returns AuthOptions with the default values.
@@ -175,37 +189,42 @@ func (o *Options) verifierNeeded() bool {
 // addNATSFlags registers the flags of the embedded NATS server.
 func (o *Options) addNATSFlags(fs *pflag.FlagSet) {
 	n := &o.NATS
-	fs.BoolVar(&n.Enabled, "nats-enabled", n.Enabled, "Start the embedded NATS server.")
+	fs.BoolVar(&n.Enabled, "nats-enabled", n.Enabled,
+		"Open the embedded NATS server to the agents: client and WebSocket listeners, auth callout and ingest stream. "+
+			"The server always runs for the price jobs.")
 	fs.StringVar(&n.ServerName, "nats-server-name", n.ServerName,
-		"Unique, stable name of this NATS server. Required when NATS is enabled.")
-	fs.StringVar(&n.ClientListen, "nats-client-listen", n.ClientListen, "Address of the NATS client port.")
+		"Unique, stable name of this NATS server. Required with --nats-enabled or --nats-cluster-listen. "+
+			"Empty means "+defaultNATSServerName+".")
+	fs.StringVar(&n.ClientListen, "nats-client-listen", n.ClientListen, "Address of the NATS client port. Used only with --nats-enabled.")
 	fs.StringVar(&n.WebsocketListen, "nats-websocket-listen", n.WebsocketListen,
-		"Address of the NATS WebSocket port (plaintext). Empty disables it.")
+		"Address of the NATS WebSocket port (plaintext). Empty disables it. Used only with --nats-enabled.")
 	fs.StringVar(&n.ClusterName, "nats-cluster-name", n.ClusterName, "Name of the NATS cluster.")
 	fs.StringVar(&n.ClusterListen, "nats-cluster-listen", n.ClusterListen,
 		"Address of the NATS route port, for example :6222. Empty means a single node.")
 	fs.StringArrayVar(&n.Routes, "nats-routes", n.Routes,
 		"NATS route URL (nats://<host>:<port>) without credentials. Repeat the flag to list all nodes, including this one.")
-	fs.StringVar(&n.StoreDir, "nats-store-dir", n.StoreDir, "Directory of the JetStream store.")
+	fs.StringVar(&n.StoreDir, "nats-store-dir", n.StoreDir,
+		"Directory of the JetStream store. The server always uses it, also without --nats-enabled.")
 	fs.IntVar(&n.StreamReplicas, "nats-stream-replicas", n.StreamReplicas,
-		"Replicas of the ingest stream: 1, 3 or 5. Must not be larger than the node count.")
+		"Replicas of the ingest stream and the job stream: 1, 3 or 5. Must not be larger than the node count.")
 	fs.StringVar(&n.IssuerSeedFile, "nats-callout-issuer-seed-file", n.IssuerSeedFile,
-		"File with the account NKey seed that signs callout answers. Required when NATS is enabled.")
+		"File with the account NKey seed that signs callout answers and makes the route password. "+
+			"Required with --nats-enabled or --nats-cluster-listen.")
 	fs.StringVar(&n.MonitorListen, "nats-monitor-listen", n.MonitorListen,
 		"Address of the NATS HTTP monitoring port, for example :8222. Empty disables it.")
 }
 
-// validate returns all problems in the NATS settings. It checks nothing when NATS is disabled.
+// validate returns all problems in the NATS settings.
+// The embedded server always runs, so the route and replica checks always run.
 func (n *NATSOptions) validate() []error {
-	if !n.Enabled {
-		return nil
-	}
 	var errs []error
-	if n.ServerName == "" {
-		errs = append(errs, errors.New("--nats-server-name is required when --nats-enabled is set"))
-	}
-	if n.IssuerSeedFile == "" {
-		errs = append(errs, errors.New("--nats-callout-issuer-seed-file is required when --nats-enabled is set"))
+	if n.Enabled || n.ClusterListen != "" {
+		if n.ServerName == "" {
+			errs = append(errs, errors.New("--nats-server-name is required when --nats-enabled or --nats-cluster-listen is set"))
+		}
+		if n.IssuerSeedFile == "" {
+			errs = append(errs, errors.New("--nats-callout-issuer-seed-file is required when --nats-enabled or --nats-cluster-listen is set"))
+		}
 	}
 	nodes := 1
 	if len(n.Routes) > 0 {
@@ -276,6 +295,7 @@ func (o *Options) Validate() error {
 	errs = append(errs, o.NATS.validate()...)
 	errs = append(errs, o.ClickHouse.Validate()...)
 	errs = append(errs, o.Auth.validate(o.verifierNeeded())...)
+	errs = append(errs, o.Pricing.validate(o.ClickHouse)...)
 	return errors.Join(errs...)
 }
 

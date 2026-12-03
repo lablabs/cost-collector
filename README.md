@@ -83,22 +83,24 @@ The Helm value `mode` selects the topology. `agent.enabled` and `collector.enabl
 
 | Mode | Agent | Collector | Link |
 |---|---|---|---|
-| `local-grpc` (default) | Container in the collector pod. One Deployment, two containers. | Same pod. | `unix:///run/cost/grpc.sock` on a shared `emptyDir`. No auth. |
-| `remote-grpc` | Deployment. Agent install: `collector.enabled=false`. | Deployment. Collector install: `agent.enabled=false`. Service port `grpc` (h2c). Optional Ingress and optional Gateway API `GRPCRoute`. | `agent.transport.collectorEndpoint`. Token from a Secret. |
+| `local-grpc` (default) | Container in the collector pod. One Deployment, two containers. | Same pod. One NATS node with its store on an `emptyDir` (`/data/nats`). | `unix:///run/cost/grpc.sock` on a shared `emptyDir`. No auth. |
+| `remote-grpc` | Deployment. Agent install: `collector.enabled=false`. | StatefulSet with a persistent volume per pod. Each pod is one embedded NATS node with JetStream, without a client port. Collector install: `agent.enabled=false`. Headless Service (port `cluster`) for the routes. Service port `grpc` (h2c). Optional Ingress and optional Gateway API `GRPCRoute`. PodDisruptionBudget. | `agent.transport.collectorEndpoint`. Token from a Secret. |
 | `remote-nats` | Deployment. Agent install: `collector.enabled=false`. | StatefulSet with a persistent volume per pod. Each pod is one embedded NATS node with JetStream. Collector install: `agent.enabled=false`. Headless Service (port `cluster`) for the routes. Service `<fullname>-collector-nats` with ports `client` and `websocket`. ClusterIP Service `<fullname>-collector-nats-monitor` with port `monitor`. Optional Ingress for the WebSocket port. PodDisruptionBudget. | `agent.transport.natsUrl`. Token from a Secret. |
 
 Rules:
 
 - In `local-grpc`, both components must be enabled. The chart fails otherwise.
 - In `local-grpc`, the pod uses the agent ServiceAccount. Pod-level settings (security context, `nodeSelector`, `tolerations`, `affinity`) come from the `collector` values. `collector.service.port`, `agent.health.port` and `agent.metrics.port` must differ.
+- Every mode runs the embedded NATS server for the jobs (stream `COST_JOBS`). The collector needs a writable `/data/nats`. The chart gives it an `emptyDir` in `local-grpc` and a PVC (`collector.nats.persistence`) in the StatefulSet modes.
 - In `remote-grpc`, an enabled agent needs `agent.transport.collectorEndpoint` and a token (`agent.token.value` or `agent.token.existingSecret`). The chart mounts the token at `/var/run/cost-agent/token`.
 - In `remote-nats`, an enabled agent needs `agent.transport.natsUrl` and a token. The URL must use `nats://`, `ws://` or `wss://` and must not contain user info. A `wss://` URL enables TLS. The embedded NATS server has no `tls://` listener, so the chart rejects a `tls://` URL. `agent.transport.tls` is not used.
 - In `remote-grpc` and `remote-nats`, an enabled collector needs exactly one public JWK set source: `collector.auth.jwks.value`, `collector.auth.jwks.existingSecret`, `collector.auth.jwks.existingConfigMap` or `collector.auth.jwks.url`. The chart fails without one. The JWK set file mounts at `/var/run/cost-collector/jwks/<key>`. `local-grpc` has no auth and ignores `collector.auth`.
 - In `remote-nats`, an enabled collector needs the callout issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). All pods use the same seed.
+- In `remote-grpc`, a collector with `collector.replicaCount` greater than 1 needs the issuer seed too: the route password comes from the seed. The pods then form one NATS cluster for the jobs.
+- In `remote-grpc` and `remote-nats`, the chart computes one `--nats-routes` for each pod from `collector.replicaCount` and the headless Service. With one pod, the chart sets no routes. `collector.nats.streamReplicas` must be 1, 3 or 5 and not larger than `collector.replicaCount`. Use an odd `collector.replicaCount`.
 - In `remote-nats`, rotating the issuer seed needs a short outage. The route password comes from the seed, so a rolling update stalls. Restart all collector pods at the same time: scale the StatefulSet to 0 and back, or delete all collector pods. The `checksum/issuer-seed` annotation tracks only `issuerSeed.value`, not the content of `existingSecret`. See [docs/protocol/nats.md](docs/protocol/nats.md#rotate-the-issuer-seed).
-- In `remote-nats`, a change of `collector.replicaCount` from 1 to 3 or 5 is not an in-place migration: the standalone JetStream store becomes a clustered store. Plan for the loss of unconsumed messages. The collector applies a new stream replica count at start.
-- In `remote-nats`, the chart computes one `--nats-routes` for each pod from `collector.replicaCount` and the headless Service. With one pod, the chart sets no routes. `collector.nats.streamReplicas` must be 1, 3 or 5 and not larger than `collector.replicaCount`.
-- In `remote-nats`, an even `collector.replicaCount` works, but it gives no extra fault tolerance. The install notes print a warning.
+- In `remote-grpc` and `remote-nats`, a change of `collector.replicaCount` from 1 to 3 or 5 is not an in-place migration: the standalone JetStream store becomes a clustered store. Plan for the loss of unconsumed messages. The collector applies a new stream replica count at start.
+- In `remote-grpc` and `remote-nats`, an even `collector.replicaCount` works, but it gives no extra fault tolerance. The install notes print a warning.
 - The collector HTTP server has a Service in every mode and an optional Ingress (`collector.http.ingress`).
 - `charts/cost-collector/ci/` has one values file for each install. `mise run helm:template` renders each file into `build/helm/<name>.yaml`. `mise run helm:check` renders good and bad values and checks the output and the render errors.
 
@@ -136,6 +138,16 @@ Chart 0.4.0 verifies the agent tokens:
 - The token must have the role `cost-agent` (`collector.auth.requiredRole`) and an `exp` claim.
 
 `local-grpc` renders the same objects as in 0.3.0.
+
+## Upgrade: embedded NATS in every mode
+
+The collector always runs an embedded NATS server for the jobs. Read these changes before you upgrade:
+
+- In `remote-grpc`, the collector is a StatefulSet. It replaces the collector Deployment. Helm deletes the old Deployment and creates the StatefulSet, so the collector has a short outage. The agents keep their reports in the queue and send them again.
+- In `remote-grpc`, a StatefulSet with one replica has no surge. Each `helm upgrade` stops the collector pod before the new pod starts. Ingest has a short outage at each rollout. The agents queue their reports, so no data is lost.
+- In `remote-grpc`, each collector pod gets a PVC (`collector.nats.persistence`, default `1Gi`). The cluster needs a default StorageClass, or set `collector.nats.persistence.storageClassName`. When you uninstall the release, the PVCs stay. Delete them yourself.
+- In `remote-grpc` with `collector.replicaCount` greater than 1, set the issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). The chart fails without it.
+- In `local-grpc`, the pod gets an `emptyDir` volume `nats-store` at `/data/nats`.
 
 ## Upgrade to 0.3.0
 
@@ -181,7 +193,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `agent.token.tenantClaim` | `tenant_id` | Name of the token claim with the tenant ID (`--token-tenant-claim`). Must match `collector.auth.tenantClaim`. |
 | `agent.hostAliases` | `[]` | Extra `/etc/hosts` entries of the agent pod (the local pod in `local-grpc`). Use it when DNS cannot resolve the collector host. |
 | `collector.enabled` | `true` | Deploy cost-collector. |
-| `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`, `remote-nats`). In `remote-nats` each pod is one NATS node: use 1, 3 or 5. `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
+| `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`, `remote-nats`). Each pod is one NATS node: use 1, 3 or 5. In `remote-grpc`, more than 1 needs the issuer seed. `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
 | `collector.service.port` | `8080` | Port of the HTTP server. |
 | `collector.log.level` | `info` | `debug`, `info`, `warn`, `error`. |
 | `collector.clickhouse.url` | `""` | ClickHouse URL (`clickhouse://host:9000`, `clickhouses://host:9440`, `http://host:8123`, `https://host:8443`), without user info. Empty turns storage off and removes the init container. |
@@ -197,22 +209,22 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.grpc.ingress.*` | disabled | Optional Ingress for the gRPC port (`remote-grpc`). Same keys as `collector.http.ingress`. Most controllers need an annotation for gRPC backends. For Traefik, set the Service annotation `traefik.ingress.kubernetes.io/service.serversscheme: h2c` in `collector.service.annotations`. This annotation applies to all ports of the collector Service, so an HTTP Ingress through Traefik on the same Service does not work. |
 | `collector.grpc.grpcRoute.*` | disabled | Optional Gateway API `GRPCRoute` (`gateway.networking.k8s.io/v1`) for the gRPC port (`remote-grpc`): `enabled`, `parentRefs`, `hostnames`. |
 | `collector.nats.clientPort` | `4222` | Port of the NATS client listener (`remote-nats`). |
-| `collector.nats.clusterPort` | `6222` | Port of the NATS route listener (`remote-nats`). |
+| `collector.nats.clusterPort` | `6222` | Port of the NATS route listener (`remote-grpc`, `remote-nats`; only with more than one pod). |
 | `collector.nats.monitorPort` | `8222` | Port of the NATS HTTP monitoring (`/varz`, `/jsz`) (`remote-nats`). |
-| `collector.nats.clusterName` | `cost` | NATS cluster name (`remote-nats`). |
-| `collector.nats.streamReplicas` | `null` | Replicas of the ingest stream: 1, 3 or 5, not larger than `collector.replicaCount`. `null` means 3 when `collector.replicaCount` is 3 or more, else 1. |
-| `collector.nats.terminationGracePeriodSeconds` | `30` | Pod termination grace period of the StatefulSet. Keep it greater than `--shutdown-timeout`. |
+| `collector.nats.clusterName` | `cost` | NATS cluster name (`remote-grpc`, `remote-nats`). |
+| `collector.nats.streamReplicas` | `null` | Replicas of the ingest stream and the job stream (`remote-grpc`, `remote-nats`; `local-grpc` always uses 1): 1, 3 or 5, not larger than `collector.replicaCount`. `null` means 3 when `collector.replicaCount` is 3 or more, else 1. |
+| `collector.nats.terminationGracePeriodSeconds` | `30` | Pod termination grace period of the StatefulSet (`remote-grpc`, `remote-nats`). Keep it greater than `--shutdown-timeout`. |
 | `collector.nats.service.type` | `ClusterIP` | Type of the NATS client Service (ports `client`, `websocket`). The monitor Service is always `ClusterIP`. |
 | `collector.nats.service.annotations` | `{}` | Annotations of the NATS Service. |
 | `collector.nats.websocket.enabled` | `true` | Open the plaintext NATS WebSocket listener. End TLS at an Ingress. |
 | `collector.nats.websocket.port` | `8443` | Port of the WebSocket listener. |
 | `collector.nats.websocket.ingress.*` | disabled | Optional Ingress for the WebSocket port. Same keys as `collector.http.ingress`. Needs `collector.nats.websocket.enabled=true`. |
-| `collector.nats.issuerSeed.value` | `""` | Account NKey seed that signs the callout answers. The chart creates a Secret from it. Create a development seed with `cost-collector dev-issuer-seed`. |
+| `collector.nats.issuerSeed.value` | `""` | Account NKey seed that signs the callout answers and makes the route password. Required in `remote-nats`, and in `remote-grpc` with more than one pod. The chart creates a Secret from it. Create a development seed with `cost-collector dev-issuer-seed`. |
 | `collector.nats.issuerSeed.existingSecret` | `""` | Existing Secret with the seed. It replaces `collector.nats.issuerSeed.value`. |
 | `collector.nats.issuerSeed.key` | `seed` | Key of the seed in the Secret. |
-| `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`). |
+| `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`) in `remote-grpc` and `remote-nats`. `local-grpc` uses an `emptyDir`. |
 | `collector.nats.persistence.storageClassName` | `""` | StorageClass of the volume. Empty means the cluster default. |
-| `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods. Other ports stay open. The API server service proxy to the monitor port can then be blocked. |
+| `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods (`remote-grpc`, `remote-nats`). The other collector ports stay open. The API server service proxy to the monitor port can then be blocked. |
 | `collector.auth.jwks.value` | `""` | Public JWK set (JSON) inline (`remote-grpc`, `remote-nats`). The chart creates the ConfigMap `<fullname>-collector-jwks` from it and sets `--auth-jwks-file`. The `checksum/jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
 | `collector.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set. |
 | `collector.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set. |
@@ -229,8 +241,18 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.auth.requiredRole` | `cost-agent` | Role that the token must have (`--auth-required-role`). |
 | `collector.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-algorithms`). |
 | `collector.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-clock-skew`). |
-| `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-nats`). |
-| `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
+| `collector.pricing.enabled` | `false` | Turn on the EC2 price jobs (all modes). Needs `collector.pricing.regions` and `collector.clickhouse.url`. See [EC2 price jobs](#ec2-price-jobs). |
+| `collector.pricing.regions` | `[]` | AWS regions to load prices for, for example `[eu-west-1]`. |
+| `collector.pricing.spot.schedule` | `0 5 * * * *` | Cron schedule of the spot price job: 6 fields with seconds first. |
+| `collector.pricing.spot.initialLookback` | `24h` | Start point of the spot price job when the store has no spot price for a region. Max `2160h` (90 days). |
+| `collector.pricing.spot.productDescriptions` | `[Linux/UNIX]` | Spot product descriptions to load. |
+| `collector.pricing.onDemand.schedule` | `0 0 */6 * * *` | Cron schedule of the on-demand price job: 6 fields with seconds first. |
+| `collector.pricing.onDemand.operatingSystems` | `[Linux]` | Operating systems of the on-demand prices. |
+| `collector.pricing.onDemand.baseUrl` | `https://pricing.us-east-1.amazonaws.com` | Base URL of the AWS Price List bulk files. |
+| `collector.pricing.ec2Endpoint` | `""` | EC2 API endpoint URL. Empty means the AWS endpoint of each region. |
+| `collector.pricing.jobTimeout` | `30m` | Maximum run time of one price job. |
+| `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-grpc`, `remote-nats`). It is useful only with more than one pod. |
+| `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-grpc` and `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
 | `image.registry` | `ghcr.io` | Registry of both images. |
 | `image.tag` | chart `appVersion` | Tag of both images. |
 | `image.pullPolicy` | `IfNotPresent` | Pull policy of both images. |
@@ -282,7 +304,7 @@ Env prefix: `COST_AGENT_`.
 ### cost-collector
 
 ```text
-cost-collector serve     start the HTTP health server and the optional gRPC listeners
+cost-collector serve     start the HTTP health server, the embedded NATS server with the price jobs and the optional gRPC listeners
 cost-collector jwks generate print nothing; write a private and a public JWK set (development and tests only)
 cost-collector token sign print a signed JWT for a tenant (development and tests only)
 cost-collector dev-issuer-seed print a new NATS account seed for development and tests
@@ -299,16 +321,16 @@ Env prefix: `COST_COLLECTOR_`.
 | `--listen-address` | `serve` | `:8080` | HTTP server address. |
 | `--shutdown-timeout` | `serve` | `15s` | Graceful shutdown timeout. See [Shutdown](#shutdown). |
 | `--grpc-listen` | `serve` | none | gRPC listener: `tcp://<host>:<port>` (auth `token` by default) or `unix://<absolute path>` (auth `none` by default). Add `?auth=token\|none` to change the auth mode. Repeat the flag for more listeners. No flag means no gRPC server. The env variable `COST_COLLECTOR_GRPC_LISTEN` takes one spec. |
-| `--nats-enabled` | `serve` | `false` | Start the embedded NATS server. |
-| `--nats-server-name` | `serve` | empty | Unique, stable name of this NATS server. Required when NATS is enabled. |
-| `--nats-client-listen` | `serve` | `:4222` | NATS client port. |
-| `--nats-websocket-listen` | `serve` | empty | NATS WebSocket port (plaintext). Empty disables it. |
+| `--nats-enabled` | `serve` | `false` | Open the embedded NATS server to the agents: client and WebSocket listeners, auth callout, ingest stream and consumer. The server always runs for the price jobs; without this flag it has no client port. |
+| `--nats-server-name` | `serve` | empty | Unique, stable name of this NATS server. Required with `--nats-enabled` or `--nats-cluster-listen`. Empty means `cost-collector`. |
+| `--nats-client-listen` | `serve` | `:4222` | NATS client port. Used only with `--nats-enabled`. |
+| `--nats-websocket-listen` | `serve` | empty | NATS WebSocket port (plaintext). Empty disables it. Used only with `--nats-enabled`. |
 | `--nats-cluster-name` | `serve` | `cost` | NATS cluster name. |
 | `--nats-cluster-listen` | `serve` | empty | NATS route port, for example `:6222`. Empty means a single node. Required with `--nats-routes`. |
 | `--nats-routes` | `serve` | none | Route URL `nats://<host>:<port>` without credentials. The collector adds the route credentials. Repeat the flag. List all nodes, including this one. |
-| `--nats-store-dir` | `serve` | `/data/nats` | JetStream store directory. |
-| `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream: 1, 3 or 5. Not larger than the node count. |
-| `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers. Required when NATS is enabled. |
+| `--nats-store-dir` | `serve` | `/data/nats` | JetStream store directory. The server always uses it, also without `--nats-enabled`. |
+| `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream and the job stream: 1, 3 or 5. Not larger than the node count. |
+| `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers and makes the route password. Required with `--nats-enabled` or `--nats-cluster-listen`. |
 | `--nats-monitor-listen` | `serve` | empty | NATS HTTP monitoring port, for example `:8222`. Empty disables it. |
 | `--clickhouse-url` | `serve`, `migrate` | empty | `clickhouse://host:9000`, `clickhouses://host:9440` (TLS), `http://host:8123` or `https://host:8443`. No user info, no path, no query. Empty turns storage off in `serve`. `migrate` requires it. |
 | `--clickhouse-database` | `serve`, `migrate` | `k8s_cost` | Database of the tables. |
@@ -316,6 +338,16 @@ Env prefix: `COST_COLLECTOR_`.
 | `--clickhouse-username-file` | `serve`, `migrate` | empty | File with the user name. |
 | `--clickhouse-password` | `serve`, `migrate` | empty | ClickHouse password. For local use. Prefer the env variable or the file. |
 | `--clickhouse-password-file` | `serve`, `migrate` | empty | File with the password. |
+| `--pricing-enabled` | `serve` | `false` | Turn on the EC2 price jobs. Needs `--pricing-regions` and `--clickhouse-url`. See [EC2 price jobs](#ec2-price-jobs). |
+| `--pricing-regions` | `serve` | none | AWS region to load prices for, for example `eu-west-1`. Repeat the flag or separate the regions with commas. |
+| `--pricing-spot-schedule` | `serve` | `0 5 * * * *` | Cron schedule of the spot price job: 6 fields with seconds first, or `@every <duration>`. |
+| `--pricing-spot-initial-lookback` | `serve` | `24h` | Start point of the spot price job when the store has no spot price for the region. Max `2160h` (90 days). |
+| `--pricing-spot-product-descriptions` | `serve` | `Linux/UNIX` | Spot product descriptions to load. Repeat the flag or separate the values with commas. |
+| `--pricing-ondemand-schedule` | `serve` | `0 0 */6 * * *` | Cron schedule of the on-demand price job: 6 fields with seconds first, or `@every <duration>`. |
+| `--pricing-ondemand-operating-systems` | `serve` | `Linux` | Operating systems of the on-demand prices. Repeat the flag or separate the values with commas. |
+| `--pricing-ondemand-base-url` | `serve` | `https://pricing.us-east-1.amazonaws.com` | Base URL of the AWS Price List bulk files (`http` or `https`). Tests set a fake server. |
+| `--pricing-ec2-endpoint` | `serve` | empty | EC2 API endpoint URL (`http` or `https`). Empty means the AWS endpoint of each region. Tests set a fake server. |
+| `--pricing-job-timeout` | `serve` | `30m` | Maximum run time of one price job. |
 | `--auth-jwks-file` | `serve` | empty | Path of the public JWK set file. Set this or `--auth-jwks-url` when a gRPC listener has `auth=token` or `--nats-enabled` is set. The collector reads the file again on each refresh interval. If the first read fails, the collector does not start. |
 | `--auth-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set. If the first fetch fails, the collector starts, but `/readyz` returns 503 until a fetch works. |
 | `--auth-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-jwks-url`. Needs `--auth-jwks-url`. |
@@ -366,6 +398,46 @@ Use two ClickHouse users:
 |---|---|---|
 | DDL user (`collector.clickhouse.migrate.existingSecret`) | `CREATE DATABASE`, `CREATE TABLE`, `ALTER`, `DROP TABLE`, `INSERT`, `SELECT` on `<db>.*`, and `SELECT` on `system.tables` | init container `migrate` |
 | Serve user (`collector.clickhouse.existingSecret`) | `INSERT`, `SELECT` on `<db>.*` | container `cost-collector` |
+
+### EC2 price jobs
+
+With `--pricing-enabled` (Helm: `collector.pricing.enabled=true`), the collector runs two jobs. The job runner on the embedded NATS server starts them on their schedules:
+
+- `spot-prices` loads the EC2 spot price history of each region in `--pricing-regions`. It calls the EC2 API.
+- `ondemand-prices` loads the EC2 on-demand list prices from the public AWS Price List bulk files. It needs no AWS credentials.
+
+Both jobs write to ClickHouse. A failed job does not stop the collector. The runner tries the job again later.
+
+ClickHouse:
+
+- Create the database (`--clickhouse-database`, default `cost`) before you turn on the jobs. The collector creates the tables, but not the database.
+- Put no credentials in `--clickhouse-url`. Use `--clickhouse-username` and `--clickhouse-password-file`. In the chart, set `collector.clickhouse.passwordSecret.name` to an existing Secret.
+
+AWS identity:
+
+- The spot job uses the default AWS SDK credential chain: IRSA or EKS Pod Identity in the cluster, environment variables or a profile on a workstation. It uses one account: the account of the pod identity.
+- Give the role this IAM policy:
+
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": ["ec2:DescribeSpotPriceHistory", "ec2:DescribeAvailabilityZones"],
+        "Resource": "*"
+      }
+    ]
+  }
+  ```
+
+- Put the IRSA annotation `eks.amazonaws.com/role-arn: <role ARN>` on the ServiceAccount of the collector pod. In `local-grpc`, the pod uses the agent ServiceAccount: set `agent.serviceAccount.annotations`. In `remote-grpc` and `remote-nats`, set `collector.serviceAccount.annotations`.
+
+Coverage limit:
+
+- An account sees spot prices only for the AZ IDs that it can use. Some old AZ IDs (for example `use1-az3`) are closed to new accounts. A node in an AZ ID that the account cannot see gets no spot price.
+- After each run, the spot job logs the AZ IDs that the account sees in each region (`spot AZ coverage`).
+- Enable opt-in regions in the account once: `aws account enable-region --region-name <region>`. The job logs an error for a region that is not enabled.
 
 ### Shutdown
 

@@ -55,6 +55,9 @@ spec:
         # Writable directory for the gRPC socket. The root filesystem stays read-only.
         - name: socket
           emptyDir: {}
+        # Writable JetStream store of the embedded NATS server. A pod restart removes it.
+        - name: nats-store
+          emptyDir: {}
         {{- with (include "cost-collector.collector.clickhouseVolumes" .) }}
         {{- trim . | nindent 8 }}
         {{- end }}

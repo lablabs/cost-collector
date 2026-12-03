@@ -30,6 +30,7 @@ func testConfig(t *testing.T) Config {
 		t.Fatal(err)
 	}
 	return Config{
+		Public:         true,
 		ServerName:     "test-0",
 		ClientListen:   "127.0.0.1:-1",
 		StoreDir:       t.TempDir(),
@@ -318,6 +319,12 @@ func freePort(t *testing.T) int {
 // startPair starts two clustered nodes; the second node uses seedB. It returns both nodes.
 func startPair(t *testing.T, seedA, seedB []byte, log logr.Logger) (*Embedded, *Embedded) {
 	t.Helper()
+	return startPairMode(t, seedA, seedB, true, log)
+}
+
+// startPairMode is startPair with a choice of public or private nodes.
+func startPairMode(t *testing.T, seedA, seedB []byte, public bool, log logr.Logger) (*Embedded, *Embedded) {
+	t.Helper()
 	pa, pb := freePort(t), freePort(t)
 	routes := []string{fmt.Sprintf("nats://127.0.0.1:%d", pa), fmt.Sprintf("nats://127.0.0.1:%d", pb)}
 	nodes := make([]*Embedded, 2)
@@ -326,6 +333,7 @@ func startPair(t *testing.T, seedA, seedB []byte, log logr.Logger) (*Embedded, *
 		seed []byte
 	}{{pa, seedA}, {pb, seedB}} {
 		cfg := testConfig(t)
+		cfg.Public = public
 		cfg.ServerName = fmt.Sprintf("node-%d", i)
 		cfg.ClusterName = "cost"
 		cfg.ClusterListen = fmt.Sprintf("127.0.0.1:%d", n.port)
@@ -369,5 +377,73 @@ func TestClusterRoutesNeedSameSeed(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	if c.srv.NumRoutes() != 0 || d.srv.NumRoutes() != 0 {
 		t.Fatalf("nodes with different seeds formed routes: %d, %d", c.srv.NumRoutes(), d.srv.NumRoutes())
+	}
+}
+
+func TestStartPrivateNoListener(t *testing.T) {
+	port := freePort(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	e, err := Start(Config{ServerName: "priv", ClientListen: addr, StoreDir: t.TempDir(), StreamReplicas: 1}, logr.Discard())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(e.Shutdown)
+	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		c.Close()
+		t.Fatal("private server listens on the client port")
+	}
+	nc, err := e.ConnectCollector()
+	if err != nil {
+		t.Fatalf("ConnectCollector: %v", err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := js.AccountInfo(ctx); err != nil {
+		t.Fatalf("AccountInfo: %v", err)
+	}
+	if _, err := e.ConnectCallout(); err == nil {
+		t.Error("ConnectCallout: want error in private mode")
+	}
+	if e.IssuerPublicKey() != "" {
+		t.Errorf("IssuerPublicKey = %q, want empty", e.IssuerPublicKey())
+	}
+}
+
+func TestStartPrivateClusterNeedsSeed(t *testing.T) {
+	cfg := Config{ServerName: "priv", ClientListen: "127.0.0.1:-1", StoreDir: t.TempDir(), StreamReplicas: 1,
+		ClusterName: "cost", ClusterListen: fmt.Sprintf("127.0.0.1:%d", freePort(t)),
+		Routes: []string{"nats://127.0.0.1:1"}}
+	e, err := Start(cfg, logr.Discard())
+	if err == nil {
+		e.Shutdown()
+		t.Fatal("want error")
+	}
+	if !strings.Contains(err.Error(), "issuer seed") {
+		t.Errorf("error = %v, want it to mention the issuer seed", err)
+	}
+}
+
+func TestStartPrivateClusterForms(t *testing.T) {
+	seed := testConfig(t).IssuerSeed
+	a, b := startPairMode(t, seed, seed, false, logr.Discard())
+	// The meta group forms only after the meta leader election, which takes several seconds.
+	deadline := time.Now().Add(clusterWait)
+	for {
+		leader := a.srv
+		if !leader.JetStreamIsLeader() {
+			leader = b.srv
+		}
+		if leader.JetStreamIsLeader() && len(leader.JetStreamClusterPeers()) == 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("private nodes did not form a 2-peer meta cluster")
+		}
+		time.Sleep(clusterPoll)
 	}
 }

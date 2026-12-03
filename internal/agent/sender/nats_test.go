@@ -46,7 +46,7 @@ func startNATSCollectorWS(t *testing.T, wsListen string) (*natsserver.Embedded, 
 		t.Fatal(err)
 	}
 	e, err := natsserver.Start(natsserver.Config{
-		ServerName: "test-0", ClientListen: "127.0.0.1:-1", StoreDir: t.TempDir(),
+		Public: true, ServerName: "test-0", ClientListen: "127.0.0.1:-1", StoreDir: t.TempDir(),
 		StreamReplicas: 1, IssuerSeed: seed, WebsocketListen: wsListen,
 	}, logr.Discard())
 	if err != nil {

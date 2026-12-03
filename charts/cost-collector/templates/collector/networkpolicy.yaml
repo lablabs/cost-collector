@@ -1,5 +1,6 @@
-{{- if and .Values.collector.enabled .Values.collector.nats.networkPolicy.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
-# Allow the NATS route and monitoring ports only from collector pods. All other ports stay open.
+{{- $mode := include "cost-collector.mode" . }}
+{{- if and .Values.collector.enabled .Values.collector.nats.networkPolicy.enabled (ne $mode "local-grpc") }}
+# Allow the NATS route and monitoring ports only from collector pods. All other collector ports stay open.
 # The API server proxy to the monitoring port can be blocked too: its source is not a collector pod.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -21,15 +22,22 @@ spec:
       ports:
         - port: cluster
           protocol: TCP
+        {{- if eq $mode "remote-nats" }}
         - port: monitor
           protocol: TCP
+        {{- end }}
     - ports:
         - port: http
           protocol: TCP
+        {{- if eq $mode "remote-grpc" }}
+        - port: grpc
+          protocol: TCP
+        {{- else }}
         - port: client
           protocol: TCP
         {{- if .Values.collector.nats.websocket.enabled }}
         - port: websocket
           protocol: TCP
+        {{- end }}
         {{- end }}
 {{- end }}

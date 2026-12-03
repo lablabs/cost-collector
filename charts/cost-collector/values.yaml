@@ -153,8 +153,9 @@ collector:
     # Full image reference. When set, it replaces image.registry, repository and image.tag.
     fullNameOverride: ""
   # Number of collector pods (remote-grpc and remote-nats). local-grpc always
-  # runs 1 replica. In remote-nats each pod is one NATS node. Use an odd number
-  # (1, 3 or 5): an even number gives no extra fault tolerance.
+  # runs 1 replica. Each pod is one NATS node. Use an odd number (1, 3 or 5):
+  # an even number gives no extra fault tolerance. In remote-grpc, more than
+  # 1 pod needs nats.issuerSeed (the route password comes from the seed).
   replicaCount: 1
 
   log:
@@ -208,28 +209,30 @@ collector:
       # Host names of the route.
       hostnames: []
 
-  # Embedded NATS server (remote-nats only).
+  # Embedded NATS server. It runs in every mode for the jobs. The client,
+  # WebSocket and monitoring ports are opened only in remote-nats. local-grpc
+  # keeps the store on an emptyDir and ignores these values.
   nats:
-    # Container and Service port of the NATS client listener (token auth).
+    # Container and Service port of the NATS client listener (token auth, remote-nats).
     clientPort: 4222
-    # Container port of the NATS route listener. Only collector pods connect to it.
+    # Container port of the NATS route listener (more than 1 pod). Only collector pods connect to it.
     clusterPort: 6222
-    # Container and Service port of the NATS HTTP monitoring (/varz, /jsz).
+    # Container and Service port of the NATS HTTP monitoring (/varz, /jsz, remote-nats).
     # The monitoring port has its own ClusterIP Service <collector fullname>-nats-monitor.
     monitorPort: 8222
     # NATS cluster name.
     clusterName: cost
-    # Replicas of the ingest stream: 1, 3 or 5, not larger than replicaCount.
+    # Replicas of the ingest stream and the job stream: 1, 3 or 5, not larger than replicaCount.
     # null means 3 when replicaCount >= 3, else 1.
     streamReplicas: null
     # Pod termination grace period. Keep it greater than --shutdown-timeout (default 15s).
     terminationGracePeriodSeconds: 30
-    # Service for the NATS client and WebSocket ports. The type does not apply to the monitoring Service.
+    # Service for the NATS client and WebSocket ports (remote-nats). The type does not apply to the monitoring Service.
     service:
       type: ClusterIP
       annotations: {}
     websocket:
-      # Open the plaintext NATS WebSocket listener. TLS ends at the Ingress.
+      # Open the plaintext NATS WebSocket listener (remote-nats). TLS ends at the Ingress.
       enabled: true
       # Container and Service port of the WebSocket listener.
       port: 8443
@@ -245,7 +248,8 @@ collector:
         hosts: []
         # TLS settings, for example [{secretName: nats-tls, hosts: [nats.example.com]}].
         tls: []
-    # Account NKey seed that signs the auth callout answers. Required.
+    # Account NKey seed that signs the auth callout answers and makes the route password.
+    # Required in remote-nats, and in remote-grpc with replicaCount > 1.
     # Create a development seed with `cost-collector dev-issuer-seed`.
     issuerSeed:
       # Seed value. The chart creates a Secret from it when existingSecret is empty.
@@ -254,7 +258,8 @@ collector:
       existingSecret: ""
       # Key of the seed in the Secret.
       key: seed
-    # Persistent volume of each pod for the JetStream store (mounted at /data).
+    # Persistent volume of each pod for the JetStream store (mounted at /data),
+    # in remote-grpc and remote-nats.
     persistence:
       size: 1Gi
       # StorageClass name. Empty means the cluster default.
@@ -304,7 +309,37 @@ collector:
     # Tolerance for exp, nbf and iat.
     clockSkew: 1m
 
-  # PodDisruptionBudget for the collector StatefulSet (remote-nats only), maxUnavailable 1.
+  # EC2 price jobs (all modes). They load spot and on-demand prices into ClickHouse.
+  # The spot job uses the AWS identity of the pod: put the IRSA role annotation
+  # (eks.amazonaws.com/role-arn) in agent.serviceAccount.annotations in local-grpc,
+  # else in collector.serviceAccount.annotations. See the README for the IAM policy.
+  pricing:
+    # Turn on the price jobs. Needs regions and collector.clickhouse.url.
+    # The jobs use the serve user of collector.clickhouse (INSERT, SELECT). The migrations create the tables.
+    enabled: false
+    # AWS regions to load prices for, for example [eu-west-1].
+    regions: []
+    spot:
+      # Cron schedule of the spot price job: 6 fields with seconds first.
+      schedule: "0 5 * * * *"
+      # Start point when the store has no spot price for a region. Max 2160h (90 days).
+      initialLookback: 24h
+      # Spot product descriptions to load.
+      productDescriptions: ["Linux/UNIX"]
+    onDemand:
+      # Cron schedule of the on-demand price job: 6 fields with seconds first.
+      schedule: "0 0 */6 * * *"
+      # Operating systems of the on-demand prices.
+      operatingSystems: ["Linux"]
+      # Base URL of the AWS Price List bulk files.
+      baseUrl: https://pricing.us-east-1.amazonaws.com
+    # EC2 API endpoint URL. Empty means the AWS endpoint of each region.
+    ec2Endpoint: ""
+    # Maximum run time of one price job.
+    jobTimeout: 30m
+
+  # PodDisruptionBudget for the collector StatefulSet (remote-grpc and remote-nats), maxUnavailable 1.
+  # It is useful only with replicaCount > 1.
   pdb:
     enabled: true
 
@@ -318,7 +353,7 @@ collector:
   extraEnv: []
   podAnnotations: {}
   podLabels: {}
-  # In remote-nats the StatefulSet adds fsGroup 65532 (the image user) when
+  # In remote-grpc and remote-nats the StatefulSet adds fsGroup 65532 (the image user) when
   # podSecurityContext has no fsGroup, so the pod can write to /data.
   podSecurityContext:
     runAsNonRoot: true

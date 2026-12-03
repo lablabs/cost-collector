@@ -1,0 +1,228 @@
+{
+ "formatVersion": "v1.0",
+ "disclaimer": "x",
+ "offerCode": "AmazonEC2",
+ "version": "20261201195509",
+ "publicationDate": "2026-12-01T19:55:09Z",
+ "products": {
+  "SKUMATCH": {
+   "sku": "SKUMATCH",
+   "productFamily": "Compute Instance",
+   "attributes": {
+    "instanceType": "m5.large",
+    "operatingSystem": "Linux",
+    "tenancy": "Shared",
+    "capacitystatus": "Used",
+    "preInstalledSw": "NA",
+    "licenseModel": "No License required",
+    "usagetype": "EU-BoxUsage:m5.large",
+    "marketoption": "OnDemand",
+    "locationType": "AWS Region"
+   }
+  },
+  "SKUWIN": {
+   "sku": "SKUWIN",
+   "productFamily": "Compute Instance",
+   "attributes": {
+    "instanceType": "m5.large",
+    "operatingSystem": "Windows",
+    "tenancy": "Shared",
+    "capacitystatus": "Used",
+    "preInstalledSw": "NA",
+    "licenseModel": "No License required",
+    "usagetype": "EU-BoxUsage:m5.large",
+    "marketoption": "OnDemand",
+    "locationType": "AWS Region"
+   }
+  },
+  "SKUDED": {
+   "sku": "SKUDED",
+   "productFamily": "Compute Instance",
+   "attributes": {
+    "instanceType": "m5.large",
+    "operatingSystem": "Linux",
+    "tenancy": "Dedicated",
+    "capacitystatus": "Used",
+    "preInstalledSw": "NA",
+    "licenseModel": "No License required",
+    "usagetype": "EU-BoxUsage:m5.large",
+    "marketoption": "OnDemand",
+    "locationType": "AWS Region"
+   }
+  },
+  "SKUUNUSED": {
+   "sku": "SKUUNUSED",
+   "productFamily": "Compute Instance",
+   "attributes": {
+    "instanceType": "m5.large",
+    "operatingSystem": "Linux",
+    "tenancy": "Shared",
+    "capacitystatus": "UnusedCapacityReservation",
+    "preInstalledSw": "NA",
+    "licenseModel": "No License required",
+    "usagetype": "EU-BoxUsage:m5.large",
+    "marketoption": "OnDemand",
+    "locationType": "AWS Region"
+   }
+  },
+  "SKUSQL": {
+   "sku": "SKUSQL",
+   "productFamily": "Compute Instance",
+   "attributes": {
+    "instanceType": "m5.large",
+    "operatingSystem": "Linux",
+    "tenancy": "Shared",
+    "capacitystatus": "Used",
+    "preInstalledSw": "SQL Std",
+    "licenseModel": "No License required",
+    "usagetype": "EU-BoxUsage:m5.large",
+    "marketoption": "OnDemand",
+    "locationType": "AWS Region"
+   }
+  },
+  "SKUSTORE": {
+   "sku": "SKUSTORE",
+   "productFamily": "Storage",
+   "attributes": {
+    "instanceType": "m5.large",
+    "operatingSystem": "Linux",
+    "tenancy": "Shared",
+    "capacitystatus": "Used",
+    "preInstalledSw": "NA",
+    "licenseModel": "No License required",
+    "usagetype": "EU-BoxUsage:m5.large",
+    "marketoption": "OnDemand",
+    "locationType": "AWS Region"
+   }
+  },
+  "SKULZ": {
+   "sku": "SKULZ",
+   "productFamily": "Compute Instance",
+   "attributes": {
+    "instanceType": "m5.large",
+    "operatingSystem": "Linux",
+    "tenancy": "Shared",
+    "capacitystatus": "Used",
+    "preInstalledSw": "NA",
+    "licenseModel": "No License required",
+    "usagetype": "EUW1-LON1-BoxUsage:m5.large",
+    "marketoption": "OnDemand",
+    "locationType": "AWS Local Zone"
+   }
+  }
+ },
+ "terms": {
+  "OnDemand": {
+   "SKUMATCH": {
+    "SKUMATCH.JRTCKXETXF": {
+     "priceDimensions": {
+      "SKUMATCH.JRTCKXETXF.6YS6EN2CT7": {
+       "unit": "Hrs",
+       "pricePerUnit": {
+        "USD": "0.1070000000"
+       }
+      }
+     },
+     "effectiveDate": "2026-12-01T00:00:00Z"
+    }
+   },
+   "SKUWIN": {
+    "SKUWIN.JRTCKXETXF": {
+     "priceDimensions": {
+      "SKUWIN.JRTCKXETXF.6YS6EN2CT7": {
+       "unit": "Hrs",
+       "pricePerUnit": {
+        "USD": "0.2000000000"
+       }
+      }
+     },
+     "effectiveDate": "2026-12-01T00:00:00Z"
+    }
+   },
+   "SKUDED": {
+    "SKUDED.JRTCKXETXF": {
+     "priceDimensions": {
+      "SKUDED.JRTCKXETXF.6YS6EN2CT7": {
+       "unit": "Hrs",
+       "pricePerUnit": {
+        "USD": "0.2000000000"
+       }
+      }
+     },
+     "effectiveDate": "2026-12-01T00:00:00Z"
+    }
+   },
+   "SKUUNUSED": {
+    "SKUUNUSED.JRTCKXETXF": {
+     "priceDimensions": {
+      "SKUUNUSED.JRTCKXETXF.6YS6EN2CT7": {
+       "unit": "Hrs",
+       "pricePerUnit": {
+        "USD": "0.2000000000"
+       }
+      }
+     },
+     "effectiveDate": "2026-12-01T00:00:00Z"
+    }
+   },
+   "SKUSQL": {
+    "SKUSQL.JRTCKXETXF": {
+     "priceDimensions": {
+      "SKUSQL.JRTCKXETXF.6YS6EN2CT7": {
+       "unit": "Hrs",
+       "pricePerUnit": {
+        "USD": "0.2000000000"
+       }
+      }
+     },
+     "effectiveDate": "2026-12-01T00:00:00Z"
+    }
+   },
+   "SKUSTORE": {
+    "SKUSTORE.JRTCKXETXF": {
+     "priceDimensions": {
+      "SKUSTORE.JRTCKXETXF.6YS6EN2CT7": {
+       "unit": "Hrs",
+       "pricePerUnit": {
+        "USD": "0.2000000000"
+       }
+      }
+     },
+     "effectiveDate": "2026-12-01T00:00:00Z"
+    }
+   },
+   "SKULZ": {
+    "SKULZ.JRTCKXETXF": {
+     "priceDimensions": {
+      "SKULZ.JRTCKXETXF.6YS6EN2CT7": {
+       "unit": "Hrs",
+       "pricePerUnit": {
+        "USD": "0.1300000000"
+       }
+      }
+     },
+     "effectiveDate": "2026-12-01T00:00:00Z"
+    }
+   }
+  },
+  "Reserved": {
+   "SKUMATCH": {
+    "SKUMATCH.38NPMPTW36": {
+     "priceDimensions": {
+      "SKUMATCH.38NPMPTW36.2TG2D8UH": {
+       "unit": "Hrs",
+       "pricePerUnit": {
+        "USD": "0.05"
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "attributesList": {
+  "a": [
+   "b"
+  ]
+ }
+}

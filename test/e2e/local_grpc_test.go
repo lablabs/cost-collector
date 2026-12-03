@@ -42,6 +42,12 @@ var _ = Describe("local-grpc mode", Ordered, func() {
 		}, timeout, interval).Should(Succeed())
 	})
 
+	It("starts the job stream", func() {
+		Eventually(func(g Gomega) {
+			expectJobStreamReady(g, namespace, localSelector, 1)
+		}, timeout, interval).Should(Succeed())
+	})
+
 	It("runs each container from its own image", func() {
 		out, err := utils.Kubectl("-n", namespace, "get", "pods", "-l", localSelector,
 			"-o", `jsonpath={range .items[0].spec.containers[*]}{.name}={.image}{"\n"}{end}`)

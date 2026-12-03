@@ -2,7 +2,11 @@
 
 Status: decided, 2026-12-01. All versions and dates are as of this date (nats-server v2.15.3).
 
-In mode `remote-nats`, `cost-agent` publishes data to an embedded NATS server in `cost-collector`.
+The collector always runs an embedded NATS server with JetStream. The job runner keeps the stream `COST_JOBS` on it in every chart mode.
+The flag `--nats-enabled` opens the server to the agents: it adds the client and WebSocket listeners, the auth callout and the stream `COST_INGEST`.
+The chart sets `--nats-enabled=true` only in mode `remote-nats`.
+
+In mode `remote-nats`, `cost-agent` publishes data to the embedded NATS server in `cost-collector`.
 The collector stores the data in a JetStream stream and reads it with one consumer.
 The message types are in [api.md](api.md). The design is in [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
 
@@ -134,7 +138,10 @@ The planned fix is one stream per tenant (`COST_INGEST_<tenant_id>`). Each PubAc
 
 ## Cluster
 
-Each collector pod runs one NATS node. The pods form one NATS cluster with JetStream.
+Each collector pod runs one NATS node. In modes `remote-grpc` and `remote-nats`, the collector runs in a StatefulSet.
+When `collector.replicaCount` is greater than 1, the pods form one NATS cluster with JetStream.
+In `remote-grpc` the cluster holds only the job stream `COST_JOBS`, and it has no client port. It also needs the issuer seed, because the route password comes from the seed.
+In `local-grpc` the collector runs one single NATS node with its store on an `emptyDir`.
 
 ### Route authentication
 
@@ -180,10 +187,10 @@ JetStream needs a quorum of `size/2 + 1` nodes (integer division).
 ### Rules for the nodes
 
 - List every node in `--nats-routes`, including this node. On the first start, JetStream takes the expected cluster size from this list. The chart sets one route for each pod.
-- The server name (`--nats-server-name`) must be unique and stable. The chart uses the pod name.
-- The Raft state and the stream data are in `--nats-store-dir`. Put this directory on a persistent volume. The chart uses one PVC per pod.
+- The server name (`--nats-server-name`) must be unique and stable. The chart uses the pod name in the StatefulSet modes and `local` in `local-grpc`.
+- The Raft state and the stream data are in `--nats-store-dir`. Put this directory on a persistent volume. The chart uses one PVC per pod in the StatefulSet modes. In `local-grpc` it uses an `emptyDir`, so a pod restart removes the store.
 - The StatefulSet `volumeClaimTemplates` cannot change. To change `collector.nats.persistence.size` or `collector.nats.persistence.storageClassName`, delete the StatefulSet with `--cascade=orphan` and upgrade the release. Existing PVCs keep their old size.
-- The PodDisruptionBudget allows one unavailable pod.
+- The PodDisruptionBudget allows one unavailable pod. It is useful only with more than one pod.
 
 ### Change the node count
 

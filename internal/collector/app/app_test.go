@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,16 +28,39 @@ import (
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
 )
 
+// syncBuffer is a bytes.Buffer that is safe for concurrent use.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // execute runs the root command with args and returns its output and error.
 func execute(ctx context.Context, t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	cmd := NewRootCommand()
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SetArgs(args)
-	err := cmd.ExecuteContext(ctx)
+	var out syncBuffer
+	err := executeTo(ctx, &out, args...)
 	return out.String(), err
+}
+
+// executeTo runs the root command with args and writes its output and log to out.
+func executeTo(ctx context.Context, out *syncBuffer, args ...string) error {
+	cmd := NewRootCommand()
+	cmd.SetOut(out)
+	cmd.SetErr(out)
+	cmd.SetArgs(args)
+	return cmd.ExecuteContext(ctx)
 }
 
 func TestServeHelpListsFlagsAndEnv(t *testing.T) {
@@ -77,10 +101,70 @@ func TestServeAnswersHealthAndStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
-	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr)
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir())
 	waitReady(t, addr, errc)
 	cancel()
 	waitStopped(t, errc, 5*time.Second)
+}
+
+func TestServeWithoutNATSFlagStartsPrivateNATS(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	var out syncBuffer
+	errc := make(chan error, 1)
+	go func() {
+		errc <- executeTo(ctx, &out, "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir())
+	}()
+	waitReady(t, addr, errc)
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(out.String(), "job stream ready") {
+		if time.Now().After(deadline) {
+			t.Fatalf("log does not contain \"job stream ready\":\n%s", out.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	waitStopped(t, errc, 20*time.Second)
+}
+
+func TestServePrivateNATSFatalKeepsServing(t *testing.T) {
+	fatal := make(chan string, 1)
+	orig := natsFatal
+	natsFatal = func(*natsserver.Embedded) <-chan string { return fatal }
+	t.Cleanup(func() { natsFatal = orig })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	var out syncBuffer
+	errc := make(chan error, 1)
+	go func() {
+		errc <- executeTo(ctx, &out, "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir())
+	}()
+	waitReady(t, addr, errc)
+	fatal <- "store failed"
+	end := time.Now().Add(time.Second)
+	for time.Now().Before(end) {
+		select {
+		case err := <-errc:
+			t.Fatalf("serve returned %v after a private NATS fatal error, want it to keep serving", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		resp, err := http.Get("http://" + addr + "/healthz")
+		if err != nil {
+			t.Fatalf("healthz: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("healthz status = %d", resp.StatusCode)
+		}
+	}
+	if !strings.Contains(out.String(), "NATS server failed; price jobs stop") {
+		t.Errorf("log does not contain the fatal message:\n%s", out.String())
+	}
+	cancel()
+	waitStopped(t, errc, 20*time.Second)
 }
 
 func TestValidateGRPCListen(t *testing.T) {
@@ -187,12 +271,25 @@ func TestValidateNATS(t *testing.T) {
 		{"route not nats url", func(o *Options) { o.NATS.Routes[0] = "http://a:6222" }, "--nats-routes"},
 		{"route without port", func(o *Options) { o.NATS.Routes[0] = "nats://a" }, "--nats-routes"},
 		{"route with credentials", func(o *Options) { o.NATS.Routes[0] = "nats://u:p@a:6222" }, "--nats-routes"},
-		{"disabled is not checked", func(o *Options) {
+		{"private single node without seed", func(o *Options) {
+			o.NATS = NATSOptions{ClientListen: ":4222", ClusterName: "cost", StoreDir: "/data/nats", StreamReplicas: 1}
+		}, ""},
+		{"private cluster without seed", func(o *Options) {
+			o.NATS.Enabled = false
+			o.NATS.IssuerSeedFile = ""
+		}, "--nats-callout-issuer-seed-file is required"},
+		{"private cluster without server name", func(o *Options) {
 			o.NATS.Enabled = false
 			o.NATS.ServerName = ""
+		}, "--nats-server-name"},
+		{"private checks replicas", func(o *Options) {
+			o.NATS.Enabled = false
 			o.NATS.StreamReplicas = 2
-			o.NATS.Routes = []string{"bad"}
-		}, ""},
+		}, "1, 3 or 5"},
+		{"private checks routes", func(o *Options) {
+			o.NATS.Enabled = false
+			o.NATS.Routes[0] = "bad"
+		}, "--nats-routes"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -656,7 +753,7 @@ func TestServeReadyWaitsForJWKSURL(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
-	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr,
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
 		"--grpc-listen", "tcp://"+freeAddr(t), "--auth-jwks-url", ts.URL, "--auth-jwks-ca-file", caFile,
 		"--auth-jwks-min-refresh-interval", "100ms")
 

@@ -178,6 +178,12 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		Eventually(expectMetaCluster, timeout, interval).Should(Succeed())
 	})
 
+	It("starts the job stream", func() {
+		Eventually(func(g Gomega) {
+			expectJobStreamReady(g, collectorNS, collectorPods, replicas)
+		}, timeout, interval).Should(Succeed())
+	})
+
 	It("rejects a token signed by another key", func() {
 		clusterID, err := kubeSystemUID()
 		Expect(err).NotTo(HaveOccurred())

@@ -1,5 +1,6 @@
-{{- if and .Values.collector.enabled .Values.collector.pdb.enabled (eq (include "cost-collector.mode" .) "remote-nats") }}
+{{- if and .Values.collector.enabled .Values.collector.pdb.enabled (ne (include "cost-collector.mode" .) "local-grpc") }}
 # Allow at most one voluntary disruption, so the NATS cluster keeps its quorum.
+# It is useful only with more than one collector pod.
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

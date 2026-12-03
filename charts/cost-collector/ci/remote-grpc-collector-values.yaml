@@ -19,3 +19,24 @@ collector:
         - secretName: cost-tls
           hosts:
             - cost.example.com
+  # Three collector pods form one NATS cluster for the jobs. The route
+  # password comes from the issuer seed.
+  replicaCount: 3
+  nats:
+    issuerSeed:
+      # Development seed from `cost-collector dev-issuer-seed`. Do not use it in production.
+      value: SAAGEYMT5WL3OOQBOPFKFAD3CFDXQUNNRCPRQAWA7J5Z24VKQHCAWXEWJE
+  # EC2 price jobs. The IRSA role annotation goes on the collector ServiceAccount.
+  serviceAccount:
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::111111111111:role/cost-collector-pricing
+  pricing:
+    enabled: true
+    regions: [eu-west-1]
+    ec2Endpoint: https://ec2.eu-west-1.amazonaws.com
+  clickhouse:
+    url: clickhouse://clickhouse.clickhouse:9000
+    existingSecret: clickhouse-creds
+    passwordKey: pw
+    migrate:
+      existingSecret: clickhouse-ddl
