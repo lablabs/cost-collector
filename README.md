@@ -259,6 +259,18 @@ Env prefix: `COST_COLLECTOR_`.
 | `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream: 1, 3 or 5. Not larger than the node count. |
 | `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers. Required when NATS is enabled. |
 | `--nats-monitor-listen` | `serve` | empty | NATS HTTP monitoring port, for example `:8222`. Empty disables it. |
+| `--auth-jwks-file` | `serve` | empty | Path of the public JWK set file. Set this or `--auth-jwks-url` when a gRPC listener has `auth=token` or `--nats-enabled` is set. The collector reads the file again on each refresh interval. If the first read fails, the collector does not start. |
+| `--auth-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set. If the first fetch fails, the collector starts, but `/readyz` returns 503 until a fetch works. |
+| `--auth-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-jwks-url`. Needs `--auth-jwks-url`. |
+| `--auth-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the JWK set. The minimum is `1m`. |
+| `--auth-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
+| `--auth-issuer` | `serve` | empty | Required `iss` claim. Empty means no check. |
+| `--auth-audience` | `serve` | empty | Required `aud` value. Empty means no check. |
+| `--auth-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant ID. |
+| `--auth-role-claim` | `serve` | `role` | Name of the claim with the role. |
+| `--auth-required-role` | `serve` | `cost-agent` | Role that the token must have. |
+| `--auth-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
+| `--auth-clock-skew` | `serve` | `1m` | Tolerance for `exp` and `nbf`. |
 | `--tenant-id` | `dev-token` | | Tenant ID in the token. Required. |
 | `--ttl` | `dev-token` | `0` | Token lifetime. `0` means no `exp` claim. |
 

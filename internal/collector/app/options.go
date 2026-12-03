@@ -7,11 +7,14 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/pflag"
 
+	"github.com/lablabs/cost-collector/internal/auth"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
 )
 
@@ -23,6 +26,7 @@ type Options struct {
 	ShutdownTimeout time.Duration
 	GRPCListen      []string
 	NATS            NATSOptions
+	Auth            AuthOptions
 
 	grpcSpecs []ingest.ListenSpec
 }
@@ -42,6 +46,16 @@ type NATSOptions struct {
 	MonitorListen   string
 }
 
+// AuthOptions holds the settings of the token verifier.
+type AuthOptions struct {
+	JWKSFile, JWKSURL, JWKSCAFile               string
+	JWKSRefreshInterval, JWKSMinRefreshInterval time.Duration
+	Issuer, Audience                            string
+	TenantClaim, RoleClaim, RequiredRole        string
+	Algorithms                                  []string
+	ClockSkew                                   time.Duration
+}
+
 // NewOptions returns Options with the default values.
 func NewOptions() *Options {
 	return &Options{
@@ -49,6 +63,7 @@ func NewOptions() *Options {
 		LogFormat:       "json",
 		ListenAddress:   ":8080",
 		ShutdownTimeout: 15 * time.Second,
+		Auth:            newAuthOptions(),
 		NATS: NATSOptions{
 			ClientListen:   ":4222",
 			ClusterName:    "cost",
@@ -73,6 +88,84 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 		"gRPC listener as tcp://<host>:<port> or unix://<absolute path>, with optional ?auth=token|none. "+
 			"Repeat the flag for more listeners. The environment variable takes one spec.")
 	o.addNATSFlags(fs)
+	o.Auth.addFlags(fs)
+}
+
+// newAuthOptions returns AuthOptions with the default values.
+func newAuthOptions() AuthOptions {
+	d := auth.DefaultConfig()
+	return AuthOptions{
+		JWKSRefreshInterval:    auth.DefaultRefreshInterval,
+		JWKSMinRefreshInterval: auth.DefaultMinRefreshInterval,
+		TenantClaim:            d.TenantClaim,
+		RoleClaim:              d.RoleClaim,
+		RequiredRole:           d.RequiredRole,
+		Algorithms:             d.Algorithms,
+		ClockSkew:              d.ClockSkew,
+	}
+}
+
+// addFlags registers the flags of the token verifier.
+func (a *AuthOptions) addFlags(fs *pflag.FlagSet) {
+	fs.StringVar(&a.JWKSFile, "auth-jwks-file", a.JWKSFile, "Path of the public JWK set file. Set this or --auth-jwks-url.")
+	fs.StringVar(&a.JWKSURL, "auth-jwks-url", a.JWKSURL, "HTTPS URL of the public JWK set. Set this or --auth-jwks-file.")
+	fs.StringVar(&a.JWKSCAFile, "auth-jwks-ca-file", a.JWKSCAFile, "PEM file with the CA certificates for --auth-jwks-url.")
+	fs.DurationVar(&a.JWKSRefreshInterval, "auth-jwks-refresh-interval", a.JWKSRefreshInterval,
+		"Time between two loads of the JWK set. The minimum is 1m.")
+	fs.DurationVar(&a.JWKSMinRefreshInterval, "auth-jwks-min-refresh-interval", a.JWKSMinRefreshInterval,
+		"Shortest time between two loads that an unknown kid causes.")
+	fs.StringVar(&a.Issuer, "auth-issuer", a.Issuer, "Required iss claim. Empty means no check.")
+	fs.StringVar(&a.Audience, "auth-audience", a.Audience, "Required aud value. Empty means no check.")
+	fs.StringVar(&a.TenantClaim, "auth-tenant-claim", a.TenantClaim, "Name of the claim with the tenant ID.")
+	fs.StringVar(&a.RoleClaim, "auth-role-claim", a.RoleClaim, "Name of the claim with the role.")
+	fs.StringVar(&a.RequiredRole, "auth-required-role", a.RequiredRole, "Role that the token must have.")
+	fs.StringSliceVar(&a.Algorithms, "auth-algorithms", a.Algorithms, "Allowed alg values: ES256, EdDSA or RS256.")
+	fs.DurationVar(&a.ClockSkew, "auth-clock-skew", a.ClockSkew, "Tolerance for exp and nbf.")
+}
+
+// config returns the verifier rules.
+func (a *AuthOptions) config() auth.Config {
+	return auth.Config{
+		Issuer: a.Issuer, Audience: a.Audience,
+		TenantClaim: a.TenantClaim, RoleClaim: a.RoleClaim, RequiredRole: a.RequiredRole,
+		Algorithms: a.Algorithms, ClockSkew: a.ClockSkew,
+	}
+}
+
+// validate returns all problems in the auth settings. needed tells that a consumer uses the verifier.
+func (a *AuthOptions) validate(needed bool) []error {
+	var errs []error
+	switch {
+	case needed && a.JWKSFile == "" && a.JWKSURL == "":
+		errs = append(errs, errors.New("set --auth-jwks-file or --auth-jwks-url: a gRPC listener with auth=token or --nats-enabled needs a JWK set"))
+	case a.JWKSFile != "" && a.JWKSURL != "":
+		errs = append(errs, errors.New("set only one of --auth-jwks-file and --auth-jwks-url"))
+	case !needed && (a.JWKSFile != "" || a.JWKSURL != "" || a.JWKSCAFile != ""):
+		errs = append(errs, errors.New("--auth-jwks-* flags need a gRPC listener with auth=token or --nats-enabled"))
+	}
+	if a.JWKSCAFile != "" && a.JWKSURL == "" {
+		errs = append(errs, errors.New("--auth-jwks-ca-file needs --auth-jwks-url"))
+	}
+	if a.JWKSURL != "" && !strings.HasPrefix(a.JWKSURL, "https://") {
+		errs = append(errs, errors.New("--auth-jwks-url must use https"))
+	}
+	if a.JWKSRefreshInterval < time.Minute {
+		errs = append(errs, fmt.Errorf("--auth-jwks-refresh-interval %s is too short: the minimum is 1m", a.JWKSRefreshInterval))
+	}
+	if a.JWKSMinRefreshInterval <= 0 {
+		errs = append(errs, errors.New("--auth-jwks-min-refresh-interval must be positive"))
+	}
+	if err := a.config().Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("invalid --auth-* settings: %w", err))
+	}
+	return errs
+}
+
+// verifierNeeded reports whether a consumer uses the token verifier:
+// a gRPC listener with auth=token, or the NATS callout.
+func (o *Options) verifierNeeded() bool {
+	// Add each new consumer of the verifier here.
+	return o.NATS.Enabled || slices.ContainsFunc(o.grpcSpecs, func(s ingest.ListenSpec) bool { return s.Auth == ingest.AuthToken })
 }
 
 // addNATSFlags registers the flags of the embedded NATS server.
@@ -171,6 +264,7 @@ func (o *Options) Validate() error {
 		o.grpcSpecs = append(o.grpcSpecs, spec)
 	}
 	errs = append(errs, o.NATS.validate()...)
+	errs = append(errs, o.Auth.validate(o.verifierNeeded())...)
 	return errors.Join(errs...)
 }
 

@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"encoding/pem"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +23,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health/grpc_health_v1"
 
+	"github.com/lablabs/cost-collector/internal/auth/authtest"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
 	"github.com/lablabs/cost-collector/internal/identity"
 )
@@ -134,6 +137,9 @@ func TestValidateGRPCListen(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			o := NewOptions()
 			o.GRPCListen = tt.specs
+			if len(tt.specs) > 0 {
+				o.Auth.JWKSFile = "/etc/jwks.json"
+			}
 			err := o.Validate()
 			if tt.wantErr == "" {
 				if err != nil {
@@ -160,39 +166,6 @@ func TestGRPCListenFlagAndEnv(t *testing.T) {
 	_, err = execute(context.Background(), t, "serve")
 	if err == nil || !strings.Contains(err.Error(), "http://:1") {
 		t.Fatalf("error = %v, want invalid spec from env", err)
-	}
-}
-
-func TestNewVerifierWarnsAtWarnLevel(t *testing.T) {
-	for _, level := range []string{"warn", "error"} {
-		o := NewOptions()
-		o.LogLevel = level
-		o.GRPCListen = []string{"unix:///run/cost/grpc.sock", "tcp://:9090"}
-		if err := o.Validate(); err != nil {
-			t.Fatal(err)
-		}
-		var buf bytes.Buffer
-		if v := newVerifier(o.newLogger(&buf), o); v == nil {
-			t.Fatalf("level %s: want a verifier for a token listener", level)
-		}
-		if !strings.Contains(buf.String(), identity.DevWarning) {
-			t.Errorf("level %s: start-up warning missing: %q", level, buf.String())
-		}
-	}
-}
-
-func TestNewVerifierOnlyWhenNeeded(t *testing.T) {
-	o := NewOptions()
-	o.GRPCListen = []string{"unix:///run/cost/grpc.sock", "tcp://:9090?auth=none"}
-	if err := o.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	if v := newVerifier(o.newLogger(&buf), o); v != nil {
-		t.Fatal("want no verifier without a token listener")
-	}
-	if buf.Len() != 0 {
-		t.Fatalf("want no log output, got %q", buf.String())
 	}
 }
 
@@ -275,6 +248,9 @@ func TestValidateNATS(t *testing.T) {
 			o := NewOptions()
 			valid(o)
 			tt.mutate(o)
+			if o.NATS.Enabled {
+				o.Auth.JWKSFile = "/etc/jwks.json"
+			}
 			err := o.Validate()
 			if tt.wantErr == "" {
 				if err != nil {
@@ -378,7 +354,28 @@ func freeAddr(t *testing.T) string {
 // natsArgs returns the serve flags of a single NATS node with a random client port.
 func natsArgs(t *testing.T) []string {
 	return []string{"--nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
-		"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", writeSeed(t)}
+		"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", writeSeed(t),
+		"--auth-jwks-file", writeJWKS(t)}
+}
+
+// jwksJSON returns the public JWK set of a new issuer as JSON.
+func jwksJSON(t *testing.T) []byte {
+	t.Helper()
+	b, err := json.Marshal(authtest.NewIssuer(t, "ES256").Public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// writeJWKS writes a public JWK set to a file and returns its path.
+func writeJWKS(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "jwks.json")
+	if err := os.WriteFile(path, jwksJSON(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // startServe runs the root command with args in the background and returns its error channel.
@@ -495,17 +492,169 @@ func TestServeWithNATSRejectsBadSeed(t *testing.T) {
 	for _, seed := range []string{path, filepath.Join(t.TempDir(), "missing")} {
 		_, err := execute(context.Background(), t, "--log-level", "error", "serve", "--listen-address", freeAddr(t),
 			"--nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
-			"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", seed)
+			"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", seed, "--auth-jwks-file", writeJWKS(t))
 		if err == nil || !strings.Contains(err.Error(), "seed") {
 			t.Errorf("seed file %s: error = %v, want a seed error", seed, err)
 		}
 	}
 }
 
-func TestNewVerifierForNATS(t *testing.T) {
-	o := NewOptions()
-	o.NATS.Enabled = true
-	if v := newVerifier(logr.Discard(), o); v == nil {
-		t.Fatal("want a verifier when NATS is enabled")
+func TestAuthOptionsValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(o *Options)
+		wantErr string
+	}{
+		{"needed, no source", func(o *Options) {}, "--auth-jwks-file"},
+		{"needed, file", func(o *Options) { o.Auth.JWKSFile = "/k.json" }, ""},
+		{"needed, url", func(o *Options) { o.Auth.JWKSURL = "https://platform/jwks.json" }, ""},
+		{"both sources", func(o *Options) { o.Auth.JWKSFile = "/k.json"; o.Auth.JWKSURL = "https://p/j" }, "only one"},
+		{"ca file without url", func(o *Options) { o.Auth.JWKSFile = "/k.json"; o.Auth.JWKSCAFile = "/ca.pem" }, "--auth-jwks-ca-file needs"},
+		{"ca file with url", func(o *Options) { o.Auth.JWKSURL = "https://p/j"; o.Auth.JWKSCAFile = "/ca.pem" }, ""},
+		{"http url", func(o *Options) { o.Auth.JWKSURL = "http://p/j" }, "https"},
+		{"short refresh", func(o *Options) { o.Auth.JWKSFile = "/k"; o.Auth.JWKSRefreshInterval = 30 * time.Second }, "refresh-interval"},
+		{"zero min refresh", func(o *Options) { o.Auth.JWKSFile = "/k"; o.Auth.JWKSMinRefreshInterval = 0 }, "min-refresh-interval"},
+		{"empty tenant claim", func(o *Options) { o.Auth.JWKSFile = "/k"; o.Auth.TenantClaim = "" }, "tenant claim"},
+		{"hs256", func(o *Options) { o.Auth.JWKSFile = "/k"; o.Auth.Algorithms = []string{"HS256"} }, "HS256"},
+		{"not needed, source set", func(o *Options) {
+			o.GRPCListen = []string{"unix:///run/g.sock"}
+			o.Auth.JWKSFile = "/k"
+		}, "--auth-jwks-*"},
+		{"not needed, nothing set", func(o *Options) { o.GRPCListen = []string{"unix:///run/g.sock"} }, ""},
+		{"nats needs a source", func(o *Options) {
+			o.GRPCListen = nil
+			o.NATS = NATSOptions{Enabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
+		}, "--auth-jwks-file"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := NewOptions()
+			o.GRPCListen = []string{"tcp://:9090"}
+			tt.mutate(o)
+			err := o.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() error = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestAuthFlagDefaults(t *testing.T) {
+	a := NewOptions().Auth
+	if a.JWKSRefreshInterval != 15*time.Minute || a.JWKSMinRefreshInterval != time.Minute || a.ClockSkew != time.Minute ||
+		a.TenantClaim != "tenant_id" || a.RoleClaim != "role" || a.RequiredRole != "cost-agent" ||
+		!slices.Equal(a.Algorithms, []string{"ES256", "EdDSA", "RS256"}) {
+		t.Fatalf("defaults = %+v", a)
+	}
+}
+
+func TestAuthFlagsFromEnvAndFlag(t *testing.T) {
+	out, err := execute(context.Background(), t, "serve", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"auth-jwks-file", "auth-jwks-url", "auth-jwks-ca-file", "auth-jwks-refresh-interval",
+		"auth-jwks-min-refresh-interval", "auth-issuer", "auth-audience", "auth-tenant-claim", "auth-role-claim",
+		"auth-required-role", "auth-algorithms", "auth-clock-skew"} {
+		if !strings.Contains(out, "--"+f) {
+			t.Errorf("help lacks --%s", f)
+		}
+	}
+	// The env variable sets the flag: the invalid algorithm shows in the validation error.
+	t.Setenv("COST_COLLECTOR_AUTH_ALGORITHMS", "HS256")
+	_, err = execute(context.Background(), t, "serve")
+	if err == nil || !strings.Contains(err.Error(), "HS256") {
+		t.Fatalf("error = %v, want the algorithm error from env", err)
+	}
+}
+
+func TestAuthJWKSFileFromEnv(t *testing.T) {
+	t.Setenv("COST_COLLECTOR_AUTH_JWKS_FILE", "/nonexistent")
+	_, err := execute(context.Background(), t, "serve", "--grpc-listen", "tcp://"+freeAddr(t), "--listen-address", freeAddr(t))
+	if err == nil || !strings.Contains(err.Error(), "/nonexistent") {
+		t.Fatalf("error = %v, want a load error for the env path", err)
+	}
+}
+
+func TestServeRejectsMissingJWKSFile(t *testing.T) {
+	_, err := execute(context.Background(), t, "--log-level", "error", "serve", "--listen-address", freeAddr(t),
+		"--grpc-listen", "tcp://"+freeAddr(t), "--auth-jwks-file", "/nonexistent")
+	if err == nil || !strings.Contains(err.Error(), "JWK set") {
+		t.Fatalf("error = %v, want a JWK set load error", err)
+	}
+}
+
+func TestNewVerifierOnlyWhenNeeded(t *testing.T) {
+	o := NewOptions()
+	o.GRPCListen = []string{"unix:///run/cost/grpc.sock", "tcp://:9090?auth=none"}
+	if err := o.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	v, ready, err := newVerifier(t.Context(), logr.Discard(), o)
+	if v != nil || ready != nil || err != nil {
+		t.Fatalf("newVerifier() = %v, %v, %v; want all nil", v, ready != nil, err)
+	}
+}
+
+func TestNewVerifierForNATSWithFile(t *testing.T) {
+	o := NewOptions()
+	o.NATS = NATSOptions{Enabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
+	o.Auth.JWKSFile = writeJWKS(t)
+	if err := o.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	v, ready, err := newVerifier(t.Context(), logr.Discard(), o)
+	if err != nil || v == nil || ready == nil || !ready() {
+		t.Fatalf("newVerifier() = %v, %v, %v; want a ready verifier", v, ready != nil, err)
+	}
+}
+
+func TestServeReadyWaitsForJWKSURL(t *testing.T) {
+	var status atomic.Int64
+	status.Store(http.StatusInternalServerError)
+	body := jwksJSON(t)
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(int(status.Load()))
+		if status.Load() == http.StatusOK {
+			_, _ = w.Write(body)
+		}
+	}))
+	defer ts.Close()
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr,
+		"--grpc-listen", "tcp://"+freeAddr(t), "--auth-jwks-url", ts.URL, "--auth-jwks-ca-file", caFile,
+		"--auth-jwks-min-refresh-interval", "100ms")
+
+	readyz := func() int {
+		resp, err := http.Get("http://" + addr + "/readyz")
+		if err != nil {
+			return 0
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for readyz() != http.StatusServiceUnavailable {
+		if time.Now().After(deadline) {
+			t.Fatal("/readyz did not answer 503 while the JWK set URL fails")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	status.Store(http.StatusOK)
+	waitReady(t, addr, errc)
+	cancel()
+	waitStopped(t, errc, 5*time.Second)
 }
