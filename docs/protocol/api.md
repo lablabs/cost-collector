@@ -4,9 +4,21 @@
 ## Table of Contents
 
 - [cost/v1/ingest.proto](#cost_v1_ingest-proto)
-    - [ExampleMessage](#cost-v1-ExampleMessage)
-    - [SendRequest](#cost-v1-SendRequest)
-    - [SendResponse](#cost-v1-SendResponse)
+    - [NamespaceInfo](#cost-v1-NamespaceInfo)
+    - [NamespaceInfo.LabelsEntry](#cost-v1-NamespaceInfo-LabelsEntry)
+    - [NodeUsage](#cost-v1-NodeUsage)
+    - [NodeUsage.AllocatableEntry](#cost-v1-NodeUsage-AllocatableEntry)
+    - [NodeUsage.CapacityEntry](#cost-v1-NodeUsage-CapacityEntry)
+    - [NodeUsage.LabelsEntry](#cost-v1-NodeUsage-LabelsEntry)
+    - [PodUsage](#cost-v1-PodUsage)
+    - [PodUsage.LabelsEntry](#cost-v1-PodUsage-LabelsEntry)
+    - [PodUsage.LimitsEntry](#cost-v1-PodUsage-LimitsEntry)
+    - [PodUsage.RequestsEntry](#cost-v1-PodUsage-RequestsEntry)
+    - [ReportRequest](#cost-v1-ReportRequest)
+    - [ReportResponse](#cost-v1-ReportResponse)
+    - [Workload](#cost-v1-Workload)
+  
+    - [EndReason](#cost-v1-EndReason)
   
     - [IngestService](#cost-v1-IngestService)
   
@@ -21,53 +33,252 @@
 
 
 
-<a name="cost-v1-ExampleMessage"></a>
+<a name="cost-v1-NamespaceInfo"></a>
 
-### ExampleMessage
-ExampleMessage is a placeholder. The real data model replaces it in a later step.
-
-
-| Field | Type | Label | Description |
-| ----- | ---- | ----- | ----------- |
-| id | [string](#string) |  | id is a random ID per message. |
-| sent_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | sent_at is the time at which the agent sent the message. |
-| text | [string](#string) |  | text is free text. |
-
-
-
-
-
-
-<a name="cost-v1-SendRequest"></a>
-
-### SendRequest
-SendRequest is one message on the Send stream.
+### NamespaceInfo
+NamespaceInfo describes one Namespace.
 
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| example | [ExampleMessage](#cost-v1-ExampleMessage) |  | example is a placeholder message. |
+| uid | [string](#string) |  | uid is the UID of the Namespace. |
+| name | [string](#string) |  | name is the name of the Namespace. |
+| labels | [NamespaceInfo.LabelsEntry](#cost-v1-NamespaceInfo-LabelsEntry) | repeated | labels are the labels of the Namespace. |
 
 
 
 
 
 
-<a name="cost-v1-SendResponse"></a>
+<a name="cost-v1-NamespaceInfo-LabelsEntry"></a>
 
-### SendResponse
-SendResponse is the answer of the collector when the stream ends.
+### NamespaceInfo.LabelsEntry
+
 
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| received | [uint64](#uint64) |  | received is the number of SendRequest messages the collector received on this stream. |
+| key | [string](#string) |  |  |
+| value | [string](#string) |  |  |
+
+
+
+
+
+
+<a name="cost-v1-NodeUsage"></a>
+
+### NodeUsage
+NodeUsage is the run time of one Node in the window.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| uid | [string](#string) |  | uid is the UID of the Node. |
+| name | [string](#string) |  | name is the name of the Node. |
+| provider_id | [string](#string) |  | provider_id is the provider ID of the Node. |
+| labels | [NodeUsage.LabelsEntry](#cost-v1-NodeUsage-LabelsEntry) | repeated | labels are the labels of the Node. |
+| capacity | [NodeUsage.CapacityEntry](#cost-v1-NodeUsage-CapacityEntry) | repeated | capacity is the capacity of the Node. |
+| allocatable | [NodeUsage.AllocatableEntry](#cost-v1-NodeUsage-AllocatableEntry) | repeated | allocatable is the allocatable resources of the Node. |
+| created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | created_at is the start of the Node run time. |
+| ended_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | ended_at is the end of the Node run time. It is unset while the Node runs. |
+| run_seconds | [uint32](#uint32) |  | run_seconds is the run time of the Node in the window. |
+
+
+
+
+
+
+<a name="cost-v1-NodeUsage-AllocatableEntry"></a>
+
+### NodeUsage.AllocatableEntry
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| key | [string](#string) |  |  |
+| value | [int64](#int64) |  |  |
+
+
+
+
+
+
+<a name="cost-v1-NodeUsage-CapacityEntry"></a>
+
+### NodeUsage.CapacityEntry
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| key | [string](#string) |  |  |
+| value | [int64](#int64) |  |  |
+
+
+
+
+
+
+<a name="cost-v1-NodeUsage-LabelsEntry"></a>
+
+### NodeUsage.LabelsEntry
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| key | [string](#string) |  |  |
+| value | [string](#string) |  |  |
+
+
+
+
+
+
+<a name="cost-v1-PodUsage"></a>
+
+### PodUsage
+PodUsage is the run time of one Pod in the window.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| uid | [string](#string) |  | uid is the UID of the Pod. |
+| namespace | [string](#string) |  | namespace is the namespace of the Pod. |
+| name | [string](#string) |  | name is the name of the Pod. |
+| labels | [PodUsage.LabelsEntry](#cost-v1-PodUsage-LabelsEntry) | repeated | labels are the labels of the Pod. |
+| node_name | [string](#string) |  | node_name is the name of the Node of the Pod. |
+| node_uid | [string](#string) |  | node_uid is the UID of the Node. It is empty when the agent does not know the Node. |
+| workload | [Workload](#cost-v1-Workload) |  | workload is the controller owner of the Pod. |
+| requests | [PodUsage.RequestsEntry](#cost-v1-PodUsage-RequestsEntry) | repeated | requests are the effective requests. CPU is in millicores, other values in base units. |
+| limits | [PodUsage.LimitsEntry](#cost-v1-PodUsage-LimitsEntry) | repeated | limits are the effective limits, in the same units as requests. |
+| qos_class | [string](#string) |  | qos_class is the QoS class of the Pod. |
+| scheduled_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | scheduled_at is the start of the Pod run time. |
+| ended_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | ended_at is the end of the Pod run time. It is unset while the Pod runs. |
+| end_reason | [EndReason](#cost-v1-EndReason) |  | end_reason tells why the Pod run ended. |
+| run_seconds | [uint32](#uint32) |  | run_seconds is the run time of the Pod in the window. |
+
+
+
+
+
+
+<a name="cost-v1-PodUsage-LabelsEntry"></a>
+
+### PodUsage.LabelsEntry
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| key | [string](#string) |  |  |
+| value | [string](#string) |  |  |
+
+
+
+
+
+
+<a name="cost-v1-PodUsage-LimitsEntry"></a>
+
+### PodUsage.LimitsEntry
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| key | [string](#string) |  |  |
+| value | [int64](#int64) |  |  |
+
+
+
+
+
+
+<a name="cost-v1-PodUsage-RequestsEntry"></a>
+
+### PodUsage.RequestsEntry
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| key | [string](#string) |  |  |
+| value | [int64](#int64) |  |  |
+
+
+
+
+
+
+<a name="cost-v1-ReportRequest"></a>
+
+### ReportRequest
+ReportRequest is one chunk of the report of one window.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| window_start | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | window_start is the start of the window (inclusive). |
+| window_end | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | window_end is the end of the window (exclusive). |
+| observed_from | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | observed_from is the agent start time, when it is later than window_start. |
+| observed_to | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | observed_to is window_end, or the shutdown time of the agent. |
+| computed_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | computed_at is the row version. The latest value wins. |
+| agent_session | [string](#string) |  | agent_session is a random ID. It is new at each agent start. |
+| agent_version | [string](#string) |  | agent_version is the version of the agent. |
+| chunk_index | [uint32](#uint32) |  | chunk_index is the 0-based index of this chunk. |
+| chunk_count | [uint32](#uint32) |  | chunk_count is the number of chunks of the report. It is at least 1. |
+| nodes | [NodeUsage](#cost-v1-NodeUsage) | repeated | nodes are the Node rows. Only chunk 0 has them. |
+| namespaces | [NamespaceInfo](#cost-v1-NamespaceInfo) | repeated | namespaces are the Namespace rows. Only chunk 0 has them. |
+| pods | [PodUsage](#cost-v1-PodUsage) | repeated | pods are the Pod rows of this chunk. |
+
+
+
+
+
+
+<a name="cost-v1-ReportResponse"></a>
+
+### ReportResponse
+ReportResponse is the ack of one report chunk.
+
+
+
+
+
+
+<a name="cost-v1-Workload"></a>
+
+### Workload
+Workload is the controller owner of a Pod.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| kind | [string](#string) |  | kind is the kind of the owner. |
+| name | [string](#string) |  | name is the name of the owner. |
 
 
 
 
 
  
+
+
+<a name="cost-v1-EndReason"></a>
+
+### EndReason
+EndReason tells why a Pod run ended.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| END_REASON_UNSPECIFIED | 0 | END_REASON_UNSPECIFIED means the Pod has not ended. |
+| END_REASON_SUCCEEDED | 1 | END_REASON_SUCCEEDED means the Pod phase is Succeeded. |
+| END_REASON_FAILED | 2 | END_REASON_FAILED means the Pod phase is Failed. |
+| END_REASON_DELETED | 3 | END_REASON_DELETED means the Pod was deleted while it ran. |
+
 
  
 
@@ -81,7 +292,7 @@ IngestService receives data from cost-agent.
 
 | Method Name | Request Type | Response Type | Description |
 | ----------- | ------------ | ------------- | ------------|
-| Send | [SendRequest](#cost-v1-SendRequest) stream | [SendResponse](#cost-v1-SendResponse) | Send opens a client stream. The agent sends messages until it closes the stream. The collector answers once, when the stream ends. |
+| Report | [ReportRequest](#cost-v1-ReportRequest) | [ReportResponse](#cost-v1-ReportResponse) | Report sends one chunk of the report of one window. The response is the ack. |
 
  
 

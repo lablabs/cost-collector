@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"github.com/lablabs/cost-collector/internal/agent/ledger"
 	"strings"
 	"testing"
 
@@ -35,8 +36,8 @@ func newScenario(t *testing.T, podHold, nodeHold bool) *scenario {
 	}
 	s := &scenario{t: t, pod: pod, node: node}
 	s.c = fake.NewClientBuilder().WithObjects(pod, node).WithStatusSubresource(pod, node).Build()
-	s.pods = NewPodReconciler(s.c, captureLogger(&s.lines))
-	s.nodes = NewNodeReconciler(s.c, captureLogger(&s.lines))
+	s.pods = NewPodReconciler(s.c, ledger.New(), captureLogger(&s.lines))
+	s.nodes = NewNodeReconciler(s.c, ledger.New(), captureLogger(&s.lines))
 	return s
 }
 

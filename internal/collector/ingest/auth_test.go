@@ -13,27 +13,19 @@ import (
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
-// fakeStream is a grpc.ServerStream with a fixed context.
-type fakeStream struct {
-	grpc.ServerStream
-	ctx context.Context
-}
-
-func (f *fakeStream) Context() context.Context { return f.ctx }
-
 func runAuth(t *testing.T, mode AuthMode, md map[string]string) (identity.Identity, bool, error) {
 	t.Helper()
 	pairs := metadata.New(md)
 	ctx := metadata.NewIncomingContext(context.Background(), pairs)
 	var got identity.Identity
 	called := false
-	h := func(_ any, ss grpc.ServerStream) error {
+	h := func(ctx context.Context, _ any) (any, error) {
 		called = true
-		got, _ = identity.FromContext(ss.Context())
-		return nil
+		got, _ = identity.FromContext(ctx)
+		return nil, nil
 	}
 	v := identity.NewDevVerifier(testLogger())
-	err := StreamAuthInterceptor(mode, v)(nil, &fakeStream{ctx: ctx}, &grpc.StreamServerInfo{FullMethod: ingestMethodPrefix + "Send"}, h)
+	_, err := UnaryAuthInterceptor(mode, v)(ctx, nil, &grpc.UnaryServerInfo{FullMethod: ingestMethodPrefix + "Report"}, h)
 	return got, called, err
 }
 

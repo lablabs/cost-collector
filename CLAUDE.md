@@ -2,32 +2,33 @@
 
 ## Description
 
-Kubernetes cost inventory for the Lablabs platform. Two Go applications ship in one image and one Helm chart:
+Kubernetes cost inventory for the Lablabs platform. Two Go applications ship in two images (one binary each) and one Helm chart:
 
 - **cost-agent** (`cmd/cost-agent`) runs in each customer cluster. It is a read-only controller-runtime operator. It watches Nodes and Pods. It logs one record for each change that is relevant for cost.
 - **cost-collector** (`cmd/cost-collector`) runs centrally. It receives the agent data over gRPC and will analyse it.
 
-The project is at its **first step**. The agent logs these records and sends a placeholder message to the collector over gRPC. The collector serves `/healthz`, `/readyz` and the gRPC ingest API. Add features one at a time on top of this skeleton.
+The project is at an early step. The agent logs these records and keeps them in a ledger. At the end of each window (default 15 min) it sends a windowed report to the collector. The collector serves `/healthz`, `/readyz` and the gRPC ingest API. It validates and logs each report. It does not store them yet. Add features one at a time on top of this skeleton. The report format is in `docs/protocol/v1-message-format.md`.
 
 ## Architecture
 
-- `internal/agent/controller` has two reconcilers: `PodReconciler` and `NodeReconciler`. Each one builds a record (`PodRecord`, `NodeRecord`) from the object.
-- Predicates drop updates that do not change a trigger field. Pod triggers: `nodeName`, `phase`, `deletionTimestamp` set or removed. Node triggers: `providerID`, `deletionTimestamp` set or removed.
+- `internal/agent/controller` has three reconcilers: `PodReconciler`, `NodeReconciler` and `NamespaceReconciler`. The Pod and Node reconcilers build a record (`PodRecord`, `NodeRecord`) from the object. All three also write a ledger entry.
+- `internal/agent/ledger` holds the entries (`PodEntry`, `NodeEntry`, `NamespaceEntry`) and the `Ledger`. `Build` makes the report chunks of one window. `internal/report` has the report ID, the validation and the log fields.
+- Predicates drop updates that do not change a trigger field. Pod triggers: `nodeName`, `phase`, `deletionTimestamp` set or removed, and each change of the Pod ledger entry (labels, requests, limits). Node triggers: `providerID`, `deletionTimestamp` set or removed, and each change of the Node ledger entry (labels, capacity, allocatable).
 - A known-records store keeps the last record for each namespace and name. When the uid changes, the reconciler logs `removed` for the old record and `added` for the new one. The reconciler logs a record only when it really changed. It logs `removed` together with the last record.
 - The Pod record links to its Node by `node_name`. A Node change does not touch Pod entries. The edge cases and their tests are listed in `docs/protocol/cost-agent-data.md` (Step 7a).
 - Cache transforms strip the fields that the agent does not use. They keep the memory small.
 - To watch a new kind: add a record type, a trigger predicate, a cache transform and a reconciler. Add a read-only rule (`get/list/watch`) to `charts/cost-collector/templates/agent/rbac.yaml`.
-- One image holds `/cost-agent` and `/cost-collector`. The chart selects the binary with `command`. The image default entrypoint is the collector.
+- The `Dockerfile` has two final targets: `cost-agent` and `cost-collector` (default). Each image holds one binary. The chart has `agent.image` and `collector.image`; `image.registry` and `image.tag` are shared. `mise run image:push:ecr` pushes both images (amd64 by default) to ECR. `deploy/<cluster>/` has Helm values that override the images with ECR for test installs (see `deploy/README.md`) `deploy/<cluster>/ingress-values.yaml` has the optional public Ingress settings of the cluster; `EKS_HTTP_HOST` and `EKS_NATS_HOST` turn them on.
 - **CLI: cobra + pflag in both apps, no viper.** The reasons are in `docs/research/cli-framework.md`. `cmd/<app>/main.go` only executes the root command. The command tree lives in `internal/<app>/app`:
   - `options.go`: one `Options` struct with `NewOptions` (defaults), `AddFlags` (registers flags only), `Validate` (all errors joined with `errors.Join`) and a converter to run-time config (`ManagerOptions`, `Logger`).
   - `command.go`: `NewRootCommand` built on `cliutil.NewRoot`, subcommands, and the run function. `RunE` calls `Validate` first.
 - **Precedence: flag > env > default.** `cliutil.BindEnv` reads `COST_AGENT_<FLAG>` / `COST_COLLECTOR_<FLAG>` (upper case, `-` → `_`) for every flag in `PersistentPreRunE`. Do not read `os.Getenv` for settings; add a flag instead, so help, env and validation stay in one place.
 - Flags are long, kebab-case and use `--`. The controller-runtime `--zap-*` and `--kubeconfig` flags come into the agent through `pflag.AddGoFlagSet` on a new `flag.FlagSet` (not `flag.CommandLine`).
 - A config file (`--config`) is not supported yet. When needed, decode YAML strictly into the same `Options` and apply env and flags on top (see the research doc).
-- **Protocol:** the proto files are in `proto/cost/v1`. The generated Go code is in `gen/go/cost/v1`. The generated API docs are in `docs/protocol/api.md`. Do not edit generated files. Run `mise run generate`. The protocol is documented in `docs/protocol/grpc.md` and `docs/protocol/nats.md`.
+- **Protocol:** the agent sends `ReportRequest` chunks (at most 1,000 Pods each). The ack is the gRPC response or the JetStream PubAck. The proto files are in `proto/cost/v1`. The generated Go code is in `gen/go/cost/v1`. The generated API docs are in `docs/protocol/api.md`. Do not edit generated files. Run `mise run generate`. The protocol is documented in `docs/protocol/grpc.md` and `docs/protocol/nats.md`.
 - **Collector gRPC:** `--grpc-listen` is repeatable. Its value is `tcp://<host>:<port>` (auth `token` by default) or `unix://<path>` (auth `none` by default). The code is in `internal/collector/ingest`. Auth applies only to `IngestService`.
 - **Collector NATS:** `--nats-enabled` starts an embedded NATS server with JetStream (`internal/collector/natsserver`). It has the auth callout (`callout.go`), the stream `COST_INGEST` and the consumer `collector` (`consumer.go`). All nodes share the issuer seed.
-- **Agent sender:** `internal/agent/sender` keeps one gRPC client stream to the collector (`grpc.go`) or publishes to JetStream (`nats.go`, `--nats-url`). It reads the token file once at start.
+- **Agent sender:** `internal/agent/sender` has the `Sender` interface with two implementations: a unary gRPC `Report` call (`grpc.go`) and a JetStream publish with `Nats-Msg-Id` = report ID (`nats.go`, `--nats-url`). The `Reporter` (`reporter.go`) is the runnable that builds the report at each window end (`--report-window`, `--report-backfill-windows`). It keeps an in-memory queue of 96 reports, retries from 1 s up to 5 min, and sends a partial report at shutdown. The sender reads the token file once at start.
 - **Chart modes:** the Helm value `mode` is `local-grpc` (default; one pod, Unix socket, no auth) `remote-grpc` (separate installs, token) or `remote-nats` (collector StatefulSet with embedded NATS nodes, agent with `agent.transport.natsUrl` and a token).
 
 ## Commands
@@ -35,7 +36,7 @@ The project is at its **first step**. The agent logs these records and sends a p
 Everything runs through **mise** from the repo root. There is no Makefile. `mise tasks` lists every task with its description.
 
 - `mise run test` runs unit tests. They use the controller-runtime fake client and `httptest`, not envtest, so they need no cluster.
-- `mise run test:e2e` creates a kind cluster, builds and loads the image, installs the chart and runs `test/e2e` (Ginkgo, build tag `e2e`). It deletes the cluster at the end; `SKIP_CLEANUP=true` keeps it. Needs a running Docker daemon (locally: `colima start`).
+- `mise run test:e2e` creates a kind cluster, builds and loads both images, installs the chart and runs `test/e2e` (Ginkgo, build tag `e2e`). It deletes the cluster at the end; `SKIP_CLEANUP=true` keeps it. Needs a running Docker daemon (locally: `colima start`).
 - `mise run build` writes binaries to `./build` (git-ignored).
 - `mise run lint` runs golangci-lint, `helm lint` and `buf lint`.
 - `mise run generate` makes the Go code and `docs/protocol/api.md` from the proto files. `mise run generate:check` fails when the committed files differ.

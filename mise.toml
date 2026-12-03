@@ -16,8 +16,23 @@ protoc-gen-go-grpc = "1.6.2"
 # Use the Go version that mise installs. This overrides a GOTOOLCHAIN value
 # that `go env -w` stored in the user's Go env file.
 GOTOOLCHAIN = "local"
-# Image used by image:build, kind:load and test:e2e.
-IMG = "ghcr.io/lablabs/cost-collector:dev"
+# Local images used by image:build, kind:load and test:e2e. One image per binary.
+IMG_AGENT = "ghcr.io/lablabs/cost-agent:dev"
+IMG_COLLECTOR = "ghcr.io/lablabs/cost-collector:dev"
+# Registry, tag and platforms of image:push:ecr (see deploy/README.md).
+# A value from the shell wins, for example `ECR_TAG=test mise run image:push:ecr`.
+ECR_REGISTRY = "{{ get_env(name='ECR_REGISTRY', default='111111111111.dkr.ecr.eu-central-1.amazonaws.com') }}"
+ECR_TAG = "{{ get_env(name='ECR_TAG', default='latest') }}"
+PUSH_PLATFORMS = "{{ get_env(name='PUSH_PLATFORMS', default='linux/amd64') }}"
+# EKS test cluster of the eks:* tasks (deploy/eks.sh). Every kubectl and helm call uses EKS_CONTEXT.
+EKS_CONTEXT = "{{ get_env(name='EKS_CONTEXT', default='arn:aws:eks:eu-west-1:111111111111:cluster/example') }}"
+EKS_VALUES_DIR = "{{ get_env(name='EKS_VALUES_DIR', default='deploy/example') }}"
+EKS_TENANT = "{{ get_env(name='EKS_TENANT', default='example') }}"
+# Optional public Ingress hosts of eks:install:* (deploy/example/ingress-values.yaml). Empty: no Ingress.
+EKS_HTTP_HOST = "{{ get_env(name='EKS_HTTP_HOST', default='') }}"
+EKS_NATS_HOST = "{{ get_env(name='EKS_NATS_HOST', default='') }}"
+# Optional agent NATS URL in remote-nats, for example wss://<EKS_NATS_HOST>:443. Empty: the in-cluster nats:// URL.
+EKS_AGENT_NATS_URL = "{{ get_env(name='EKS_AGENT_NATS_URL', default='') }}"
 KIND_CLUSTER = "cost-collector-e2e"
 # Traefik Helm chart for the e2e ingress controller (repo https://traefik.github.io/charts).
 # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik
@@ -128,12 +143,47 @@ done
 """
 
 [tasks."image:build"]
-description = "Build the container image ($IMG) with both binaries"
+description = "Build the local images $IMG_AGENT and $IMG_COLLECTOR (one binary each)"
 run = """
-docker build -t "$IMG" \
-  --build-arg VERSION="$VERSION" \
-  --build-arg COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo none)" \
-  --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
+#!/usr/bin/env bash
+set -euo pipefail
+for target in cost-agent cost-collector; do
+  if [ "$target" = cost-agent ]; then img="$IMG_AGENT"; else img="$IMG_COLLECTOR"; fi
+  docker build --target "$target" -t "$img" \
+    --build-arg VERSION="$VERSION" \
+    --build-arg COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo none)" \
+    --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
+done
+"""
+
+[tasks."image:push:ecr"]
+description = "Build cost-agent and cost-collector (amd64) and push them to ECR as :latest. Override with ECR_REGISTRY, ECR_TAG, PUSH_PLATFORMS"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+account="${ECR_REGISTRY%%.*}"
+region="$(echo "$ECR_REGISTRY" | cut -d. -f4)"
+# Stop before the push when the AWS credentials belong to another account.
+current="$(aws sts get-caller-identity --query Account --output text)" || {
+  echo "error: no AWS credentials. Run: export AWS_CONFIG_FILE=~/.aws/config AWS_PROFILE=shared; aws sso login" >&2
+  exit 1
+}
+if [ "$current" != "$account" ]; then
+  echo "error: AWS account is $current, the registry needs $account (check AWS_CONFIG_FILE and AWS_PROFILE)" >&2
+  exit 1
+fi
+aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+# A multi-platform push needs a docker-container builder, not the default docker driver.
+builder=cost-collector-multiarch
+docker buildx inspect "$builder" >/dev/null 2>&1 || docker buildx create --name "$builder" --driver docker-container >/dev/null
+for target in cost-agent cost-collector; do
+  docker buildx build --builder "$builder" --platform "$PUSH_PLATFORMS" --target "$target" \
+    --build-arg VERSION="$VERSION" \
+    --build-arg COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo none)" \
+    --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    -t "$ECR_REGISTRY/$target:$ECR_TAG" --push .
+  echo "pushed $ECR_REGISTRY/$target:$ECR_TAG ($PUSH_PLATFORMS)"
+done
 """
 
 [tasks.clean]
@@ -201,14 +251,39 @@ helm upgrade --install traefik traefik/traefik --version "$TRAEFIK_CHART_VERSION
   -n traefik --create-namespace -f test/k8s/traefik-values.yaml --wait
 """
 
+# ── EKS test cluster (deploy/eks.sh, deploy/README.md) ────────
+
+[tasks."eks:template"]
+description = "Render all EKS modes (ECR images) into build/eks/ and print the install steps. With a mode (local-grpc, remote-grpc, remote-nats): print it to stdout"
+run = "deploy/eks.sh template"
+
+[tasks."eks:install:local-grpc"]
+description = "Install mode local-grpc in $EKS_CONTEXT: one pod, agent + collector, Unix socket"
+depends = ["build"]
+run = "deploy/eks.sh install local-grpc"
+
+[tasks."eks:install:remote-grpc"]
+description = "Install mode remote-grpc in $EKS_CONTEXT: collector (gRPC) and agent with a dev token"
+depends = ["build"]
+run = "deploy/eks.sh install remote-grpc"
+
+[tasks."eks:install:remote-nats"]
+description = "Install mode remote-nats in $EKS_CONTEXT: 3 NATS nodes and agent with a dev token"
+depends = ["build"]
+run = "deploy/eks.sh install remote-nats"
+
+[tasks."eks:uninstall"]
+description = "Remove all EKS test releases and their namespaces from $EKS_CONTEXT"
+run = "deploy/eks.sh uninstall"
+
 [tasks."kind:down"]
 description = "Delete the kind cluster $KIND_CLUSTER"
 run = "kind delete cluster --name \"$KIND_CLUSTER\""
 
 [tasks."kind:load"]
-description = "Build the image and load it into the kind cluster"
+description = "Build both images and load them into the kind cluster"
 depends = ["image:build"]
-run = "kind load docker-image \"$IMG\" --name \"$KIND_CLUSTER\""
+run = "kind load docker-image \"$IMG_AGENT\" \"$IMG_COLLECTOR\" --name \"$KIND_CLUSTER\""
 
 [tasks."kind:deploy"]
 description = "Install agent + collector into the kind cluster with Helm"
@@ -217,7 +292,8 @@ run = """
 helm upgrade --install cost-collector charts/cost-collector \
   --kube-context "kind-$KIND_CLUSTER" \
   --namespace cost-collector --create-namespace \
-  --set image.fullNameOverride="$IMG" \
+  --set agent.image.fullNameOverride="$IMG_AGENT" \
+  --set collector.image.fullNameOverride="$IMG_COLLECTOR" \
   --set image.pullPolicy=Never \
   --wait
 """

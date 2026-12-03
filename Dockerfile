@@ -1,5 +1,6 @@
-# One image ships both binaries: /cost-agent and /cost-collector.
-# The Helm chart selects the binary with `command`.
+# Two images, one binary each. The build stage compiles both binaries once.
+#   docker build --target cost-agent     -> image with /cost-agent
+#   docker build --target cost-collector -> image with /cost-collector (default target)
 FROM --platform=$BUILDPLATFORM golang:1.27 AS builder
 ARG TARGETOS
 ARG TARGETARCH
@@ -19,9 +20,16 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
         -o /out/${app} ./cmd/${app}; \
     done
 
-FROM gcr.io/distroless/static:nonroot
+FROM gcr.io/distroless/static:nonroot AS cost-agent
 WORKDIR /
-COPY --from=builder /out/cost-agent /out/cost-collector /
+COPY --from=builder /out/cost-agent /
+USER 65532:65532
+ENTRYPOINT ["/cost-agent"]
+
+# The last stage is the default target.
+FROM gcr.io/distroless/static:nonroot AS cost-collector
+WORKDIR /
+COPY --from=builder /out/cost-collector /
 USER 65532:65532
 ENTRYPOINT ["/cost-collector"]
 CMD ["serve"]

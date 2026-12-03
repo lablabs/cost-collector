@@ -170,16 +170,35 @@ func startConsume(t *testing.T) *consumeEnv {
 	return &consumeEnv{calloutEnv: c, clogs: clogs}
 }
 
-// payload returns an encoded SendRequest with an ExampleMessage.
-func payload(t *testing.T, id, text string) []byte {
+// testReport returns a valid report with two Pods and one Node. n sets computed_at, so the report ID.
+func testReport(n int) *costv1.ReportRequest {
+	ws := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	return &costv1.ReportRequest{
+		WindowStart:  timestamppb.New(ws),
+		WindowEnd:    timestamppb.New(ws.Add(15 * time.Minute)),
+		ObservedFrom: timestamppb.New(ws),
+		ObservedTo:   timestamppb.New(ws.Add(15 * time.Minute)),
+		ComputedAt:   timestamppb.New(ws.Add(15*time.Minute + time.Duration(n)*time.Second)),
+		ChunkCount:   1,
+		Pods:         []*costv1.PodUsage{{RunSeconds: 60}, {RunSeconds: 900}},
+		Nodes:        []*costv1.NodeUsage{{RunSeconds: 900}},
+	}
+}
+
+// encode returns the protobuf encoding of r.
+func encode(t *testing.T, r *costv1.ReportRequest) []byte {
 	t.Helper()
-	b, err := proto.Marshal(&costv1.SendRequest{Body: &costv1.SendRequest_Example{Example: &costv1.ExampleMessage{
-		Id: id, Text: text, SentAt: timestamppb.Now(),
-	}}})
+	b, err := proto.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// payload returns an encoded valid report. n sets computed_at.
+func payload(t *testing.T, n int) []byte {
+	t.Helper()
+	return encode(t, testReport(n))
 }
 
 // publish publishes data to cost.agent.v1.data.acme.c1 with a message ID and a cluster name, like an agent.
@@ -226,18 +245,9 @@ func (c *consumeEnv) countLog(parts ...string) int {
 	return n
 }
 
-func TestConsumeLogsMessage(t *testing.T) {
-	c := startConsume(t)
-	c.publish(t, c.agentJS(t), "m1", payload(t, "m1", "hi"))
-	c.waitLog(t, `"received"`, `"transport"="nats"`, `"tenantID"="acme"`, `"clusterID"="c1"`,
-		`"clusterName"="prod"`, `"id"="m1"`, `"text"="hi"`, `"sentAt"=`)
-}
-
-func TestConsumeTermsBadPayload(t *testing.T) {
-	c := startConsume(t)
-	c.publish(t, c.agentJS(t), "bad", []byte("x"))
-	c.waitLog(t, `"dropped"`, `"reason"=`)
-
+// waitNoPending waits until the consumer has acknowledged or terminated all messages.
+func (c *consumeEnv) waitNoPending(t *testing.T) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cons, err := c.js.Consumer(ctx, StreamName, ConsumerName)
@@ -251,7 +261,7 @@ func TestConsumeTermsBadPayload(t *testing.T) {
 			t.Fatal(err)
 		}
 		if info.NumPending == 0 && info.NumAckPending == 0 {
-			break
+			return
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("pending = %d, ack pending = %d, want 0", info.NumPending, info.NumAckPending)
@@ -260,23 +270,46 @@ func TestConsumeTermsBadPayload(t *testing.T) {
 	}
 }
 
+func TestConsumeReport(t *testing.T) {
+	c := startConsume(t)
+	c.publish(t, c.agentJS(t), "c1-r1", payload(t, 1))
+	c.waitLog(t, `"received"`, `"transport"="nats"`, `"tenantID"="acme"`, `"clusterID"="c1"`,
+		`"clusterName"="prod"`, `"id"="c1-r1"`, `"windowStart"=`, `"chunk"="1/1"`, `"pods"=2`, `"nodes"=1`, `"namespaces"=0`)
+	c.waitNoPending(t)
+}
+
+func TestConsumeInvalidReport(t *testing.T) {
+	c := startConsume(t)
+	r := testReport(1)
+	r.ChunkCount = 0
+	c.publish(t, c.agentJS(t), "bad", encode(t, r))
+	c.waitLog(t, `"dropped"`, "chunk_count")
+	c.waitNoPending(t)
+	if n := c.countLog(`"received"`); n != 0 {
+		t.Fatalf("received lines = %d, want 0", n)
+	}
+}
+
+func TestConsumeTermsBadPayload(t *testing.T) {
+	c := startConsume(t)
+	c.publish(t, c.agentJS(t), "bad", []byte("x"))
+	c.waitLog(t, `"dropped"`, `"reason"=`)
+	c.waitNoPending(t)
+}
+
 func TestConsumeDropsMessageWithoutMsgID(t *testing.T) {
 	c := startConsume(t)
-	c.publish(t, c.agentJS(t), "", payload(t, "m1", "hi"))
+	c.publish(t, c.agentJS(t), "", payload(t, 1))
 	c.waitLog(t, `"dropped"`, "Nats-Msg-Id")
 	if n := c.countLog(`"received"`); n != 0 {
 		t.Fatalf("received lines = %d, want 0", n)
 	}
 }
 
-func TestConsumeDropsMessageWithoutBody(t *testing.T) {
+func TestConsumeDropsEmptyReport(t *testing.T) {
 	c := startConsume(t)
-	b, err := proto.Marshal(&costv1.SendRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.publish(t, c.agentJS(t), "empty", b)
-	c.waitLog(t, `"dropped"`, "no body")
+	c.publish(t, c.agentJS(t), "empty", encode(t, &costv1.ReportRequest{}))
+	c.waitLog(t, `"dropped"`, "window_start")
 	if n := c.countLog(`"received"`); n != 0 {
 		t.Fatalf("received lines = %d, want 0", n)
 	}
@@ -287,7 +320,7 @@ func TestConsumeDropsOtherSubject(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	m := nats.NewMsg("cost.agent.v1.other.acme.c1")
-	m.Data = payload(t, "o1", "other")
+	m.Data = payload(t, 1)
 	m.Header.Set(jetstream.MsgIDHeader, "o1")
 	if _, err := c.js.PublishMsg(ctx, m); err != nil {
 		t.Fatalf("Publish: %v", err)
@@ -298,12 +331,12 @@ func TestConsumeDropsOtherSubject(t *testing.T) {
 func TestConsumeDedup(t *testing.T) {
 	c := startConsume(t)
 	js := c.agentJS(t)
-	c.publish(t, js, "same", payload(t, "m1", "hi"))
-	c.publish(t, js, "same", payload(t, "m1", "hi"))
-	c.publish(t, js, "last", payload(t, "m2", "end"))
-	c.waitLog(t, `"received"`, `"id"="m2"`)
-	if n := c.countLog(`"received"`, `"id"="m1"`); n != 1 {
-		t.Fatalf("received lines for m1 = %d, want 1", n)
+	c.publish(t, js, "same", payload(t, 1))
+	c.publish(t, js, "same", payload(t, 1))
+	c.publish(t, js, "last", payload(t, 2))
+	c.waitLog(t, `"received"`, `"id"="last"`)
+	if n := c.countLog(`"received"`, `"id"="same"`); n != 1 {
+		t.Fatalf("received lines for same = %d, want 1", n)
 	}
 }
 
@@ -314,7 +347,7 @@ func TestConsumeDropsForgedAck(t *testing.T) {
 	evil := c.connectTenant(t, "evil")
 	m := nats.NewMsg("cost.agent.v1.data.evil.c1")
 	m.Reply = "cost.agent.v1.data.acme.c1"
-	m.Data = payload(t, "e1", "evil")
+	m.Data = payload(t, 1)
 	m.Header.Set(jetstream.MsgIDHeader, "e1")
 	if err := evil.PublishMsg(m); err != nil {
 		t.Fatal(err)

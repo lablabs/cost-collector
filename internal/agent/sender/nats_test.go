@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
@@ -12,13 +13,16 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
 	"github.com/lablabs/cost-collector/internal/identity"
+	"github.com/lablabs/cost-collector/internal/report"
 )
 
 // startNATSCollector starts an embedded collector node with the dev callout, the ingest stream and a consumer.
@@ -108,9 +112,16 @@ func devToken(t *testing.T, tenantID string) string {
 	return tok
 }
 
-// example returns an example message with id.
-func example(id string) *costv1.ExampleMessage {
-	return &costv1.ExampleMessage{Id: id, Text: "hi", SentAt: timestamppb.Now()}
+// rep returns a valid report. A different n gives a different computed_at, so a different report ID.
+func rep(n int) *costv1.ReportRequest {
+	r := testReport()
+	r.ComputedAt = timestamppb.New(r.GetComputedAt().AsTime().Add(time.Duration(n) * time.Second))
+	return r
+}
+
+// idOf returns the log field of the ID of rep(n) for cluster c1.
+func idOf(n int) string {
+	return `"id"="` + report.ID("c1", rep(n)) + `"`
 }
 
 func TestNATSSenderPublishes(t *testing.T) {
@@ -124,13 +135,13 @@ func TestNATSSenderPublishes(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for _, id := range []string{"m1", "m1", "m2"} {
-		if err := s.Send(ctx, example(id)); err != nil {
-			t.Fatalf("Send %s: %v", id, err)
+	for _, n := range []int{1, 1, 2} {
+		if err := s.Send(ctx, mustChunk(t, rep(n))); err != nil {
+			t.Fatalf("Send %d: %v", n, err)
 		}
 	}
-	clogs.waitFor(t, `"id"="m2"`, 1)
-	want := `"received" "transport"="nats" "tenantID"="acme" "clusterID"="c1" "clusterName"="prod" "id"="m1"`
+	clogs.waitFor(t, idOf(2), 1)
+	want := `"received" "transport"="nats" "tenantID"="acme" "clusterID"="c1" "clusterName"="prod" ` + idOf(1)
 	if n := clogs.count(want); n != 1 {
 		t.Fatalf("lines with %s = %d, want 1 (dedup by Nats-Msg-Id): %v", want, n, clogs.lines)
 	}
@@ -162,7 +173,7 @@ func TestNATSSenderPublishesOverWebSocket(t *testing.T) {
 	defer func() { _ = s.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.Send(ctx, example("ws1")); err != nil {
+	if err := s.Send(ctx, mustChunk(t, rep(1))); err != nil {
 		t.Fatalf("Send over WebSocket: %v", err)
 	}
 	clogs.waitFor(t, `"received" "transport"="nats" "tenantID"="acme" "clusterID"="c1"`, 1)
@@ -177,10 +188,10 @@ func TestNATSSenderNoClusterNameHeader(t *testing.T) {
 	defer func() { _ = s.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.Send(ctx, example("m1")); err != nil {
+	if err := s.Send(ctx, mustChunk(t, rep(1))); err != nil {
 		t.Fatal(err)
 	}
-	clogs.waitFor(t, `"clusterName"="" "id"="m1"`, 1)
+	clogs.waitFor(t, `"clusterName"="" `+idOf(1), 1)
 }
 
 func TestNATSSenderValidatesConfig(t *testing.T) {
@@ -219,7 +230,7 @@ func TestNATSSenderDownCollector(t *testing.T) {
 		t.Fatalf("NewNATSSender: %v", err)
 	}
 	start := time.Now()
-	if err := s.Send(context.Background(), example("m1")); err == nil || !strings.Contains(err.Error(), "not connected") {
+	if err := s.Send(context.Background(), mustChunk(t, rep(1))); err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("Send without a server = %v, want a not connected error", err)
 	}
 	if d := time.Since(start); d > time.Second {
@@ -249,14 +260,14 @@ func TestNATSSenderLostCollector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Send(context.Background(), example("m1")); err != nil {
+	if err := s.Send(context.Background(), mustChunk(t, rep(1))); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	e.Shutdown()
 	slogs.waitFor(t, "disconnected from NATS", 1)
 
 	start := time.Now()
-	if err := s.Send(context.Background(), example("m2")); err == nil || !strings.Contains(err.Error(), "not connected") {
+	if err := s.Send(context.Background(), mustChunk(t, rep(2))); err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("Send without a server = %v, want a not connected error", err)
 	}
 	if d := time.Since(start); d > time.Second {
@@ -315,7 +326,7 @@ func TestNATSSenderPublishTimeout(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	start := time.Now()
-	if err := s.Send(context.Background(), example("m1")); !errors.Is(err, context.DeadlineExceeded) {
+	if err := s.Send(context.Background(), mustChunk(t, rep(1))); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Send = %v, want DeadlineExceeded from the publish timeout", err)
 	}
 	if d := time.Since(start); d < 150*time.Millisecond || d > 2*time.Second {
@@ -324,7 +335,7 @@ func TestNATSSenderPublishTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	start = time.Now()
-	if err := s.Send(ctx, example("m2")); !errors.Is(err, context.DeadlineExceeded) {
+	if err := s.Send(ctx, mustChunk(t, rep(2))); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Send with a ctx deadline = %v, want DeadlineExceeded", err)
 	}
 	if d := time.Since(start); d > 150*time.Millisecond {
@@ -351,7 +362,7 @@ func TestNATSSenderKeepsRetryingAfterAuthErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = bad.Close() }()
-	if err := bad.Send(context.Background(), example("b1")); err == nil {
+	if err := bad.Send(context.Background(), mustChunk(t, rep(3))); err == nil {
 		t.Fatal("Send with a bad token: want error")
 	}
 	blogs.waitFor(t, "Authorization Violation", 4)
@@ -362,7 +373,7 @@ func TestNATSSenderKeepsRetryingAfterAuthErrors(t *testing.T) {
 	if closed {
 		t.Fatalf("connection closed after auth errors, want reconnecting: %v", blogs.lines)
 	}
-	if err := bad.Send(context.Background(), example("b2")); err == nil || !strings.Contains(err.Error(), "not connected") {
+	if err := bad.Send(context.Background(), mustChunk(t, rep(4))); err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("Send while reconnecting = %v, want a not connected error", err)
 	}
 	if blogs.count("closed for good") != 0 {
@@ -376,10 +387,10 @@ func TestNATSSenderKeepsRetryingAfterAuthErrors(t *testing.T) {
 	defer func() { _ = good.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := good.Send(ctx, example("g1")); err != nil {
+	if err := good.Send(ctx, mustChunk(t, rep(7))); err != nil {
 		t.Fatalf("Send with a valid token: %v", err)
 	}
-	clogs.waitFor(t, `"id"="g1"`, 1)
+	clogs.waitFor(t, idOf(7), 1)
 }
 
 // TestNATSSenderLogsUnexpectedClose checks the error log when the connection closes without Close.
@@ -391,7 +402,7 @@ func TestNATSSenderLogsUnexpectedClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if err := s.Send(context.Background(), example("m1")); err != nil {
+	if err := s.Send(context.Background(), mustChunk(t, rep(1))); err != nil {
 		t.Fatal(err)
 	}
 	ns := s.(*natsSender)
@@ -399,7 +410,7 @@ func TestNATSSenderLogsUnexpectedClose(t *testing.T) {
 	ns.nc.Close()
 	ns.mu.Unlock()
 	slogs.waitFor(t, "closed for good", 1)
-	if err := s.Send(context.Background(), example("m2")); err == nil || !strings.Contains(err.Error(), "closed") {
+	if err := s.Send(context.Background(), mustChunk(t, rep(2))); err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Fatalf("Send after close = %v, want a closed error", err)
 	}
 }
@@ -419,7 +430,7 @@ func TestNATSSenderConnectsLazily(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatalf("Close without a connection: %v", err)
 	}
-	if err := s.Send(context.Background(), example("m1")); err == nil || !strings.Contains(err.Error(), "closed") {
+	if err := s.Send(context.Background(), mustChunk(t, rep(1))); err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Fatalf("Send after Close = %v, want a closed error", err)
 	}
 }
@@ -440,5 +451,89 @@ func TestRedactURL(t *testing.T) {
 		if got := RedactURL(in); got != want {
 			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestNATSSendReportMsgID checks the Nats-Msg-Id header and the payload of a published report.
+func TestNATSSendReportMsgID(t *testing.T) {
+	e, _ := startNATSCollector(t)
+	nc, err := e.ConnectCollector()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	sub, err := nc.SubscribeSync(NATSSubjectPrefix + "acme.c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewNATSSender(NATSConfig{URL: e.ClientURL(), Token: devToken(t, "acme"), TenantID: "acme", ClusterID: "c1"}, logr.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	r := rep(5)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Send(ctx, mustChunk(t, r)); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	m, err := sub.NextMsg(5 * time.Second)
+	if err != nil {
+		t.Fatalf("NextMsg: %v", err)
+	}
+	if got, want := m.Header.Get(jetstream.MsgIDHeader), report.ID("c1", r); got != want {
+		t.Errorf("Nats-Msg-Id = %q, want %q", got, want)
+	}
+	got := &costv1.ReportRequest{}
+	if err := proto.Unmarshal(m.Data, got); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if !proto.Equal(got, r) {
+		t.Errorf("payload = %v, want %v", got, r)
+	}
+}
+
+func TestNATSSendMaxPayloadIsPermanent(t *testing.T) {
+	e, _ := startNATSCollector(t)
+	s, err := NewNATSSender(NATSConfig{URL: e.ClientURL(), Token: devToken(t, "acme"), TenantID: "acme", ClusterID: "c1"}, logr.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// Connect first, so the client knows the max payload of the server.
+	if err := s.Send(ctx, mustChunk(t, rep(1))); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	big := mustChunk(t, rep(2))
+	big.Data = make([]byte, 2<<20)
+	err = s.Send(ctx, big)
+	if !errors.Is(err, nats.ErrMaxPayload) || !IsPermanent(err) {
+		t.Fatalf("Send = %v, want a permanent max payload error", err)
+	}
+}
+
+func TestNATSPermanentError(t *testing.T) {
+	tests := []struct {
+		err       error
+		permanent bool
+	}{
+		{nats.ErrMaxPayload, true},
+		{fmt.Errorf("publish: %w", nats.ErrMaxPayload), true},
+		{nats.ErrTimeout, false},
+		{context.DeadlineExceeded, false},
+		{nil, false},
+	}
+	for _, tc := range tests {
+		if got := IsPermanent(natsError(tc.err)); got != tc.permanent {
+			t.Errorf("IsPermanent(natsError(%v)) = %v, want %v", tc.err, got, tc.permanent)
+		}
+	}
+	if natsError(nil) != nil {
+		t.Error("natsError(nil) is not nil")
 	}
 }

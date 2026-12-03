@@ -15,9 +15,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"google.golang.org/protobuf/proto"
 
-	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
@@ -28,6 +26,7 @@ const (
 	NATSHeaderClusterName = "Cost-Cluster-Name"
 
 	defaultPublishTimeout   = 10 * time.Second
+	defaultCloseTimeout     = 5 * time.Second
 	defaultReconnectWait    = 2 * time.Second
 	defaultMaxReconnectWait = 30 * time.Second
 )
@@ -59,7 +58,7 @@ type NATSConfig struct {
 	MaxReconnectWait time.Duration
 }
 
-// natsSender publishes messages to JetStream on one NATS connection that it opens on the first Send.
+// natsSender publishes reports to JetStream on one NATS connection that it opens on the first Send.
 type natsSender struct {
 	cfg     NATSConfig
 	subject string
@@ -206,13 +205,9 @@ func (n *natsSender) conn() (*nats.Conn, jetstream.JetStream, error) {
 	return n.nc, n.js, nil
 }
 
-// Send publishes m to JetStream and waits for the ack. The message ID is the JetStream dedup ID.
+// Send publishes the chunk data to JetStream and waits for the ack. The report ID is the JetStream dedup ID.
 // Without a ctx deadline, the publish timeout limits the call.
-func (n *natsSender) Send(ctx context.Context, m *costv1.ExampleMessage) error {
-	data, err := proto.Marshal(&costv1.SendRequest{Body: &costv1.SendRequest_Example{Example: m}})
-	if err != nil {
-		return fmt.Errorf("encode message: %w", err)
-	}
+func (n *natsSender) Send(ctx context.Context, c Chunk) error {
 	n.mu.Lock()
 	nc, js, err := n.conn()
 	n.mu.Unlock()
@@ -228,14 +223,22 @@ func (n *natsSender) Send(ctx context.Context, m *costv1.ExampleMessage) error {
 		defer cancel()
 	}
 	msg := nats.NewMsg(n.subject)
-	msg.Data = data
+	msg.Data = c.Data
 	if n.cfg.ClusterName != "" {
 		msg.Header.Set(NATSHeaderClusterName, n.cfg.ClusterName)
 	}
-	if _, err := js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.GetId())); err != nil {
-		return fmt.Errorf("publish to %s: %w", n.subject, err)
+	if _, err := js.PublishMsg(ctx, msg, jetstream.WithMsgID(c.ID(n.cfg.ClusterID))); err != nil {
+		return natsError(fmt.Errorf("publish to %s: %w", n.subject, err))
 	}
 	return nil
+}
+
+// natsError marks err as permanent when a resend cannot work: the chunk is larger than the max payload.
+func natsError(err error) error {
+	if errors.Is(err, nats.ErrMaxPayload) {
+		return permanent(err)
+	}
+	return err
 }
 
 // checkConn returns an error when a publish with headers cannot work on nc now.

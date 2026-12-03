@@ -20,7 +20,7 @@ Do not use this setup for production data.
 
 ## Subject and headers
 
-The agent publishes each message to one subject:
+The agent publishes each report chunk to one subject:
 
 ```text
 cost.agent.v1.data.<tenant_id>.<cluster_id>
@@ -32,14 +32,20 @@ cost.agent.v1.data.<tenant_id>.<cluster_id>
 
 | Header | Required | Meaning |
 |---|---|---|
-| `Nats-Msg-Id` | Yes | Message ID. JetStream drops a second message with the same ID in the duplicate window. |
+| `Nats-Msg-Id` | Yes | Report ID. JetStream drops a second message with the same ID in the duplicate window. |
 | `Cost-Cluster-Name` | No | Display name of the cluster. |
 
-The payload is one protobuf `cost.v1.SendRequest`.
+The payload is one protobuf `cost.v1.ReportRequest`, with no wrapper.
+
+The report ID is `<cluster_id>-<window_start unix seconds>-<computed_at unix nanoseconds>-<chunk_index>`.
+All clusters share the stream, and the duplicate check works per stream. So the ID has the cluster ID.
+
+The agent waits for the PubAck of JetStream. The PubAck is the ack. The agent then removes the chunk from its queue.
 
 The duplicate window is 2 minutes. The window applies to the full stream, not to one tenant.
-A publish that times out can still be stored later. A sender that sends the message again with the same `Nats-Msg-Id` causes no copy: JetStream drops it.
-The example sender of this step does not send again. It logs the error and sends the next message.
+A publish that times out can still be stored later. The agent sends the chunk again with the same `Nats-Msg-Id`. This causes no copy inside the duplicate window: JetStream drops it.
+After an error, the agent keeps the chunk in its queue. It waits 1 s, doubled up to 5 min, and sends the chunk again.
+A chunk larger than the server max payload (`nats: maximum payload exceeded`) is a permanent error. The agent logs `dropped report chunk` and sends the next chunk.
 
 ## Stream and consumer
 
@@ -65,13 +71,13 @@ JetStream cannot change the retention of an existing stream. If the stream has a
 The consumer `collector` is durable, uses explicit ack and has the filter `cost.agent.v1.>`.
 Each collector pod reads with this consumer. JetStream gives each message to one pod.
 
-The consumer logs `received` and acknowledges each valid message.
+The consumer logs `received` and acknowledges each valid report.
 It logs `dropped` with a `reason` and terminates the message in these cases:
 
 - The message has no `Nats-Msg-Id` header.
 - The subject is not `cost.agent.v1.data.<tenant_id>.<cluster_id>`.
-- The payload is not a valid protobuf `SendRequest`.
-- The request has no body that this version knows.
+- The payload is not a valid protobuf `ReportRequest`.
+- The report is not valid (the same checks as the gRPC `Report` call).
 
 A terminated message is removed from the stream.
 
@@ -176,7 +182,7 @@ JetStream needs a quorum of `size/2 + 1` nodes (integer division).
 
 - Use 1, 3 or 5 nodes. An even number of nodes gives no extra fault tolerance.
 - The stream replicas must be 1, 3 or 5, and not larger than the node count. The chart default is 3 when `collector.replicaCount` is 3 or more, else 1.
-- Without quorum, the agent cannot publish. The agent logs the error, and the message is lost. The next message is sent at the next interval.
+- Without quorum, the agent cannot publish. The agent keeps the chunks in its queue and sends them again when the quorum is back. The queue holds 96 reports and 64 MiB. After that, the agent drops the oldest report.
 
 ### Rules for the nodes
 

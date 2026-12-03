@@ -36,18 +36,9 @@ func dial(t *testing.T, target string) *grpc.ClientConn {
 	return conn
 }
 
-func sendOne(ctx context.Context, conn *grpc.ClientConn) (*costv1.SendResponse, error) {
-	stream, err := costv1.NewIngestServiceClient(conn).Send(ctx)
-	if err != nil {
-		return nil, err
-	}
-	req := &costv1.SendRequest{Body: &costv1.SendRequest_Example{Example: &costv1.ExampleMessage{Id: "1", Text: "x"}}}
-	if err := stream.Send(req); err != nil {
-		// The real status comes from CloseAndRecv.
-		_, rerr := stream.CloseAndRecv()
-		return nil, rerr
-	}
-	return stream.CloseAndRecv()
+func reportOne(ctx context.Context, conn *grpc.ClientConn) error {
+	_, err := costv1.NewIngestServiceClient(conn).Report(ctx, validReport())
+	return err
 }
 
 // staleSocket leaves a socket file at path with no process that listens on it.
@@ -131,12 +122,8 @@ func TestServeUnixSocket(t *testing.T) {
 	}
 
 	mctx := metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1")
-	resp, err := sendOne(mctx, conn)
-	if err != nil {
+	if err := reportOne(mctx, conn); err != nil {
 		t.Fatal(err)
-	}
-	if resp.Received != 1 {
-		t.Fatalf("Received = %d", resp.Received)
 	}
 	fi, err := os.Stat(sock)
 	if err != nil {
@@ -175,15 +162,14 @@ func TestServeTCPNeedsToken(t *testing.T) {
 
 	conn := dial(t, l.Addr().String())
 	mctx := metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1")
-	if _, err := sendOne(mctx, conn); status.Code(err) != codes.Unauthenticated {
+	if err := reportOne(mctx, conn); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("code = %v, want Unauthenticated (%v)", status.Code(err), err)
 	}
 
 	tok, _ := identity.NewDevToken("acme", time.Now().Add(time.Hour))
 	mctx = metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1", "authorization", "Bearer "+tok)
-	resp, err := sendOne(mctx, conn)
-	if err != nil || resp.Received != 1 {
-		t.Fatalf("resp=%v err=%v", resp, err)
+	if err := reportOne(mctx, conn); err != nil {
+		t.Fatal(err)
 	}
 
 	cancel()
@@ -211,13 +197,12 @@ func TestServeListenersStopsWithOpenStream(t *testing.T) {
 	}()
 
 	conn := dial(t, l.Addr().String())
-	sctx := metadata.AppendToOutgoingContext(context.Background(), MDClusterID, "c1")
-	stream, err := costv1.NewIngestServiceClient(conn).Send(sctx)
+	// A health watch is a stream that stays open.
+	w, err := grpc_health_v1.NewHealthClient(conn).Watch(context.Background(), &grpc_health_v1.HealthCheckRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := &costv1.SendRequest{Body: &costv1.SendRequest_Example{Example: &costv1.ExampleMessage{Id: "1"}}}
-	if err := stream.Send(req); err != nil {
+	if _, err := w.Recv(); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
@@ -285,41 +270,6 @@ func TestHealthAndReflectionStayOpen(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestServerSendsHeadersFirst(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec, err := ParseListenSpec("tcp://" + l.Addr().String() + "?auth=none")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, nil, time.Second) }()
-	defer func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	}()
-
-	conn := dial(t, l.Addr().String())
-	cctx, ccancel := context.WithTimeout(ctx, 5*time.Second)
-	defer ccancel()
-	cctx = metadata.AppendToOutgoingContext(cctx, MDClusterID, "c1")
-	stream, err := costv1.NewIngestServiceClient(conn).Send(cctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The client has sent no message. The headers must still arrive.
-	md, err := stream.Header()
-	if err != nil || md == nil {
-		t.Fatalf("Header() = %v, %v; want headers before any message", md, err)
-	}
-	_, _ = stream.CloseAndRecv()
 }
 
 func TestServeListenersWarnsOnTCPWithoutAuth(t *testing.T) {

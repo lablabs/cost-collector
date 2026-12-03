@@ -9,11 +9,13 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	"github.com/lablabs/cost-collector/internal/agent/controller"
+	"github.com/lablabs/cost-collector/internal/agent/ledger"
 	"github.com/lablabs/cost-collector/internal/agent/sender"
 	"github.com/lablabs/cost-collector/internal/cliutil"
 	"github.com/lablabs/cost-collector/internal/identity"
@@ -27,8 +29,9 @@ const EnvPrefix = "COST_AGENT"
 func NewRootCommand() *cobra.Command {
 	o := NewOptions()
 	root := cliutil.NewRoot("cost-agent", "Watch cost-relevant Kubernetes objects",
-		"cost-agent runs in a customer cluster. It watches Pods and Nodes, and logs a\n"+
-			"record when a cost-relevant field changes.\n\n"+
+		"cost-agent runs in a customer cluster. It watches Pods, Nodes and Namespaces, and logs a\n"+
+			"record when a cost-relevant field changes. When --transport is not none, the leader\n"+
+			"sends a report to the collector at each window end (--report-window).\n\n"+
 			cliutil.EnvUsage(EnvPrefix, "zap-log-level"),
 		EnvPrefix)
 	root.Args = cobra.NoArgs
@@ -45,6 +48,7 @@ func NewRootCommand() *cobra.Command {
 }
 
 // run starts the controller manager with the Pod and Node reconcilers and blocks until ctx is done.
+// With a transport, it also adds the ledger, the Namespace reconciler and the Reporter.
 func run(ctx context.Context, o *Options) error {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&o.Zap)))
 	log := ctrl.Log.WithName("setup")
@@ -59,11 +63,21 @@ func run(ctx context.Context, o *Options) error {
 		return fmt.Errorf("create manager: %w", err)
 	}
 	recordLog := ctrl.Log.WithName("records")
-	if err := controller.NewPodReconciler(mgr.GetClient(), recordLog).SetupWithManager(mgr); err != nil {
+	// Without a transport, nothing reads or prunes the ledger, so the reconcilers get no ledger.
+	var l *ledger.Ledger
+	if o.Transport != "none" {
+		l = ledger.New()
+	}
+	if err := controller.NewPodReconciler(mgr.GetClient(), l, recordLog).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up pod reconciler: %w", err)
 	}
-	if err := controller.NewNodeReconciler(mgr.GetClient(), recordLog).SetupWithManager(mgr); err != nil {
+	if err := controller.NewNodeReconciler(mgr.GetClient(), l, recordLog).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up node reconciler: %w", err)
+	}
+	if l != nil {
+		if err := controller.NewNamespaceReconciler(mgr.GetClient(), l).SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("set up namespace reconciler: %w", err)
+		}
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		return fmt.Errorf("add health check: %w", err)
@@ -71,16 +85,16 @@ func run(ctx context.Context, o *Options) error {
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		return fmt.Errorf("add ready check: %w", err)
 	}
-	if o.Transport != "none" {
-		if err := addSender(ctx, mgr, o, log); err != nil {
+	if l != nil {
+		if err := addReporter(ctx, mgr, l, o, log); err != nil {
 			return err
 		}
 	}
 	return mgr.Start(ctx)
 }
 
-// addSender builds the sender of o.Transport and adds the example runnable to mgr.
-func addSender(ctx context.Context, mgr ctrl.Manager, o *Options, log logr.Logger) error {
+// addReporter builds the sender of o.Transport and adds the Reporter to mgr.
+func addReporter(ctx context.Context, mgr ctrl.Manager, l *ledger.Ledger, o *Options, log logr.Logger) error {
 	// The API reader is a direct client. It works before the cache starts.
 	id, token, err := loadIdentity(ctx, mgr.GetAPIReader(), o)
 	if err != nil {
@@ -90,11 +104,19 @@ func addSender(ctx context.Context, mgr ctrl.Manager, o *Options, log logr.Logge
 	if err != nil {
 		return fmt.Errorf("create sender: %w", err)
 	}
-	if err := mgr.Add(sender.NewExampleRunnable(s, o.SendInterval, ctrl.Log.WithName("sender"))); err != nil {
-		return fmt.Errorf("add sender: %w", err)
+	r := sender.NewReporter(l, controller.SeedLedger(mgr.GetClient()), s, sender.ReporterConfig{
+		Window:          o.ReportWindow,
+		BackfillWindows: o.ReportBackfillWindows,
+		Session:         string(uuid.NewUUID()),
+		AgentVersion:    version.String(),
+	}, ctrl.Log.WithName("reporter"))
+	if err := mgr.Add(r); err != nil {
+		_ = s.Close()
+		return fmt.Errorf("add reporter: %w", err)
 	}
-	log.Info("sender started", "transport", o.Transport, "endpoint", endpoint,
-		"tenantID", id.TenantID, "clusterID", id.ClusterID)
+	log.Info("reporter added", "transport", o.Transport, "endpoint", endpoint,
+		"tenantID", id.TenantID, "clusterID", id.ClusterID,
+		"window", o.ReportWindow, "backfillWindows", o.ReportBackfillWindows)
 	return nil
 }
 
@@ -126,6 +148,6 @@ func newSender(o *Options, id identity.Identity, token string, log logr.Logger) 
 		Token:       token,
 		ClusterID:   id.ClusterID,
 		ClusterName: id.ClusterName,
-	}, slog)
+	})
 	return s, o.CollectorEndpoint, err
 }

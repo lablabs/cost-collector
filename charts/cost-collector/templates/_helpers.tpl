@@ -49,11 +49,16 @@ app.kubernetes.io/instance: {{ .ctx.Release.Name }}
 app.kubernetes.io/component: {{ .component }}
 {{- end }}
 
+{{/*
+Image reference of one component. Call it with (dict "root" $ "image" .Values.<component>.image).
+The component fullNameOverride wins. Else the shared registry and tag apply to the component repository.
+*/}}
 {{- define "cost-collector.image" -}}
-{{- if .Values.image.fullNameOverride }}
-{{- .Values.image.fullNameOverride }}
+{{- $root := .root -}}
+{{- if .image.fullNameOverride }}
+{{- .image.fullNameOverride }}
 {{- else }}
-{{- printf "%s/%s:%s" .Values.image.registry .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) }}
+{{- printf "%s/%s:%s" $root.Values.image.registry .image.repository ($root.Values.image.tag | default $root.Chart.AppVersion) }}
 {{- end }}
 {{- end }}
 
@@ -78,6 +83,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 */}}
 {{- define "cost-collector.mode" -}}
 {{- $mode := .Values.mode -}}
+{{- if or .Values.image.repository .Values.image.fullNameOverride }}
+{{- fail "image.repository and image.fullNameOverride are removed: the agent and the collector have separate images. Use agent.image and collector.image." }}
+{{- end }}
 {{- if eq $mode "remote-nats" }}
 {{- if .Values.collector.enabled }}
 {{- if lt (int .Values.collector.replicaCount) 1 }}
@@ -222,7 +230,7 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- define "cost-collector.agent.container" -}}
 {{- $mode := include "cost-collector.mode" . -}}
 - name: cost-agent
-  image: {{ include "cost-collector.image" . | quote }}
+  image: {{ include "cost-collector.image" (dict "root" . "image" .Values.agent.image) | quote }}
   imagePullPolicy: {{ .Values.image.pullPolicy }}
   command: ["/cost-agent"]
   args:
@@ -251,7 +259,8 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     - "--collector-ca-file={{ include "cost-collector.agent.secretDir" . }}/ca.crt"
     {{- end }}
     {{- end }}
-    - "--send-interval={{ .Values.agent.transport.sendInterval }}"
+    - "--report-window={{ .Values.agent.report.window }}"
+    - "--report-backfill-windows={{ .Values.agent.report.backfillWindows }}"
     {{- with .Values.agent.clusterName }}
     - "--cluster-name={{ . }}"
     {{- end }}
@@ -302,7 +311,7 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- define "cost-collector.collector.container" -}}
 {{- $mode := include "cost-collector.mode" . -}}
 - name: cost-collector
-  image: {{ include "cost-collector.image" . | quote }}
+  image: {{ include "cost-collector.image" (dict "root" . "image" .Values.collector.image) | quote }}
   imagePullPolicy: {{ .Values.image.pullPolicy }}
   command: ["/cost-collector"]
   args:

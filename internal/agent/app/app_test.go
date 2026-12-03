@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // execute runs the root command with args and returns its output and error.
@@ -76,8 +77,8 @@ func TestVersionSubcommand(t *testing.T) {
 }
 
 func TestManagerOptionsUsesCacheTransforms(t *testing.T) {
-	if n := len(NewOptions().ManagerOptions().Cache.ByObject); n != 2 {
-		t.Fatalf("Cache.ByObject has %d entries, want 2", n)
+	if n := len(NewOptions().ManagerOptions().Cache.ByObject); n != 3 {
+		t.Fatalf("Cache.ByObject has %d entries, want 3", n)
 	}
 }
 
@@ -95,7 +96,6 @@ func TestValidateTransport(t *testing.T) {
 		{"ca file without tls", func(o *Options) {
 			o.Transport, o.CollectorEndpoint, o.CollectorCAFile = "grpc", "dns:///x:443", "/ca"
 		}, "--collector-ca-file"},
-		{"zero send interval", func(o *Options) { o.SendInterval = 0 }, "--send-interval"},
 		{"unknown transport", func(o *Options) { o.Transport = "kafka" }, "--transport"},
 		{"grpc with nats url", func(o *Options) {
 			o.Transport, o.CollectorEndpoint, o.NATSURL = "grpc", "dns:///x:443", "nats://n:4222"
@@ -180,5 +180,98 @@ func TestValidateNATSURLHidesSecrets(t *testing.T) {
 		if strings.Contains(err.Error(), "secret") {
 			t.Errorf("Validate(%q) = %v, want no secret in the error", u, err)
 		}
+	}
+}
+
+func TestValidateReportWindow(t *testing.T) {
+	tests := []struct {
+		window  time.Duration
+		wantErr bool
+	}{
+		{15 * time.Minute, false},
+		{10 * time.Second, false},
+		{0, true},
+		{500 * time.Millisecond, true},
+		{1500 * time.Millisecond, true},
+		{7 * time.Minute, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.window.String(), func(t *testing.T) {
+			o := NewOptions()
+			o.ReportWindow = tt.window
+			err := o.Validate()
+			if !tt.wantErr {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "--report-window") {
+				t.Fatalf("Validate() = %v, want error that contains --report-window", err)
+			}
+		})
+	}
+}
+
+func TestValidateReportBackfillWindows(t *testing.T) {
+	tests := []struct {
+		n       int
+		wantErr bool
+	}{
+		{0, false},
+		{8, false},
+		{-1, true},
+		{9, true},
+	}
+	for _, tt := range tests {
+		o := NewOptions()
+		o.ReportBackfillWindows = tt.n
+		err := o.Validate()
+		if !tt.wantErr {
+			if err != nil {
+				t.Errorf("n=%d: Validate() = %v, want nil", tt.n, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "--report-backfill-windows") {
+			t.Errorf("n=%d: Validate() = %v, want error that contains --report-backfill-windows", tt.n, err)
+		}
+	}
+}
+
+func TestReportDefaults(t *testing.T) {
+	o := NewOptions()
+	if o.ReportWindow != 15*time.Minute || o.ReportBackfillWindows != 1 {
+		t.Fatalf("defaults = %s, %d, want 15m0s, 1", o.ReportWindow, o.ReportBackfillWindows)
+	}
+}
+
+func TestSendIntervalFlagRemoved(t *testing.T) {
+	_, err := execute(t, "--send-interval=1s")
+	if err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("error = %v, want unknown flag", err)
+	}
+}
+
+func TestManagerOptionsReleaseOnCancel(t *testing.T) {
+	if !NewOptions().ManagerOptions().LeaderElectionReleaseOnCancel {
+		t.Fatal("LeaderElectionReleaseOnCancel = false, want true")
+	}
+}
+
+func TestReportWindowEnv(t *testing.T) {
+	t.Setenv("COST_AGENT_REPORT_WINDOW", "30m")
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"--health-probe-bind-address="})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	_ = cmd.ExecuteContext(context.Background())
+	got, err := cmd.Flags().GetDuration("report-window")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 30*time.Minute {
+		t.Fatalf("report-window = %s, want 30m0s", got)
 	}
 }

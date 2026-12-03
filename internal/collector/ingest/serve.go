@@ -119,10 +119,12 @@ func ServeListeners(ctx context.Context, log logr.Logger, ls []Listener, v ident
 	servers := make([]*grpc.Server, len(ls))
 	errc := make(chan error, len(ls))
 	for i, l := range ls {
-		gs := grpc.NewServer(grpc.ChainStreamInterceptor(
-			listenerInterceptor(l.Spec.Raw),
-			logRejections(log, l.Spec.Raw, StreamAuthInterceptor(l.Spec.Auth, v)),
-		))
+		gs := grpc.NewServer(
+			grpc.ChainUnaryInterceptor(
+				listenerUnaryInterceptor(l.Spec.Raw),
+				logUnaryRejections(log, l.Spec.Raw, UnaryAuthInterceptor(l.Spec.Auth, v)),
+			),
+		)
 		costv1.RegisterIngestServiceServer(gs, NewServer(log))
 		hs := health.NewServer()
 		hs.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
@@ -181,17 +183,17 @@ func stopServer(gs *grpc.Server, timeout time.Duration) {
 	}
 }
 
-// logRejections wraps an auth interceptor and logs each call it rejects, without the token.
-func logRejections(log logr.Logger, listener string, inner grpc.StreamServerInterceptor) grpc.StreamServerInterceptor {
-	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, h grpc.StreamHandler) error {
+// logUnaryRejections wraps a unary auth interceptor and logs each call it rejects, without the token.
+func logUnaryRejections(log logr.Logger, listener string, inner grpc.UnaryServerInterceptor) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
 		called := false
-		err := inner(srv, ss, info, func(srv any, ss grpc.ServerStream) error {
+		resp, err := inner(ctx, req, info, func(ctx context.Context, req any) (any, error) {
 			called = true
-			return h(srv, ss)
+			return h(ctx, req)
 		})
 		if !called && err != nil {
 			log.V(1).Info("rejected call", "listener", listener, "method", info.FullMethod, "reason", status.Convert(err).Message())
 		}
-		return err
+		return resp, err
 	}
 }

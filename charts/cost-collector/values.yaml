@@ -31,12 +31,13 @@ fullnameOverride: ""
 # Labels added to all objects of the chart, including Pods.
 labels: {}
 
+# Shared settings of the two images. The agent and the collector each have
+# their own image (agent.image, collector.image).
 image:
-  # Full image reference. When set, it replaces registry/repository/tag.
-  fullNameOverride: ""
+  # Registry of both images. The release workflow pushes to ghcr.io.
+  # The files in deploy/ override it with an ECR registry.
   registry: ghcr.io
-  repository: lablabs/cost-collector
-  # Defaults to the chart appVersion.
+  # Tag of both images. Defaults to the chart appVersion.
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -44,6 +45,13 @@ imagePullSecrets: []
 
 agent:
   enabled: true
+
+  # The cost-agent image. It holds only /cost-agent.
+  image:
+    # Repository in image.registry.
+    repository: lablabs/cost-agent
+    # Full image reference. When set, it replaces image.registry, repository and image.tag.
+    fullNameOverride: ""
   leaderElection: true
   # Number of agent pods (remote-grpc and remote-nats). local-grpc always runs 1 replica.
   replicaCount: 1
@@ -80,8 +88,13 @@ agent:
     caSecret:
       name: ""
       key: ca.crt
-    # Time between two sends of the example messages.
-    sendInterval: 30s
+
+  # Windowed reports that the agent sends to the collector.
+  report:
+    # Length of one report window. At least 1s, whole seconds, and it must divide one hour exactly. Production: 5m, 10m, 15m, 30m or 60m.
+    window: 15m
+    # Number of complete windows before the start that the agent reports from the live objects, 0 to 8.
+    backfillWindows: 1
 
   # JWT for the collector (remote-grpc and remote-nats). It holds the claim tenant_id.
   token:
@@ -130,6 +143,13 @@ agent:
 
 collector:
   enabled: true
+
+  # The cost-collector image. It holds only /cost-collector.
+  image:
+    # Repository in image.registry.
+    repository: lablabs/cost-collector
+    # Full image reference. When set, it replaces image.registry, repository and image.tag.
+    fullNameOverride: ""
   # Number of collector pods (remote-grpc and remote-nats). local-grpc always
   # runs 1 replica. In remote-nats each pod is one NATS node. Use an odd number
   # (1, 3 or 5): an even number gives no extra fault tolerance.

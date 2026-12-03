@@ -20,6 +20,13 @@ import (
 	"github.com/lablabs/cost-collector/internal/agent/controller"
 )
 
+const (
+	// minReportWindow is the shortest allowed --report-window.
+	minReportWindow = time.Second
+	// maxBackfillWindows is the largest allowed --report-backfill-windows.
+	maxBackfillWindows = 8
+)
+
 // scheme holds the API types that the agent reads.
 var scheme = runtime.NewScheme()
 
@@ -48,8 +55,10 @@ type Options struct {
 	CollectorTokenFile string
 	// ClusterName is a display name for the cluster.
 	ClusterName string
-	// SendInterval is the time between two sends to the collector.
-	SendInterval time.Duration
+	// ReportWindow is the length of one report window. It divides one hour exactly.
+	ReportWindow time.Duration
+	// ReportBackfillWindows is the number of complete windows that the agent reports at start.
+	ReportBackfillWindows int
 	// Zap holds the controller-runtime log settings (--zap-* flags).
 	Zap zap.Options
 }
@@ -57,12 +66,13 @@ type Options struct {
 // NewOptions returns Options with the default values.
 func NewOptions() *Options {
 	return &Options{
-		MetricsAddr:      "0",
-		ProbeAddr:        ":8081",
-		LeaderElect:      true,
-		LeaderElectionID: "cost-agent.lablabs.io",
-		Transport:        "none",
-		SendInterval:     30 * time.Second,
+		MetricsAddr:           "0",
+		ProbeAddr:             ":8081",
+		LeaderElect:           true,
+		LeaderElectionID:      "cost-agent.lablabs.io",
+		Transport:             "none",
+		ReportWindow:          15 * time.Minute,
+		ReportBackfillWindows: 1,
 	}
 }
 
@@ -80,7 +90,8 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.CollectorCAFile, "collector-ca-file", o.CollectorCAFile, "Path of a CA bundle that verifies the collector certificate. Requires --collector-tls, or a wss:// --nats-url.")
 	fs.StringVar(&o.CollectorTokenFile, "collector-token-file", o.CollectorTokenFile, "Path of the file that holds the JWT for the collector. Required for --transport=nats.")
 	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster. The cluster ID comes from the kube-system namespace UID.")
-	fs.DurationVar(&o.SendInterval, "send-interval", o.SendInterval, "Time between two sends to the collector. For now the agent sends example messages.")
+	fs.DurationVar(&o.ReportWindow, "report-window", o.ReportWindow, "Length of one report window. At least 1s, and it must divide one hour exactly, for example 5m, 15m or 60m. The agent sends a report at each window end.")
+	fs.IntVar(&o.ReportBackfillWindows, "report-backfill-windows", o.ReportBackfillWindows, "Number of complete windows before the start that the agent reports from the live objects, 0 to 8.")
 
 	// controller-runtime binds its flags to a stdlib FlagSet. Copy them into pflag.
 	// Use a new FlagSet, not flag.CommandLine: in tests that one also holds the -test.* flags.
@@ -122,8 +133,12 @@ func (o *Options) Validate() error {
 	if o.Transport != "nats" && o.CollectorCAFile != "" && !o.CollectorTLS {
 		errs = append(errs, errors.New("--collector-ca-file requires --collector-tls"))
 	}
-	if o.SendInterval <= 0 {
-		errs = append(errs, errors.New("--send-interval must be positive"))
+	// Windows align to the hour, so a window is whole seconds and 3600 s % window = 0.
+	if o.ReportWindow < minReportWindow || o.ReportWindow%time.Second != 0 || time.Hour%o.ReportWindow != 0 {
+		errs = append(errs, fmt.Errorf("--report-window must be whole seconds, at least %s, and divide one hour exactly, got %s", minReportWindow, o.ReportWindow))
+	}
+	if o.ReportBackfillWindows < 0 || o.ReportBackfillWindows > maxBackfillWindows {
+		errs = append(errs, fmt.Errorf("--report-backfill-windows must be 0 to %d, got %d", maxBackfillWindows, o.ReportBackfillWindows))
 	}
 	return errors.Join(errs...)
 }
@@ -191,6 +206,8 @@ func (o *Options) ManagerOptions() ctrl.Options {
 		LeaderElection:          o.LeaderElect,
 		LeaderElectionID:        o.LeaderElectionID,
 		LeaderElectionNamespace: o.LeaderElectionNS,
-		Cache:                   controller.CacheOptions(),
+		// Release the Lease at shutdown, so the next leader starts at once.
+		LeaderElectionReleaseOnCancel: true,
+		Cache:                         controller.CacheOptions(),
 	}
 }

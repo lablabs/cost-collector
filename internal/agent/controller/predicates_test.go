@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -100,7 +101,7 @@ func TestNodeTrigger(t *testing.T) {
 		{"images only", mod(func(n *corev1.Node) {
 			n.Status.Images = []corev1.ContainerImage{{Names: []string{"a"}}}
 		}), false},
-		{"N4 labels only", mod(func(n *corev1.Node) { n.Labels = map[string]string{"a": "b"} }), false},
+		{"labels (ledger entry)", mod(func(n *corev1.Node) { n.Labels = map[string]string{"a": "b"} }), true},
 		{"N4 taints only", mod(func(n *corev1.Node) {
 			n.Spec.Taints = []corev1.Taint{{Key: "k", Effect: corev1.TaintEffectNoSchedule}}
 		}), false},
@@ -129,5 +130,59 @@ func TestTriggerDeleteStateUnknown(t *testing.T) {
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n"}}
 	if !nodeTrigger().Delete(event.DeleteEvent{Object: node, DeleteStateUnknown: true}) {
 		t.Error("node delete with unknown state: want true")
+	}
+}
+
+func TestPodTriggerLabelChange(t *testing.T) {
+	base := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns", Labels: map[string]string{"a": "1"}}}
+	pred := podTrigger()
+
+	labels := base.DeepCopy()
+	labels.Labels["a"] = "2"
+	if !pred.Update(updateEvent(base, labels)) {
+		t.Error("label change: want true")
+	}
+	annot := base.DeepCopy()
+	annot.Annotations = map[string]string{"x": "y"}
+	if pred.Update(updateEvent(base, annot)) {
+		t.Error("annotation change: want false")
+	}
+}
+
+func TestPodTriggerRequestChange(t *testing.T) {
+	mk := func(cpu string) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{
+				Name: "c",
+				Resources: corev1.ResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(cpu)},
+				},
+			}}},
+		}
+	}
+	if !podTrigger().Update(updateEvent(mk("100m"), mk("200m"))) {
+		t.Error("request change: want true")
+	}
+	if podTrigger().Update(updateEvent(mk("100m"), mk("100m"))) {
+		t.Error("same request: want false")
+	}
+}
+
+func TestNodeTriggerAllocatableChange(t *testing.T) {
+	mk := func(cpu string) *corev1.Node {
+		return &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{Name: "n"},
+			Status:     corev1.NodeStatus{Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(cpu)}},
+		}
+	}
+	pred := nodeTrigger()
+	if !pred.Update(updateEvent(mk("3"), mk("4"))) {
+		t.Error("allocatable change: want true")
+	}
+	imgs := mk("3")
+	imgs.Status.Images = []corev1.ContainerImage{{Names: []string{"a"}}}
+	if pred.Update(updateEvent(mk("3"), imgs)) {
+		t.Error("images change: want false")
 	}
 }

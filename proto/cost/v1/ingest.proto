@@ -8,32 +8,121 @@ option go_package = "github.com/lablabs/cost-collector/gen/go/cost/v1;costv1";
 
 // IngestService receives data from cost-agent.
 service IngestService {
-  // Send opens a client stream. The agent sends messages until it closes the stream.
-  // The collector answers once, when the stream ends.
-  rpc Send(stream SendRequest) returns (SendResponse);
+  // Report sends one chunk of the report of one window. The response is the ack.
+  rpc Report(ReportRequest) returns (ReportResponse);
 }
 
-// SendRequest is one message on the Send stream.
-message SendRequest {
-  // body holds the payload. Later steps add the real messages here.
-  oneof body {
-    // example is a placeholder message.
-    ExampleMessage example = 1;
-  }
+// ReportRequest is one chunk of the report of one window.
+message ReportRequest {
+  // window_start is the start of the window (inclusive).
+  google.protobuf.Timestamp window_start = 1;
+  // window_end is the end of the window (exclusive).
+  google.protobuf.Timestamp window_end = 2;
+  // observed_from is the agent start time, when it is later than window_start.
+  google.protobuf.Timestamp observed_from = 3;
+  // observed_to is window_end, or the shutdown time of the agent.
+  google.protobuf.Timestamp observed_to = 4;
+  // computed_at is the row version. The latest value wins.
+  google.protobuf.Timestamp computed_at = 5;
+  // agent_session is a random ID. It is new at each agent start.
+  string agent_session = 6;
+  // agent_version is the version of the agent.
+  string agent_version = 7;
+  // chunk_index is the 0-based index of this chunk.
+  uint32 chunk_index = 8;
+  // chunk_count is the number of chunks of the report. It is at least 1.
+  uint32 chunk_count = 9;
+  // nodes are the Node rows. Only chunk 0 has them.
+  repeated NodeUsage nodes = 20;
+  // namespaces are the Namespace rows. Only chunk 0 has them.
+  repeated NamespaceInfo namespaces = 21;
+  // pods are the Pod rows of this chunk.
+  repeated PodUsage pods = 22;
 }
 
-// SendResponse is the answer of the collector when the stream ends.
-message SendResponse {
-  // received is the number of SendRequest messages the collector received on this stream.
-  uint64 received = 1;
+// ReportResponse is the ack of one report chunk.
+message ReportResponse {}
+
+// EndReason tells why a Pod run ended.
+enum EndReason {
+  // END_REASON_UNSPECIFIED means the Pod has not ended.
+  END_REASON_UNSPECIFIED = 0;
+  // END_REASON_SUCCEEDED means the Pod phase is Succeeded.
+  END_REASON_SUCCEEDED = 1;
+  // END_REASON_FAILED means the Pod phase is Failed.
+  END_REASON_FAILED = 2;
+  // END_REASON_DELETED means the Pod was deleted while it ran.
+  END_REASON_DELETED = 3;
 }
 
-// ExampleMessage is a placeholder. The real data model replaces it in a later step.
-message ExampleMessage {
-  // id is a random ID per message.
-  string id = 1;
-  // sent_at is the time at which the agent sent the message.
-  google.protobuf.Timestamp sent_at = 2;
-  // text is free text.
-  string text = 3;
+// Workload is the controller owner of a Pod.
+message Workload {
+  // kind is the kind of the owner.
+  string kind = 1;
+  // name is the name of the owner.
+  string name = 2;
+}
+
+// PodUsage is the run time of one Pod in the window.
+message PodUsage {
+  // uid is the UID of the Pod.
+  string uid = 1;
+  // namespace is the namespace of the Pod.
+  string namespace = 2;
+  // name is the name of the Pod.
+  string name = 3;
+  // labels are the labels of the Pod.
+  map<string, string> labels = 4;
+  // node_name is the name of the Node of the Pod.
+  string node_name = 5;
+  // node_uid is the UID of the Node. It is empty when the agent does not know the Node.
+  string node_uid = 6;
+  // workload is the controller owner of the Pod.
+  Workload workload = 7;
+  // requests are the effective requests. CPU is in millicores, other values in base units.
+  map<string, int64> requests = 8;
+  // limits are the effective limits, in the same units as requests.
+  map<string, int64> limits = 9;
+  // qos_class is the QoS class of the Pod.
+  string qos_class = 10;
+  // scheduled_at is the start of the Pod run time.
+  google.protobuf.Timestamp scheduled_at = 11;
+  // ended_at is the end of the Pod run time. It is unset while the Pod runs.
+  google.protobuf.Timestamp ended_at = 12;
+  // end_reason tells why the Pod run ended.
+  EndReason end_reason = 13;
+  // run_seconds is the run time of the Pod in the window.
+  uint32 run_seconds = 14;
+}
+
+// NodeUsage is the run time of one Node in the window.
+message NodeUsage {
+  // uid is the UID of the Node.
+  string uid = 1;
+  // name is the name of the Node.
+  string name = 2;
+  // provider_id is the provider ID of the Node.
+  string provider_id = 3;
+  // labels are the labels of the Node.
+  map<string, string> labels = 4;
+  // capacity is the capacity of the Node.
+  map<string, int64> capacity = 5;
+  // allocatable is the allocatable resources of the Node.
+  map<string, int64> allocatable = 6;
+  // created_at is the start of the Node run time.
+  google.protobuf.Timestamp created_at = 7;
+  // ended_at is the end of the Node run time. It is unset while the Node runs.
+  google.protobuf.Timestamp ended_at = 8;
+  // run_seconds is the run time of the Node in the window.
+  uint32 run_seconds = 9;
+}
+
+// NamespaceInfo describes one Namespace.
+message NamespaceInfo {
+  // uid is the UID of the Namespace.
+  string uid = 1;
+  // name is the name of the Namespace.
+  string name = 2;
+  // labels are the labels of the Namespace.
+  map<string, string> labels = 3;
 }

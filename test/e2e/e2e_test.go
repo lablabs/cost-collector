@@ -57,7 +57,7 @@ var _ = Describe("cost-agent watcher", Ordered, func() {
 		By("installing the Helm chart in local-grpc mode")
 		Expect(helmInstall(releaseName, releaseNamespace,
 			"--set", "mode=local-grpc",
-			"--set", "agent.transport.sendInterval="+sendInterval,
+			"--set", "agent.report.window="+reportWindow,
 		)).To(Succeed())
 
 		Expect(utils.KubectlApply("create", "namespace", workloadNS)).To(Succeed())

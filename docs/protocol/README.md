@@ -1,6 +1,6 @@
 # Protocol between cost-agent and cost-collector
 
-Status: draft, 2026-12-01.
+Status: protocol v1 (windowed report) is implemented, 2026-12-03. The current contract is [v1-message-format.md](v1-message-format.md).
 
 This folder defines what `cost-agent` sends to `cost-collector`, and how it sends it.
 
@@ -12,7 +12,7 @@ This folder defines what `cost-agent` sends to `cost-collector`, and how it send
 | [grpc.md](grpc.md) | The gRPC ingest API: listeners, metadata, identity, `grpcurl` examples, exposure | Decided |
 | [nats.md](nats.md) | The NATS transport: subject, stream, consumer, accounts, callout, cluster sizing, exposure | Decided |
 | [api.md](api.md) | The generated reference of the protobuf messages | Generated |
-| Protocol v1 message format | The message format and the sync rules | Open |
+| [v1-message-format.md](v1-message-format.md) | Protocol v1: windowed report, unary gRPC `Report`, NATS message ID, agent and collector behaviour | Implemented |
 
 Background research: [agent-collector-transport.md](../research/agent-collector-transport.md).
 
@@ -36,11 +36,11 @@ Background research: [agent-collector-transport.md](../research/agent-collector-
 
 ## Transport
 
-Decided: the agent sends on **one gRPC client stream** to the collector, or publishes to **NATS JetStream** in the collector (mode `remote-nats`). See [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
+Decided: the agent sends each report chunk with **one unary gRPC call** to the collector, or publishes to **NATS JetStream** in the collector (mode `remote-nats`). See [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
 
 | Topic | Decision |
 |---|---|
-| Transport | gRPC client stream (`cost.v1.IngestService/Send`), plaintext h2c behind an ingress or gateway that ends TLS. |
+| Transport | Unary gRPC call (`cost.v1.IngestService/Report`), plaintext h2c behind an ingress or gateway that ends TLS. |
 | Encoding | Protobuf. The schema is in `proto/cost/v1`. [api.md](api.md) is generated from it. |
 | Authentication | JWT as `authorization: Bearer <jwt>` on `tcp` listeners. No auth on `unix` listeners by default. |
 | Identity | Tenant ID from the token. Cluster ID from the metadata `cost-cluster-id`. |
@@ -53,9 +53,7 @@ Decided: the agent sends on **one gRPC client stream** to the collector, or publ
 
 | Point | Question |
 |---|---|
-| Message format | The data model replaces the placeholder `ExampleMessage`. Which fields does each message carry (for example `operation`, `observed_at`, `resource_version`)? |
-| Sync | Snapshot and change rules: the full snapshot interval, `session_id` and `seq`. |
-| Flush interval | How fresh must the data in the platform be? |
+| Storage | The collector only logs each report. The ClickHouse writer is a later step. |
 | Token rotation | The agent reads the token file once. A live reload is not decided. |
 
-Closed: the transport (gRPC client stream or NATS JetStream), the encoding (protobuf) and the authentication (token, with the Unix socket without a token).
+Closed: the transport (unary gRPC call or NATS JetStream), the encoding (protobuf) and the authentication (token, with the Unix socket without a token).

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/report"
 )
 
 const (
@@ -123,8 +124,8 @@ func EnsureConsumer(ctx context.Context, s jetstream.Stream, interval time.Durat
 	return cons, err
 }
 
-// Consume reads the agent data with consumer cons until ctx is done.
-// It logs and acknowledges each valid message, and logs and terminates each invalid message.
+// Consume reads the agent reports with consumer cons until ctx is done.
+// It logs and acknowledges each valid report, and logs and terminates each invalid message.
 func Consume(ctx context.Context, cons jetstream.Consumer, log logr.Logger) error {
 	log = log.WithName("consumer")
 	cc, err := cons.Consume(func(m jetstream.Msg) { handleMsg(m, log) },
@@ -142,10 +143,10 @@ func Consume(ctx context.Context, cons jetstream.Consumer, log logr.Logger) erro
 	return nil
 }
 
-// handleMsg logs and acknowledges one valid message, or logs and terminates an invalid message.
+// handleMsg logs and acknowledges one valid report, or logs and terminates an invalid message.
 func handleMsg(m jetstream.Msg, log logr.Logger) {
 	subject := m.Subject()
-	tenantID, clusterID, req, err := decodeMsg(m)
+	tenantID, clusterID, r, err := decodeMsg(m)
 	if err != nil {
 		log.Info("dropped", "transport", "nats", "subject", subject, "reason", err.Error())
 		if err := m.TermWithReason(err.Error()); err != nil {
@@ -153,33 +154,32 @@ func handleMsg(m jetstream.Msg, log logr.Logger) {
 		}
 		return
 	}
-	ex := req.GetExample()
-	log.Info("received", "transport", "nats",
+	kv := []any{"transport", "nats",
 		"tenantID", tenantID, "clusterID", clusterID, "clusterName", m.Headers().Get(HeaderClusterName),
-		"id", ex.GetId(), "text", ex.GetText(), "sentAt", ex.GetSentAt().AsTime())
+		"id", m.Headers().Get(jetstream.MsgIDHeader)}
+	log.Info("received", append(kv, report.KeysAndValues(r)...)...)
 	if err := m.Ack(); err != nil {
 		log.Error(err, "acknowledge message", "subject", subject)
 	}
 }
 
-// decodeMsg checks the message ID header and the subject and decodes the payload.
+// decodeMsg checks the message ID header and the subject, decodes the report and validates it.
 // A JetStream PubAck that a tenant directs to a data subject has no headers, so the header check drops it.
-func decodeMsg(m jetstream.Msg) (tenantID, clusterID string, req *costv1.SendRequest, err error) {
+func decodeMsg(m jetstream.Msg) (tenantID, clusterID string, r *costv1.ReportRequest, err error) {
 	if m.Headers().Get(jetstream.MsgIDHeader) == "" {
 		return "", "", nil, errors.New("no " + jetstream.MsgIDHeader + " header")
 	}
 	if tenantID, clusterID, err = parseDataSubject(m.Subject()); err != nil {
 		return "", "", nil, err
 	}
-	req = &costv1.SendRequest{}
-	if err := proto.Unmarshal(m.Data(), req); err != nil {
+	r = &costv1.ReportRequest{}
+	if err := proto.Unmarshal(m.Data(), r); err != nil {
 		return "", "", nil, fmt.Errorf("decode payload: %w", err)
 	}
-	// An empty body or a body type that this version does not know has no example message.
-	if req.GetExample() == nil {
-		return "", "", nil, errors.New("no body")
+	if err := report.Validate(r); err != nil {
+		return "", "", nil, fmt.Errorf("invalid report: %w", err)
 	}
-	return tenantID, clusterID, req, nil
+	return tenantID, clusterID, r, nil
 }
 
 // parseDataSubject returns the tenant ID and the cluster ID of a subject cost.agent.v1.data.<tenant>.<cluster>.

@@ -30,8 +30,8 @@ const (
 	timeout  = 2 * time.Minute
 	interval = 2 * time.Second
 
-	// sendInterval keeps the agent sends frequent, so the suite stays fast.
-	sendInterval = "5s"
+	// reportWindow keeps the agent reports frequent, so the suite stays fast.
+	reportWindow = "10s"
 )
 
 // receivedLine is one `msg="received"` JSON log line of the cost-collector.
@@ -41,12 +41,14 @@ type receivedLine struct {
 	ClusterID   string `json:"clusterID"`
 	ClusterName string `json:"clusterName"`
 	ID          string `json:"id"`
-	Text        string `json:"text"`
+	Pods        int    `json:"pods"`
+	Nodes       int    `json:"nodes"`
+	Chunk       string `json:"chunk"`
 }
 
-// collectorReceived returns the `received` lines from the logs of the container in the pods that match selector.
-func collectorReceived(ns, selector, container string) ([]receivedLine, error) {
-	out, err := utils.Kubectl("-n", ns, "logs", "-l", selector, "-c", container, "--tail=-1")
+// collectorReceived returns the `received` lines from the cost-collector container logs in the pods that match selector.
+func collectorReceived(ns, selector string) ([]receivedLine, error) {
+	out, err := utils.Kubectl("-n", ns, "logs", "-l", selector, "-c", "cost-collector", "--tail=-1")
 	if err != nil {
 		return nil, err
 	}
@@ -92,11 +94,22 @@ func collectorOutput(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// helmInstall installs or upgrades the chart as release in ns with the e2e image and waits for it.
+// agentImage returns the cost-agent image that the e2e run loads into kind.
+func agentImage() string {
+	return utils.Env("IMG_AGENT", "ghcr.io/lablabs/cost-agent:dev")
+}
+
+// collectorImage returns the cost-collector image that the e2e run loads into kind.
+func collectorImage() string {
+	return utils.Env("IMG_COLLECTOR", "ghcr.io/lablabs/cost-collector:dev")
+}
+
+// helmInstall installs or upgrades the chart as release in ns with the e2e images and waits for it.
 func helmInstall(release, ns string, args ...string) error {
 	base := []string{"upgrade", "--install", release, chartPath,
 		"--namespace", ns, "--create-namespace",
-		"--set", "image.fullNameOverride=" + utils.Env("IMG", "ghcr.io/lablabs/cost-collector:dev"),
+		"--set", "agent.image.fullNameOverride=" + agentImage(),
+		"--set", "collector.image.fullNameOverride=" + collectorImage(),
 		"--set", "image.pullPolicy=Never",
 		"--wait", "--timeout", "3m",
 	}
@@ -134,8 +147,8 @@ type testPKI struct {
 	KeyFile  string
 }
 
-// newTestPKI writes a self-signed CA and a server certificate for host into dir.
-func newTestPKI(dir, host string) (testPKI, error) {
+// newTestPKI writes a self-signed CA and one server certificate for all hosts into dir.
+func newTestPKI(dir string, hosts ...string) (testPKI, error) {
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return testPKI{}, err
@@ -165,8 +178,8 @@ func newTestPKI(dir, host string) (testPKI, error) {
 	}
 	srvTmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(2),
-		Subject:      pkix.Name{CommonName: host},
-		DNSNames:     []string{host},
+		Subject:      pkix.Name{CommonName: hosts[0]},
+		DNSNames:     hosts,
 		NotBefore:    now.Add(-time.Hour),
 		NotAfter:     now.Add(24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

@@ -5,9 +5,9 @@ Kubernetes cost inventory for the Lablabs platform.
 - **cost-agent** runs in a customer cluster. It watches Nodes and Pods. It logs one record for each change that is relevant for cost. It has read-only access to the cluster.
 - **cost-collector** runs centrally. It will receive and analyse the data that the agents send.
 
-Both binaries ship in one image, `ghcr.io/lablabs/cost-collector`, and one Helm chart, `oci://ghcr.io/lablabs/cost-collector/cost-collector`.
+Each binary ships in its own image, `cost-agent` and `cost-collector`. One Helm chart, `oci://ghcr.io/lablabs/cost-collector/cost-collector`, installs both. The chart pulls `ghcr.io/lablabs/cost-agent` and `ghcr.io/lablabs/cost-collector` by default. The files in [`deploy/`](deploy/README.md) override them with the ECR images.
 
-> **Status: first step.** The agent logs a record for each Pod and Node change that is relevant for cost (added, updated, removed). It sends example messages to the collector over gRPC or NATS. The collector serves `/healthz` and `/readyz` and accepts the gRPC stream or runs an embedded NATS server.
+> **Status: first step.** The agent logs a record for each Pod and Node change that is relevant for cost (added, updated, removed). At each window end it sends a windowed report to the collector over gRPC or NATS. The collector serves `/healthz` and `/readyz`, accepts the gRPC `Report` call or runs an embedded NATS server, and logs each report.
 
 ## Install in a cluster
 
@@ -116,7 +116,13 @@ kubectl -n cost-collector create secret generic cost-collector-issuer \
 
 ## Upgrade to 0.3.0
 
-Chart 0.3.0 adds the mode `remote-nats`. The modes `local-grpc` and `remote-grpc` render the same objects as in 0.2.0. Only the chart version label changes.
+Chart 0.3.0 adds the mode `remote-nats`. It also splits the image:
+
+- The agent and the collector have separate images. Each image holds one binary.
+- `image.repository` and `image.fullNameOverride` are removed. The chart fails when you set them. Use `agent.image.repository` and `collector.image.repository`, or `agent.image.fullNameOverride` and `collector.image.fullNameOverride`.
+- The default images are `ghcr.io/lablabs/cost-agent` and `ghcr.io/lablabs/cost-collector`. `image.registry` and `image.tag` apply to both.
+
+Apart from the images, the modes `local-grpc` and `remote-grpc` render the same objects as in 0.2.0.
 
 ## Upgrade from 0.1.x
 
@@ -144,7 +150,8 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `agent.transport.natsUrl` | `""` | NATS URL of the collector (`remote-nats`): `nats://`, `ws://` or `wss://<host>:<port>`, without user info. For example `nats://cost-collector-collector-nats.cost:4222` or `wss://nats.example.com:443`. |
 | `agent.transport.caSecret.name` | `""` | Secret with a CA bundle for the collector certificate. Needs `agent.transport.tls=true` (`remote-grpc`) or a `wss://` `natsUrl` (`remote-nats`). |
 | `agent.transport.caSecret.key` | `ca.crt` | Key of the CA bundle in the Secret. |
-| `agent.transport.sendInterval` | `30s` | Time between two sends to the collector. For now the agent sends example messages. |
+| `agent.report.window` | `15m` | Length of one report window (`--report-window`). At least `1s`, whole seconds, and it must divide one hour exactly. Production: `5m`, `10m`, `15m`, `30m` or `60m`. |
+| `agent.report.backfillWindows` | `1` | Number of complete windows that the agent reports at start (`--report-backfill-windows`), 0 to 8. |
 | `agent.token.value` | `""` | JWT for the collector (`remote-grpc`, `remote-nats`). The chart creates a Secret from it. |
 | `agent.token.existingSecret` | `""` | Existing Secret with the JWT. It replaces `agent.token.value`. |
 | `agent.token.key` | `token` | Key of the JWT in the Secret. |
@@ -176,7 +183,13 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods. Other ports stay open. The API server service proxy to the monitor port can then be blocked. |
 | `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-nats`). |
 | `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
-| `image.fullNameOverride` | `""` | Full image reference, for example for a private registry. |
+| `image.registry` | `ghcr.io` | Registry of both images. |
+| `image.tag` | chart `appVersion` | Tag of both images. |
+| `image.pullPolicy` | `IfNotPresent` | Pull policy of both images. |
+| `agent.image.repository` | `lablabs/cost-agent` | Repository of the cost-agent image in `image.registry`. |
+| `agent.image.fullNameOverride` | `""` | Full cost-agent image reference. It replaces `image.registry`, the repository and `image.tag`. |
+| `collector.image.repository` | `lablabs/cost-collector` | Repository of the cost-collector image in `image.registry`. |
+| `collector.image.fullNameOverride` | `""` | Full cost-collector image reference. It replaces `image.registry`, the repository and `image.tag`. |
 
 See [`charts/cost-collector/values.yaml`](charts/cost-collector/values.yaml) for all values.
 
@@ -206,14 +219,15 @@ Env prefix: `COST_AGENT_`.
 | `--health-probe-bind-address` | `:8081` | Health probe address (`/healthz`, `/readyz`). |
 | `--metrics-bind-address` | `0` | Prometheus metrics address. `0` disables it. |
 | `--kubeconfig` | in-cluster | Path to a kubeconfig. Only for out-of-cluster runs. |
-| `--transport` | `none` | How the agent sends data: `none`, `grpc` or `nats`. |
+| `--transport` | `none` | How the agent sends data: `none`, `grpc` or `nats`. With `none`, the agent only logs the records and keeps no ledger. |
 | `--nats-url` | empty | NATS URL of the collector, for example `nats://collector-nats:4222` or `wss://nats.example.com:443`. Required for `--transport=nats`. Not allowed with `--transport=grpc`. Allowed schemes: `nats://`, `ws://` and `wss://`. A `wss://` URL enables TLS. A URL with user info is not allowed; the agent sends the token from `--collector-token-file`. |
 | `--collector-endpoint` | empty | gRPC target of the collector. Required for `--transport=grpc`. Not allowed with `--transport=nats`. |
 | `--collector-tls` | `false` | Use TLS for the gRPC collector connection (`--transport=grpc` only). Not allowed with a `unix://` endpoint. For NATS, use a `wss://` `--nats-url`. |
 | `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls` (gRPC) or a `wss://` `--nats-url` (NATS). Every URL in the list must use `wss://`. |
 | `--collector-token-file` | empty | File that holds the JWT for the collector. Required for `--transport=nats`. |
 | `--cluster-name` | empty | Display name of the cluster. |
-| `--send-interval` | `30s` | Time between two sends to the collector. For now the agent sends example messages. |
+| `--report-window` | `15m` | Length of one report window. The leader sends a report at each window end. At least `1s`, whole seconds, and it must divide one hour exactly (3600 s % window = 0), so windows align to the hour. Production: `5m`, `10m`, `15m`, `30m` or `60m`. Tests use `10s`. |
+| `--report-backfill-windows` | `1` | Number of complete windows before the start that the agent reports from the live objects. 0 to 8. |
 | `--zap-devel`, `--zap-encoder`, `--zap-log-level`, `--zap-stacktrace-level`, `--zap-time-encoding` | | Log settings of controller-runtime. |
 
 ### cost-collector
@@ -265,7 +279,11 @@ Install [mise](https://mise.jdx.dev), then run `mise install` in the repo root. 
 | `mise run build` | Build both binaries into `./build`. |
 | `mise run lint` | golangci-lint, helm lint (plain and with each `ci/` values file) and buf lint. |
 | `mise run helm:template` | Render the chart with each `ci/` values file into `build/helm/`. |
-| `mise run image:build` | Build the image `$IMG`. |
+| `mise run image:build` | Build the local images `$IMG_AGENT` and `$IMG_COLLECTOR`. |
+| `mise run image:push:ecr` | Build both images and push them to ECR. Defaults: `ECR_REGISTRY=111111111111.dkr.ecr.eu-central-1.amazonaws.com`, `ECR_TAG=latest`, `PUSH_PLATFORMS=linux/amd64`. Set a variable in the shell to change it, for example `PUSH_PLATFORMS=linux/amd64,linux/arm64 mise run image:push:ecr` for a multi-arch image. Needs AWS credentials of the registry account (`AWS_CONFIG_FILE=~/.aws/config`, `AWS_PROFILE=shared`). It stops when the credentials belong to another account. |
+| `mise run eks:template` | Render the chart for each EKS test mode with the ECR images into `build/eks/` and print the install steps. |
+| `mise run eks:install:<mode>` | Install `local-grpc`, `remote-grpc` or `remote-nats` in the EKS test cluster (`EKS_CONTEXT`). See [deploy/README.md](deploy/README.md). |
+| `mise run eks:uninstall` | Remove all EKS test releases and their namespaces. |
 | `mise run kind:deploy` | Create a kind cluster and install the chart for manual testing. |
 
 `mise tasks` lists all tasks.
@@ -279,4 +297,4 @@ mise run build
 
 ## Release
 
-Push a tag `vX.Y.Z`. The `release` workflow builds the multi-arch image `ghcr.io/lablabs/cost-collector:vX.Y.Z` and pushes the Helm chart with the same version to `oci://ghcr.io/lablabs/cost-collector`.
+Push a tag `vX.Y.Z`. The `release` workflow builds the multi-arch images `ghcr.io/lablabs/cost-agent:vX.Y.Z` and `ghcr.io/lablabs/cost-collector:vX.Y.Z` and pushes the Helm chart with the same version to `oci://ghcr.io/lablabs/cost-collector`.

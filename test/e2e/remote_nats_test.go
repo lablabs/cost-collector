@@ -3,7 +3,10 @@
 package e2e
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -19,6 +22,17 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		collectorNS      = "cost-collector-nats"
 		agentRelease     = "cost-agent-nats"
 		agentNS          = "cost-agent-nats"
+		// The second agent connects with wss:// through the Traefik Ingress of the WebSocket port.
+		wssAgentRelease = "cost-agent-nats-wss"
+		wssAgentNS      = "cost-agent-nats-wss"
+		wssTenant       = "e2e-nats-wss"
+		// The HTTP port and the WebSocket port have their own Ingress and their own host.
+		natsHost   = "cost-nats.e2e.local"
+		apiHost    = "cost-api.e2e.local"
+		tlsSecret  = "cost-nats-e2e-tls"
+		caSecret   = "cost-nats-e2e-ca"
+		traefikNS  = "traefik"
+		traefikSvc = "traefik"
 
 		tenant      = "e2e-nats"
 		clusterName = "kind-e2e-nats"
@@ -32,8 +46,32 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		container      = "cost-collector"
 	)
 
+	var traefikIP string
+
 	BeforeAll(func() {
-		By("installing the collector with 3 NATS nodes")
+		By("creating a self-signed CA and one server certificate for " + natsHost + " and " + apiHost)
+		pki, err := newTestPKI(GinkgoT().TempDir(), natsHost, apiHost)
+		Expect(err).NotTo(HaveOccurred())
+
+		By("finding the Traefik Service ClusterIP")
+		out, err := utils.Kubectl("-n", traefikNS, "get", "service", traefikSvc, "-o", "jsonpath={.spec.clusterIP}")
+		Expect(err).NotTo(HaveOccurred())
+		traefikIP = strings.TrimSpace(out)
+		Expect(traefikIP).NotTo(BeEmpty())
+
+		By("creating the TLS Secret and the CA Secret")
+		for _, ns := range []string{collectorNS, wssAgentNS} {
+			Expect(utils.KubectlApply("create", "namespace", ns)).To(Succeed())
+		}
+		Expect(utils.KubectlApply("-n", collectorNS, "create", "secret", "tls", tlsSecret,
+			"--cert", pki.CertFile, "--key", pki.KeyFile)).To(Succeed())
+		Expect(utils.KubectlApply("-n", wssAgentNS, "create", "secret", "generic", caSecret,
+			"--from-file=ca.crt="+pki.CAFile)).To(Succeed())
+		caPEM, err := os.ReadFile(pki.CAFile)
+		Expect(err).NotTo(HaveOccurred())
+		caSum := fmt.Sprintf("%x", sha256.Sum256(caPEM))
+
+		By("installing the collector with 3 NATS nodes, a WebSocket Ingress and an HTTP Ingress")
 		seed, err := devIssuerSeed()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(helmInstall(collectorRelease, collectorNS,
@@ -41,6 +79,16 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 			"--set", "agent.enabled=false",
 			"--set", "collector.replicaCount=3",
 			"--set", "collector.nats.issuerSeed.value="+seed,
+			"--set", "collector.nats.websocket.ingress.enabled=true",
+			"--set", "collector.nats.websocket.ingress.className=traefik",
+			"--set", "collector.nats.websocket.ingress.hosts[0]="+natsHost,
+			"--set", "collector.nats.websocket.ingress.tls[0].secretName="+tlsSecret,
+			"--set", "collector.nats.websocket.ingress.tls[0].hosts[0]="+natsHost,
+			"--set", "collector.http.ingress.enabled=true",
+			"--set", "collector.http.ingress.className=traefik",
+			"--set", "collector.http.ingress.hosts[0]="+apiHost,
+			"--set", "collector.http.ingress.tls[0].secretName="+tlsSecret,
+			"--set", "collector.http.ingress.tls[0].hosts[0]="+apiHost,
 		)).To(Succeed())
 
 		By("installing the agent with a dev token")
@@ -51,14 +99,34 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 			"--set", "collector.enabled=false",
 			"--set", "agent.clusterName="+clusterName,
 			"--set", "agent.transport.natsUrl=nats://"+natsService+"."+collectorNS+":4222",
-			"--set", "agent.transport.sendInterval="+sendInterval,
+			"--set", "agent.report.window="+reportWindow,
 			"--set", "agent.token.value="+token,
+		)).To(Succeed())
+
+		By("installing a second agent that connects with wss:// through the Ingress")
+		wssToken, err := devToken(wssTenant)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(helmInstall(wssAgentRelease, wssAgentNS,
+			"--set", "mode=remote-nats",
+			"--set", "collector.enabled=false",
+			"--set", "agent.clusterName="+clusterName,
+			"--set", "agent.transport.natsUrl=wss://"+natsHost+":443",
+			"--set", "agent.transport.caSecret.name="+caSecret,
+			"--set", "agent.report.window="+reportWindow,
+			"--set", "agent.token.value="+wssToken,
+			"--set", "agent.hostAliases[0].ip="+traefikIP,
+			"--set", "agent.hostAliases[0].hostnames[0]="+natsHost,
+			// A new CA on each run restarts the agent, so it loads the new CA file.
+			"--set", "agent.podAnnotations.e2e/ca-sha256="+caSum,
 		)).To(Succeed())
 	})
 
 	AfterAll(func() {
 		dumpLogs(collectorNS, collectorPods)
 		dumpLogs(agentNS, agentPods)
+		dumpLogs(wssAgentNS, agentPods)
+		dumpLogs(traefikNS, "app.kubernetes.io/name=traefik")
+		helmUninstall(wssAgentRelease, wssAgentNS)
 		helmUninstall(agentRelease, agentNS)
 		helmUninstall(collectorRelease, collectorNS)
 	})
@@ -79,9 +147,9 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		g.Expect(jsz.MetaCluster.ClusterSize).To(Equal(replicas))
 	}
 
-	// tenantLines returns the `received` lines of the e2e tenant from all collector pods.
-	tenantLines := func(g Gomega, clusterID string) []receivedLine {
-		lines, err := collectorReceived(collectorNS, collectorPods, container)
+	// tenantLinesOf returns the `received` lines of tenant from all collector pods.
+	tenantLinesOf := func(g Gomega, tenant, clusterID string) []receivedLine {
+		lines, err := collectorReceived(collectorNS, collectorPods)
 		g.Expect(err).NotTo(HaveOccurred())
 		var out []receivedLine
 		for _, l := range lines {
@@ -90,6 +158,11 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 			}
 		}
 		return out
+	}
+
+	// tenantLines returns the `received` lines of the e2e tenant from all collector pods.
+	tenantLines := func(g Gomega, clusterID string) []receivedLine {
+		return tenantLinesOf(g, tenant, clusterID)
 	}
 
 	It("forms a JetStream cluster", func() {
@@ -104,7 +177,7 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		}, timeout, interval).Should(Succeed())
 	})
 
-	It("receives messages over NATS", func() {
+	It("receives reports over NATS", func() {
 		clusterID, err := kubeSystemUID()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(clusterID).NotTo(BeEmpty())
@@ -112,6 +185,25 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		Eventually(func(g Gomega) {
 			g.Expect(tenantLines(g, clusterID)).To(ContainElement(HaveField("ClusterName", clusterName)))
 		}, timeout, interval).Should(Succeed())
+	})
+
+	It("receives reports over wss:// through the Ingress", func() {
+		clusterID, err := kubeSystemUID()
+		Expect(err).NotTo(HaveOccurred())
+
+		Eventually(func(g Gomega) {
+			g.Expect(tenantLinesOf(g, wssTenant, clusterID)).To(ContainElement(HaveField("ClusterName", clusterName)))
+		}, timeout, interval).Should(Succeed())
+	})
+
+	It("routes the HTTP port and the WebSocket port on two hosts", func() {
+		out, err := utils.Kubectl("-n", collectorNS, "get", "ingress", "-o",
+			`jsonpath={range .items[*]}{.spec.rules[0].host}={.spec.rules[0].http.paths[0].backend.service.name}:{.spec.rules[0].http.paths[0].backend.service.port.name}{"\n"}{end}`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Fields(out)).To(ConsistOf(
+			natsHost+"="+natsService+":websocket",
+			apiHost+"="+collectorRelease+"-collector:http",
+		))
 	})
 
 	It("survives one pod restart", func() {
@@ -131,7 +223,7 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		_, err = utils.Kubectl("-n", collectorNS, "delete", "pod", restartedPod, "--wait=true")
 		Expect(err).NotTo(HaveOccurred())
 
-		By("waiting for new messages")
+		By("waiting for new reports")
 		Eventually(func(g Gomega) {
 			var fresh []string
 			for _, l := range tenantLines(g, clusterID) {
@@ -139,7 +231,7 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 					fresh = append(fresh, l.ID)
 				}
 			}
-			g.Expect(fresh).NotTo(BeEmpty(), "no new messages after the restart")
+			g.Expect(fresh).NotTo(BeEmpty(), "no new reports after the restart")
 		}, timeout, interval).Should(Succeed())
 
 		By("waiting for " + restartedPod + " to be ready")

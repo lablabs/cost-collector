@@ -22,100 +22,109 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// SendRequest is one message on the Send stream.
-type SendRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// body holds the payload. Later steps add the real messages here.
-	//
-	// Types that are valid to be assigned to Body:
-	//
-	//	*SendRequest_Example
-	Body          isSendRequest_Body `protobuf_oneof:"body"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
+// EndReason tells why a Pod run ended.
+type EndReason int32
 
-func (x *SendRequest) Reset() {
-	*x = SendRequest{}
-	mi := &file_cost_v1_ingest_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
+const (
+	// END_REASON_UNSPECIFIED means the Pod has not ended.
+	EndReason_END_REASON_UNSPECIFIED EndReason = 0
+	// END_REASON_SUCCEEDED means the Pod phase is Succeeded.
+	EndReason_END_REASON_SUCCEEDED EndReason = 1
+	// END_REASON_FAILED means the Pod phase is Failed.
+	EndReason_END_REASON_FAILED EndReason = 2
+	// END_REASON_DELETED means the Pod was deleted while it ran.
+	EndReason_END_REASON_DELETED EndReason = 3
+)
 
-func (x *SendRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SendRequest) ProtoMessage() {}
-
-func (x *SendRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cost_v1_ingest_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
+// Enum value maps for EndReason.
+var (
+	EndReason_name = map[int32]string{
+		0: "END_REASON_UNSPECIFIED",
+		1: "END_REASON_SUCCEEDED",
+		2: "END_REASON_FAILED",
+		3: "END_REASON_DELETED",
 	}
-	return mi.MessageOf(x)
+	EndReason_value = map[string]int32{
+		"END_REASON_UNSPECIFIED": 0,
+		"END_REASON_SUCCEEDED":   1,
+		"END_REASON_FAILED":      2,
+		"END_REASON_DELETED":     3,
+	}
+)
+
+func (x EndReason) Enum() *EndReason {
+	p := new(EndReason)
+	*p = x
+	return p
 }
 
-// Deprecated: Use SendRequest.ProtoReflect.Descriptor instead.
-func (*SendRequest) Descriptor() ([]byte, []int) {
+func (x EndReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (EndReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_cost_v1_ingest_proto_enumTypes[0].Descriptor()
+}
+
+func (EndReason) Type() protoreflect.EnumType {
+	return &file_cost_v1_ingest_proto_enumTypes[0]
+}
+
+func (x EndReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use EndReason.Descriptor instead.
+func (EndReason) EnumDescriptor() ([]byte, []int) {
 	return file_cost_v1_ingest_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *SendRequest) GetBody() isSendRequest_Body {
-	if x != nil {
-		return x.Body
-	}
-	return nil
-}
-
-func (x *SendRequest) GetExample() *ExampleMessage {
-	if x != nil {
-		if x, ok := x.Body.(*SendRequest_Example); ok {
-			return x.Example
-		}
-	}
-	return nil
-}
-
-type isSendRequest_Body interface {
-	isSendRequest_Body()
-}
-
-type SendRequest_Example struct {
-	// example is a placeholder message.
-	Example *ExampleMessage `protobuf:"bytes,1,opt,name=example,proto3,oneof"`
-}
-
-func (*SendRequest_Example) isSendRequest_Body() {}
-
-// SendResponse is the answer of the collector when the stream ends.
-type SendResponse struct {
+// ReportRequest is one chunk of the report of one window.
+type ReportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// received is the number of SendRequest messages the collector received on this stream.
-	Received      uint64 `protobuf:"varint,1,opt,name=received,proto3" json:"received,omitempty"`
+	// window_start is the start of the window (inclusive).
+	WindowStart *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=window_start,json=windowStart,proto3" json:"window_start,omitempty"`
+	// window_end is the end of the window (exclusive).
+	WindowEnd *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=window_end,json=windowEnd,proto3" json:"window_end,omitempty"`
+	// observed_from is the agent start time, when it is later than window_start.
+	ObservedFrom *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=observed_from,json=observedFrom,proto3" json:"observed_from,omitempty"`
+	// observed_to is window_end, or the shutdown time of the agent.
+	ObservedTo *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=observed_to,json=observedTo,proto3" json:"observed_to,omitempty"`
+	// computed_at is the row version. The latest value wins.
+	ComputedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=computed_at,json=computedAt,proto3" json:"computed_at,omitempty"`
+	// agent_session is a random ID. It is new at each agent start.
+	AgentSession string `protobuf:"bytes,6,opt,name=agent_session,json=agentSession,proto3" json:"agent_session,omitempty"`
+	// agent_version is the version of the agent.
+	AgentVersion string `protobuf:"bytes,7,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
+	// chunk_index is the 0-based index of this chunk.
+	ChunkIndex uint32 `protobuf:"varint,8,opt,name=chunk_index,json=chunkIndex,proto3" json:"chunk_index,omitempty"`
+	// chunk_count is the number of chunks of the report. It is at least 1.
+	ChunkCount uint32 `protobuf:"varint,9,opt,name=chunk_count,json=chunkCount,proto3" json:"chunk_count,omitempty"`
+	// nodes are the Node rows. Only chunk 0 has them.
+	Nodes []*NodeUsage `protobuf:"bytes,20,rep,name=nodes,proto3" json:"nodes,omitempty"`
+	// namespaces are the Namespace rows. Only chunk 0 has them.
+	Namespaces []*NamespaceInfo `protobuf:"bytes,21,rep,name=namespaces,proto3" json:"namespaces,omitempty"`
+	// pods are the Pod rows of this chunk.
+	Pods          []*PodUsage `protobuf:"bytes,22,rep,name=pods,proto3" json:"pods,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SendResponse) Reset() {
-	*x = SendResponse{}
-	mi := &file_cost_v1_ingest_proto_msgTypes[1]
+func (x *ReportRequest) Reset() {
+	*x = ReportRequest{}
+	mi := &file_cost_v1_ingest_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SendResponse) String() string {
+func (x *ReportRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SendResponse) ProtoMessage() {}
+func (*ReportRequest) ProtoMessage() {}
 
-func (x *SendResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cost_v1_ingest_proto_msgTypes[1]
+func (x *ReportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cost_v1_ingest_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -126,45 +135,157 @@ func (x *SendResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SendResponse.ProtoReflect.Descriptor instead.
-func (*SendResponse) Descriptor() ([]byte, []int) {
-	return file_cost_v1_ingest_proto_rawDescGZIP(), []int{1}
+// Deprecated: Use ReportRequest.ProtoReflect.Descriptor instead.
+func (*ReportRequest) Descriptor() ([]byte, []int) {
+	return file_cost_v1_ingest_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *SendResponse) GetReceived() uint64 {
+func (x *ReportRequest) GetWindowStart() *timestamppb.Timestamp {
 	if x != nil {
-		return x.Received
+		return x.WindowStart
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetWindowEnd() *timestamppb.Timestamp {
+	if x != nil {
+		return x.WindowEnd
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetObservedFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ObservedFrom
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetObservedTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ObservedTo
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetComputedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ComputedAt
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetAgentSession() string {
+	if x != nil {
+		return x.AgentSession
+	}
+	return ""
+}
+
+func (x *ReportRequest) GetAgentVersion() string {
+	if x != nil {
+		return x.AgentVersion
+	}
+	return ""
+}
+
+func (x *ReportRequest) GetChunkIndex() uint32 {
+	if x != nil {
+		return x.ChunkIndex
 	}
 	return 0
 }
 
-// ExampleMessage is a placeholder. The real data model replaces it in a later step.
-type ExampleMessage struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// id is a random ID per message.
-	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// sent_at is the time at which the agent sent the message.
-	SentAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
-	// text is free text.
-	Text          string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+func (x *ReportRequest) GetChunkCount() uint32 {
+	if x != nil {
+		return x.ChunkCount
+	}
+	return 0
+}
+
+func (x *ReportRequest) GetNodes() []*NodeUsage {
+	if x != nil {
+		return x.Nodes
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetNamespaces() []*NamespaceInfo {
+	if x != nil {
+		return x.Namespaces
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetPods() []*PodUsage {
+	if x != nil {
+		return x.Pods
+	}
+	return nil
+}
+
+// ReportResponse is the ack of one report chunk.
+type ReportResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ExampleMessage) Reset() {
-	*x = ExampleMessage{}
+func (x *ReportResponse) Reset() {
+	*x = ReportResponse{}
+	mi := &file_cost_v1_ingest_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReportResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReportResponse) ProtoMessage() {}
+
+func (x *ReportResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_cost_v1_ingest_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReportResponse.ProtoReflect.Descriptor instead.
+func (*ReportResponse) Descriptor() ([]byte, []int) {
+	return file_cost_v1_ingest_proto_rawDescGZIP(), []int{1}
+}
+
+// Workload is the controller owner of a Pod.
+type Workload struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// kind is the kind of the owner.
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// name is the name of the owner.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Workload) Reset() {
+	*x = Workload{}
 	mi := &file_cost_v1_ingest_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ExampleMessage) String() string {
+func (x *Workload) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ExampleMessage) ProtoMessage() {}
+func (*Workload) ProtoMessage() {}
 
-func (x *ExampleMessage) ProtoReflect() protoreflect.Message {
+func (x *Workload) ProtoReflect() protoreflect.Message {
 	mi := &file_cost_v1_ingest_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -176,48 +297,462 @@ func (x *ExampleMessage) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ExampleMessage.ProtoReflect.Descriptor instead.
-func (*ExampleMessage) Descriptor() ([]byte, []int) {
+// Deprecated: Use Workload.ProtoReflect.Descriptor instead.
+func (*Workload) Descriptor() ([]byte, []int) {
 	return file_cost_v1_ingest_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *ExampleMessage) GetId() string {
+func (x *Workload) GetKind() string {
 	if x != nil {
-		return x.Id
+		return x.Kind
 	}
 	return ""
 }
 
-func (x *ExampleMessage) GetSentAt() *timestamppb.Timestamp {
+func (x *Workload) GetName() string {
 	if x != nil {
-		return x.SentAt
+		return x.Name
+	}
+	return ""
+}
+
+// PodUsage is the run time of one Pod in the window.
+type PodUsage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// uid is the UID of the Pod.
+	Uid string `protobuf:"bytes,1,opt,name=uid,proto3" json:"uid,omitempty"`
+	// namespace is the namespace of the Pod.
+	Namespace string `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	// name is the name of the Pod.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// labels are the labels of the Pod.
+	Labels map[string]string `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// node_name is the name of the Node of the Pod.
+	NodeName string `protobuf:"bytes,5,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
+	// node_uid is the UID of the Node. It is empty when the agent does not know the Node.
+	NodeUid string `protobuf:"bytes,6,opt,name=node_uid,json=nodeUid,proto3" json:"node_uid,omitempty"`
+	// workload is the controller owner of the Pod.
+	Workload *Workload `protobuf:"bytes,7,opt,name=workload,proto3" json:"workload,omitempty"`
+	// requests are the effective requests. CPU is in millicores, other values in base units.
+	Requests map[string]int64 `protobuf:"bytes,8,rep,name=requests,proto3" json:"requests,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// limits are the effective limits, in the same units as requests.
+	Limits map[string]int64 `protobuf:"bytes,9,rep,name=limits,proto3" json:"limits,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// qos_class is the QoS class of the Pod.
+	QosClass string `protobuf:"bytes,10,opt,name=qos_class,json=qosClass,proto3" json:"qos_class,omitempty"`
+	// scheduled_at is the start of the Pod run time.
+	ScheduledAt *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=scheduled_at,json=scheduledAt,proto3" json:"scheduled_at,omitempty"`
+	// ended_at is the end of the Pod run time. It is unset while the Pod runs.
+	EndedAt *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"`
+	// end_reason tells why the Pod run ended.
+	EndReason EndReason `protobuf:"varint,13,opt,name=end_reason,json=endReason,proto3,enum=cost.v1.EndReason" json:"end_reason,omitempty"`
+	// run_seconds is the run time of the Pod in the window.
+	RunSeconds    uint32 `protobuf:"varint,14,opt,name=run_seconds,json=runSeconds,proto3" json:"run_seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PodUsage) Reset() {
+	*x = PodUsage{}
+	mi := &file_cost_v1_ingest_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PodUsage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PodUsage) ProtoMessage() {}
+
+func (x *PodUsage) ProtoReflect() protoreflect.Message {
+	mi := &file_cost_v1_ingest_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PodUsage.ProtoReflect.Descriptor instead.
+func (*PodUsage) Descriptor() ([]byte, []int) {
+	return file_cost_v1_ingest_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *PodUsage) GetUid() string {
+	if x != nil {
+		return x.Uid
+	}
+	return ""
+}
+
+func (x *PodUsage) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *PodUsage) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *PodUsage) GetLabels() map[string]string {
+	if x != nil {
+		return x.Labels
 	}
 	return nil
 }
 
-func (x *ExampleMessage) GetText() string {
+func (x *PodUsage) GetNodeName() string {
 	if x != nil {
-		return x.Text
+		return x.NodeName
 	}
 	return ""
+}
+
+func (x *PodUsage) GetNodeUid() string {
+	if x != nil {
+		return x.NodeUid
+	}
+	return ""
+}
+
+func (x *PodUsage) GetWorkload() *Workload {
+	if x != nil {
+		return x.Workload
+	}
+	return nil
+}
+
+func (x *PodUsage) GetRequests() map[string]int64 {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
+}
+
+func (x *PodUsage) GetLimits() map[string]int64 {
+	if x != nil {
+		return x.Limits
+	}
+	return nil
+}
+
+func (x *PodUsage) GetQosClass() string {
+	if x != nil {
+		return x.QosClass
+	}
+	return ""
+}
+
+func (x *PodUsage) GetScheduledAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ScheduledAt
+	}
+	return nil
+}
+
+func (x *PodUsage) GetEndedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndedAt
+	}
+	return nil
+}
+
+func (x *PodUsage) GetEndReason() EndReason {
+	if x != nil {
+		return x.EndReason
+	}
+	return EndReason_END_REASON_UNSPECIFIED
+}
+
+func (x *PodUsage) GetRunSeconds() uint32 {
+	if x != nil {
+		return x.RunSeconds
+	}
+	return 0
+}
+
+// NodeUsage is the run time of one Node in the window.
+type NodeUsage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// uid is the UID of the Node.
+	Uid string `protobuf:"bytes,1,opt,name=uid,proto3" json:"uid,omitempty"`
+	// name is the name of the Node.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// provider_id is the provider ID of the Node.
+	ProviderId string `protobuf:"bytes,3,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	// labels are the labels of the Node.
+	Labels map[string]string `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// capacity is the capacity of the Node.
+	Capacity map[string]int64 `protobuf:"bytes,5,rep,name=capacity,proto3" json:"capacity,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// allocatable is the allocatable resources of the Node.
+	Allocatable map[string]int64 `protobuf:"bytes,6,rep,name=allocatable,proto3" json:"allocatable,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// created_at is the start of the Node run time.
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// ended_at is the end of the Node run time. It is unset while the Node runs.
+	EndedAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"`
+	// run_seconds is the run time of the Node in the window.
+	RunSeconds    uint32 `protobuf:"varint,9,opt,name=run_seconds,json=runSeconds,proto3" json:"run_seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NodeUsage) Reset() {
+	*x = NodeUsage{}
+	mi := &file_cost_v1_ingest_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeUsage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeUsage) ProtoMessage() {}
+
+func (x *NodeUsage) ProtoReflect() protoreflect.Message {
+	mi := &file_cost_v1_ingest_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeUsage.ProtoReflect.Descriptor instead.
+func (*NodeUsage) Descriptor() ([]byte, []int) {
+	return file_cost_v1_ingest_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *NodeUsage) GetUid() string {
+	if x != nil {
+		return x.Uid
+	}
+	return ""
+}
+
+func (x *NodeUsage) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *NodeUsage) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *NodeUsage) GetLabels() map[string]string {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
+}
+
+func (x *NodeUsage) GetCapacity() map[string]int64 {
+	if x != nil {
+		return x.Capacity
+	}
+	return nil
+}
+
+func (x *NodeUsage) GetAllocatable() map[string]int64 {
+	if x != nil {
+		return x.Allocatable
+	}
+	return nil
+}
+
+func (x *NodeUsage) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *NodeUsage) GetEndedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndedAt
+	}
+	return nil
+}
+
+func (x *NodeUsage) GetRunSeconds() uint32 {
+	if x != nil {
+		return x.RunSeconds
+	}
+	return 0
+}
+
+// NamespaceInfo describes one Namespace.
+type NamespaceInfo struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// uid is the UID of the Namespace.
+	Uid string `protobuf:"bytes,1,opt,name=uid,proto3" json:"uid,omitempty"`
+	// name is the name of the Namespace.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// labels are the labels of the Namespace.
+	Labels        map[string]string `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NamespaceInfo) Reset() {
+	*x = NamespaceInfo{}
+	mi := &file_cost_v1_ingest_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NamespaceInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NamespaceInfo) ProtoMessage() {}
+
+func (x *NamespaceInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_cost_v1_ingest_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NamespaceInfo.ProtoReflect.Descriptor instead.
+func (*NamespaceInfo) Descriptor() ([]byte, []int) {
+	return file_cost_v1_ingest_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *NamespaceInfo) GetUid() string {
+	if x != nil {
+		return x.Uid
+	}
+	return ""
+}
+
+func (x *NamespaceInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *NamespaceInfo) GetLabels() map[string]string {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
 }
 
 var File_cost_v1_ingest_proto protoreflect.FileDescriptor
 
 const file_cost_v1_ingest_proto_rawDesc = "" +
 	"\n" +
-	"\x14cost/v1/ingest.proto\x12\acost.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"J\n" +
-	"\vSendRequest\x123\n" +
-	"\aexample\x18\x01 \x01(\v2\x17.cost.v1.ExampleMessageH\x00R\aexampleB\x06\n" +
-	"\x04body\"*\n" +
-	"\fSendResponse\x12\x1a\n" +
-	"\breceived\x18\x01 \x01(\x04R\breceived\"i\n" +
-	"\x0eExampleMessage\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x123\n" +
-	"\asent_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x06sentAt\x12\x12\n" +
-	"\x04text\x18\x03 \x01(\tR\x04text2F\n" +
-	"\rIngestService\x125\n" +
-	"\x04Send\x12\x14.cost.v1.SendRequest\x1a\x15.cost.v1.SendResponse(\x01B9Z7github.com/lablabs/cost-collector/gen/go/cost/v1;costv1b\x06proto3"
+	"\x14cost/v1/ingest.proto\x12\acost.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd9\x04\n" +
+	"\rReportRequest\x12=\n" +
+	"\fwindow_start\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\vwindowStart\x129\n" +
+	"\n" +
+	"window_end\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\twindowEnd\x12?\n" +
+	"\robserved_from\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\fobservedFrom\x12;\n" +
+	"\vobserved_to\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"observedTo\x12;\n" +
+	"\vcomputed_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"computedAt\x12#\n" +
+	"\ragent_session\x18\x06 \x01(\tR\fagentSession\x12#\n" +
+	"\ragent_version\x18\a \x01(\tR\fagentVersion\x12\x1f\n" +
+	"\vchunk_index\x18\b \x01(\rR\n" +
+	"chunkIndex\x12\x1f\n" +
+	"\vchunk_count\x18\t \x01(\rR\n" +
+	"chunkCount\x12(\n" +
+	"\x05nodes\x18\x14 \x03(\v2\x12.cost.v1.NodeUsageR\x05nodes\x126\n" +
+	"\n" +
+	"namespaces\x18\x15 \x03(\v2\x16.cost.v1.NamespaceInfoR\n" +
+	"namespaces\x12%\n" +
+	"\x04pods\x18\x16 \x03(\v2\x11.cost.v1.PodUsageR\x04pods\"\x10\n" +
+	"\x0eReportResponse\"2\n" +
+	"\bWorkload\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\xfa\x05\n" +
+	"\bPodUsage\x12\x10\n" +
+	"\x03uid\x18\x01 \x01(\tR\x03uid\x12\x1c\n" +
+	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x125\n" +
+	"\x06labels\x18\x04 \x03(\v2\x1d.cost.v1.PodUsage.LabelsEntryR\x06labels\x12\x1b\n" +
+	"\tnode_name\x18\x05 \x01(\tR\bnodeName\x12\x19\n" +
+	"\bnode_uid\x18\x06 \x01(\tR\anodeUid\x12-\n" +
+	"\bworkload\x18\a \x01(\v2\x11.cost.v1.WorkloadR\bworkload\x12;\n" +
+	"\brequests\x18\b \x03(\v2\x1f.cost.v1.PodUsage.RequestsEntryR\brequests\x125\n" +
+	"\x06limits\x18\t \x03(\v2\x1d.cost.v1.PodUsage.LimitsEntryR\x06limits\x12\x1b\n" +
+	"\tqos_class\x18\n" +
+	" \x01(\tR\bqosClass\x12=\n" +
+	"\fscheduled_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\vscheduledAt\x125\n" +
+	"\bended_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x121\n" +
+	"\n" +
+	"end_reason\x18\r \x01(\x0e2\x12.cost.v1.EndReasonR\tendReason\x12\x1f\n" +
+	"\vrun_seconds\x18\x0e \x01(\rR\n" +
+	"runSeconds\x1a9\n" +
+	"\vLabelsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
+	"\rRequestsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\x1a9\n" +
+	"\vLimitsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xda\x04\n" +
+	"\tNodeUsage\x12\x10\n" +
+	"\x03uid\x18\x01 \x01(\tR\x03uid\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1f\n" +
+	"\vprovider_id\x18\x03 \x01(\tR\n" +
+	"providerId\x126\n" +
+	"\x06labels\x18\x04 \x03(\v2\x1e.cost.v1.NodeUsage.LabelsEntryR\x06labels\x12<\n" +
+	"\bcapacity\x18\x05 \x03(\v2 .cost.v1.NodeUsage.CapacityEntryR\bcapacity\x12E\n" +
+	"\vallocatable\x18\x06 \x03(\v2#.cost.v1.NodeUsage.AllocatableEntryR\vallocatable\x129\n" +
+	"\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x125\n" +
+	"\bended_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x12\x1f\n" +
+	"\vrun_seconds\x18\t \x01(\rR\n" +
+	"runSeconds\x1a9\n" +
+	"\vLabelsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
+	"\rCapacityEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\x1a>\n" +
+	"\x10AllocatableEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xac\x01\n" +
+	"\rNamespaceInfo\x12\x10\n" +
+	"\x03uid\x18\x01 \x01(\tR\x03uid\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12:\n" +
+	"\x06labels\x18\x03 \x03(\v2\".cost.v1.NamespaceInfo.LabelsEntryR\x06labels\x1a9\n" +
+	"\vLabelsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*p\n" +
+	"\tEndReason\x12\x1a\n" +
+	"\x16END_REASON_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14END_REASON_SUCCEEDED\x10\x01\x12\x15\n" +
+	"\x11END_REASON_FAILED\x10\x02\x12\x16\n" +
+	"\x12END_REASON_DELETED\x10\x032J\n" +
+	"\rIngestService\x129\n" +
+	"\x06Report\x12\x16.cost.v1.ReportRequest\x1a\x17.cost.v1.ReportResponseB9Z7github.com/lablabs/cost-collector/gen/go/cost/v1;costv1b\x06proto3"
 
 var (
 	file_cost_v1_ingest_proto_rawDescOnce sync.Once
@@ -231,23 +766,54 @@ func file_cost_v1_ingest_proto_rawDescGZIP() []byte {
 	return file_cost_v1_ingest_proto_rawDescData
 }
 
-var file_cost_v1_ingest_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_cost_v1_ingest_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_cost_v1_ingest_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_cost_v1_ingest_proto_goTypes = []any{
-	(*SendRequest)(nil),           // 0: cost.v1.SendRequest
-	(*SendResponse)(nil),          // 1: cost.v1.SendResponse
-	(*ExampleMessage)(nil),        // 2: cost.v1.ExampleMessage
-	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
+	(EndReason)(0),                // 0: cost.v1.EndReason
+	(*ReportRequest)(nil),         // 1: cost.v1.ReportRequest
+	(*ReportResponse)(nil),        // 2: cost.v1.ReportResponse
+	(*Workload)(nil),              // 3: cost.v1.Workload
+	(*PodUsage)(nil),              // 4: cost.v1.PodUsage
+	(*NodeUsage)(nil),             // 5: cost.v1.NodeUsage
+	(*NamespaceInfo)(nil),         // 6: cost.v1.NamespaceInfo
+	nil,                           // 7: cost.v1.PodUsage.LabelsEntry
+	nil,                           // 8: cost.v1.PodUsage.RequestsEntry
+	nil,                           // 9: cost.v1.PodUsage.LimitsEntry
+	nil,                           // 10: cost.v1.NodeUsage.LabelsEntry
+	nil,                           // 11: cost.v1.NodeUsage.CapacityEntry
+	nil,                           // 12: cost.v1.NodeUsage.AllocatableEntry
+	nil,                           // 13: cost.v1.NamespaceInfo.LabelsEntry
+	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
 }
 var file_cost_v1_ingest_proto_depIdxs = []int32{
-	2, // 0: cost.v1.SendRequest.example:type_name -> cost.v1.ExampleMessage
-	3, // 1: cost.v1.ExampleMessage.sent_at:type_name -> google.protobuf.Timestamp
-	0, // 2: cost.v1.IngestService.Send:input_type -> cost.v1.SendRequest
-	1, // 3: cost.v1.IngestService.Send:output_type -> cost.v1.SendResponse
-	3, // [3:4] is the sub-list for method output_type
-	2, // [2:3] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	14, // 0: cost.v1.ReportRequest.window_start:type_name -> google.protobuf.Timestamp
+	14, // 1: cost.v1.ReportRequest.window_end:type_name -> google.protobuf.Timestamp
+	14, // 2: cost.v1.ReportRequest.observed_from:type_name -> google.protobuf.Timestamp
+	14, // 3: cost.v1.ReportRequest.observed_to:type_name -> google.protobuf.Timestamp
+	14, // 4: cost.v1.ReportRequest.computed_at:type_name -> google.protobuf.Timestamp
+	5,  // 5: cost.v1.ReportRequest.nodes:type_name -> cost.v1.NodeUsage
+	6,  // 6: cost.v1.ReportRequest.namespaces:type_name -> cost.v1.NamespaceInfo
+	4,  // 7: cost.v1.ReportRequest.pods:type_name -> cost.v1.PodUsage
+	7,  // 8: cost.v1.PodUsage.labels:type_name -> cost.v1.PodUsage.LabelsEntry
+	3,  // 9: cost.v1.PodUsage.workload:type_name -> cost.v1.Workload
+	8,  // 10: cost.v1.PodUsage.requests:type_name -> cost.v1.PodUsage.RequestsEntry
+	9,  // 11: cost.v1.PodUsage.limits:type_name -> cost.v1.PodUsage.LimitsEntry
+	14, // 12: cost.v1.PodUsage.scheduled_at:type_name -> google.protobuf.Timestamp
+	14, // 13: cost.v1.PodUsage.ended_at:type_name -> google.protobuf.Timestamp
+	0,  // 14: cost.v1.PodUsage.end_reason:type_name -> cost.v1.EndReason
+	10, // 15: cost.v1.NodeUsage.labels:type_name -> cost.v1.NodeUsage.LabelsEntry
+	11, // 16: cost.v1.NodeUsage.capacity:type_name -> cost.v1.NodeUsage.CapacityEntry
+	12, // 17: cost.v1.NodeUsage.allocatable:type_name -> cost.v1.NodeUsage.AllocatableEntry
+	14, // 18: cost.v1.NodeUsage.created_at:type_name -> google.protobuf.Timestamp
+	14, // 19: cost.v1.NodeUsage.ended_at:type_name -> google.protobuf.Timestamp
+	13, // 20: cost.v1.NamespaceInfo.labels:type_name -> cost.v1.NamespaceInfo.LabelsEntry
+	1,  // 21: cost.v1.IngestService.Report:input_type -> cost.v1.ReportRequest
+	2,  // 22: cost.v1.IngestService.Report:output_type -> cost.v1.ReportResponse
+	22, // [22:23] is the sub-list for method output_type
+	21, // [21:22] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_cost_v1_ingest_proto_init() }
@@ -255,21 +821,19 @@ func file_cost_v1_ingest_proto_init() {
 	if File_cost_v1_ingest_proto != nil {
 		return
 	}
-	file_cost_v1_ingest_proto_msgTypes[0].OneofWrappers = []any{
-		(*SendRequest_Example)(nil),
-	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cost_v1_ingest_proto_rawDesc), len(file_cost_v1_ingest_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   3,
+			NumEnums:      1,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_cost_v1_ingest_proto_goTypes,
 		DependencyIndexes: file_cost_v1_ingest_proto_depIdxs,
+		EnumInfos:         file_cost_v1_ingest_proto_enumTypes,
 		MessageInfos:      file_cost_v1_ingest_proto_msgTypes,
 	}.Build()
 	File_cost_v1_ingest_proto = out.File

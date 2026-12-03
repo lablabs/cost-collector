@@ -83,7 +83,7 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 			"--set", "agent.transport.collectorEndpoint=dns:///"+host+":443",
 			"--set", "agent.transport.tls=true",
 			"--set", "agent.transport.caSecret.name="+caSecret,
-			"--set", "agent.transport.sendInterval="+sendInterval,
+			"--set", "agent.report.window="+reportWindow,
 			"--set", "agent.token.value="+token,
 			"--set", "agent.hostAliases[0].ip="+traefikIP,
 			"--set", "agent.hostAliases[0].hostnames[0]="+host,
@@ -100,13 +100,13 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 		helmUninstall(collectorRelease, collectorNS)
 	})
 
-	It("receives messages through the ingress", func() {
+	It("receives reports through the ingress", func() {
 		clusterID, err := kubeSystemUID()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(clusterID).NotTo(BeEmpty())
 
 		Eventually(func(g Gomega) {
-			lines, err := collectorReceived(collectorNS, collectorPods, "cost-collector")
+			lines, err := collectorReceived(collectorNS, collectorPods)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(lines).To(ContainElement(And(
 				HaveField("Transport", "grpc"),
@@ -138,7 +138,7 @@ spec:
         - -d
         - "{}"
         - %[4]s:443
-        - cost.v1.IngestService/Send
+        - cost.v1.IngestService/Report
       volumeMounts:
         - name: ca
           mountPath: /ca

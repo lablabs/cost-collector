@@ -19,7 +19,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	IngestService_Send_FullMethodName = "/cost.v1.IngestService/Send"
+	IngestService_Report_FullMethodName = "/cost.v1.IngestService/Report"
 )
 
 // IngestServiceClient is the client API for IngestService service.
@@ -28,9 +28,8 @@ const (
 //
 // IngestService receives data from cost-agent.
 type IngestServiceClient interface {
-	// Send opens a client stream. The agent sends messages until it closes the stream.
-	// The collector answers once, when the stream ends.
-	Send(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[SendRequest, SendResponse], error)
+	// Report sends one chunk of the report of one window. The response is the ack.
+	Report(ctx context.Context, in *ReportRequest, opts ...grpc.CallOption) (*ReportResponse, error)
 }
 
 type ingestServiceClient struct {
@@ -41,18 +40,15 @@ func NewIngestServiceClient(cc grpc.ClientConnInterface) IngestServiceClient {
 	return &ingestServiceClient{cc}
 }
 
-func (c *ingestServiceClient) Send(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[SendRequest, SendResponse], error) {
+func (c *ingestServiceClient) Report(ctx context.Context, in *ReportRequest, opts ...grpc.CallOption) (*ReportResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &IngestService_ServiceDesc.Streams[0], IngestService_Send_FullMethodName, cOpts...)
+	out := new(ReportResponse)
+	err := c.cc.Invoke(ctx, IngestService_Report_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[SendRequest, SendResponse]{ClientStream: stream}
-	return x, nil
+	return out, nil
 }
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type IngestService_SendClient = grpc.ClientStreamingClient[SendRequest, SendResponse]
 
 // IngestServiceServer is the server API for IngestService service.
 // All implementations must embed UnimplementedIngestServiceServer
@@ -60,9 +56,8 @@ type IngestService_SendClient = grpc.ClientStreamingClient[SendRequest, SendResp
 //
 // IngestService receives data from cost-agent.
 type IngestServiceServer interface {
-	// Send opens a client stream. The agent sends messages until it closes the stream.
-	// The collector answers once, when the stream ends.
-	Send(grpc.ClientStreamingServer[SendRequest, SendResponse]) error
+	// Report sends one chunk of the report of one window. The response is the ack.
+	Report(context.Context, *ReportRequest) (*ReportResponse, error)
 	mustEmbedUnimplementedIngestServiceServer()
 }
 
@@ -73,8 +68,8 @@ type IngestServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedIngestServiceServer struct{}
 
-func (UnimplementedIngestServiceServer) Send(grpc.ClientStreamingServer[SendRequest, SendResponse]) error {
-	return status.Error(codes.Unimplemented, "method Send not implemented")
+func (UnimplementedIngestServiceServer) Report(context.Context, *ReportRequest) (*ReportResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Report not implemented")
 }
 func (UnimplementedIngestServiceServer) mustEmbedUnimplementedIngestServiceServer() {}
 func (UnimplementedIngestServiceServer) testEmbeddedByValue()                       {}
@@ -97,12 +92,23 @@ func RegisterIngestServiceServer(s grpc.ServiceRegistrar, srv IngestServiceServe
 	s.RegisterService(&IngestService_ServiceDesc, srv)
 }
 
-func _IngestService_Send_Handler(srv interface{}, stream grpc.ServerStream) error {
-	return srv.(IngestServiceServer).Send(&grpc.GenericServerStream[SendRequest, SendResponse]{ServerStream: stream})
+func _IngestService_Report_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReportRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IngestServiceServer).Report(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IngestService_Report_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IngestServiceServer).Report(ctx, req.(*ReportRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type IngestService_SendServer = grpc.ClientStreamingServer[SendRequest, SendResponse]
 
 // IngestService_ServiceDesc is the grpc.ServiceDesc for IngestService service.
 // It's only intended for direct use with grpc.RegisterService,
@@ -110,13 +116,12 @@ type IngestService_SendServer = grpc.ClientStreamingServer[SendRequest, SendResp
 var IngestService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "cost.v1.IngestService",
 	HandlerType: (*IngestServiceServer)(nil),
-	Methods:     []grpc.MethodDesc{},
-	Streams: []grpc.StreamDesc{
+	Methods: []grpc.MethodDesc{
 		{
-			StreamName:    "Send",
-			Handler:       _IngestService_Send_Handler,
-			ClientStreams: true,
+			MethodName: "Report",
+			Handler:    _IngestService_Report_Handler,
 		},
 	},
+	Streams:  []grpc.StreamDesc{},
 	Metadata: "cost/v1/ingest.proto",
 }

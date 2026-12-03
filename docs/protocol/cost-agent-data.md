@@ -2,6 +2,8 @@
 
 Status: draft, 2026-12-01. Version 1 of the data model.
 
+> **Note:** The agent now sends a windowed report, not one record for each change. The report format is in [v1-message-format.md](v1-message-format.md). This document explains the Pod and Node records and their triggers. The agent still logs these records. It also keeps them in its ledger, which it sends at each window end.
+
 This document defines the data that `cost-agent` sends to `cost-collector`. It explains each decision step by step. The transport and the sync protocol are not part of this document. [README.md](README.md) lists the open decisions.
 
 ## Contents
@@ -249,7 +251,7 @@ The record contains only the fields from Steps 2 and 5. A change in any other fi
 | Deletion starts | `deleted_at` | Yes |
 | Pod object removed | (delete record) | Yes |
 
-The agent filters Pod updates before it builds the record. The triggers are `node_name`, `phase` and `deleted_at`. A new `started_at` alone is not a trigger. Labels are not a trigger yet. In this step the agent logs records without labels.
+The agent filters Pod updates before it builds the record. The triggers are `node_name`, `phase`, `deleted_at` and each change of the Pod ledger entry (labels, requests, limits, owner, QoS class, schedule time). A new `started_at` alone is not a trigger. The Node triggers are `provider_id`, `deleted_at` and each change of the Node ledger entry (labels, capacity, allocatable). The log record still has no labels.
 
 This is about 5–6 sends per Pod. If the agent collects changes for a short time before it sends them (for example 30 s), changes close in time merge into one record. Then the count is about 3–4 (estimate).
 
@@ -306,7 +308,8 @@ The agent keeps the last record for each Pod and each Node (the known-records st
 | N1 | Node joins | `added` |
 | N2 | Cloud controller sets `providerID` | `updated [provider_id]` |
 | N3 | Heartbeat (status every 5 min, Lease every 10 s) | None (filtered; Leases are not watched) |
-| N4 | Labels or taints change | None (labels are not in the record yet) |
+| N4 | Labels change | None in the log. The ledger entry changes, so the agent updates the ledger. |
+| N4a | Taints change | None (filtered) |
 | N5 | Scale-down with drain | Pods: `updated [deleted_at]`, `removed`. Then Node: `updated [deleted_at]`, `removed`. |
 | N6 | Node deleted with no drain (`kubectl delete node`) | Node: `removed`. Then `podgc` sets each orphan Pod to Failed and deletes it. Pods: `updated [phase]` (Failed), `updated [deleted_at]`, `removed`. |
 | N7 | Node lost (spot reclaim, crash) | Pods: `updated [deleted_at]` about 5 min late. Node: `removed`. Pods: `removed`. |

@@ -2,21 +2,22 @@
 
 Status: decided, 2026-12-01. All versions and dates are as of this date.
 
-`cost-agent` sends data to `cost-collector` on one gRPC client stream.
+`cost-agent` sends data to `cost-collector` with one unary gRPC call, `Report`.
 The message types are in [api.md](api.md). That file is generated from `proto/cost/v1`.
 The design is in [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
 
 ## Contract
 
-- The service is `cost.v1.IngestService`. It has one method: `Send` (client stream).
-- The agent keeps one stream open and writes messages on it.
-- The collector sends the response headers first. The agent waits for them before it writes. A rejected stream (for example `Unauthenticated`) shows at this point.
-- The collector answers once, when the stream ends.
-- The collector checks the token when the stream opens. It does not check the token again when the JWT expires. This is a known limit.
+- The service is `cost.v1.IngestService`. It has one method: `Report` (unary).
+- One call sends one chunk of the report of one window. The request is `ReportRequest`. The response is the ack: an empty `ReportResponse`.
+- The agent treats a response as the ack and then removes the chunk from its queue. After an error, it keeps the chunk and sends it again. The codes `InvalidArgument` and `ResourceExhausted` are permanent errors: the agent drops the chunk and does not send it again.
+- The collector checks the token and the metadata on each call. A rejected call returns its status code at once.
+- The collector validates the report. A bad report gets `InvalidArgument`. The agent then logs `dropped report chunk` and sends the next chunk. See [v1-message-format.md](v1-message-format.md).
+- The collector does not check the token again when the JWT expires. This is a known limit. The check at each call applies only to the token that the agent sends.
 - The agent reads the token file once, at start. A rotated Secret needs a restart of the agent pod. This is a known limit.
-- At shutdown, the collector waits for open streams up to `--shutdown-timeout` (default 15 s). Then it closes them. The pod `terminationGracePeriodSeconds` (Kubernetes default 30 s) must be greater than `--shutdown-timeout`.
-- After an error, the agent waits and opens a new stream. The wait grows from 1 s to 30 s.
-- The agent sends client keepalive pings every 6 minutes (timeout 20 s). The collector default `MinTime` is 5 minutes, so the pings are allowed.
+- Each call has a timeout of 10 s. After an error that is not permanent, the agent waits 1 s, doubled up to 5 min, and sends the chunk again.
+- At shutdown, the collector waits for open calls up to `--shutdown-timeout` (default 15 s). Then it closes them. The pod `terminationGracePeriodSeconds` (Kubernetes default 30 s) must be greater than `--shutdown-timeout`.
+- The agent sends client keepalive pings every 6 minutes (timeout 20 s) while a call is open. The collector default `MinTime` is 5 minutes, so the pings are allowed.
 
 ## Listeners
 
@@ -56,8 +57,8 @@ Errors:
 
 | Code | Cause |
 |---|---|
+| `InvalidArgument` | The report is not valid (for example `chunk_count` is 0), or `cost-cluster-id` is missing or not valid. The status message names the problems. |
 | `Unauthenticated` | The `authorization` metadata is missing, is not a Bearer token, or the verifier rejects the token. |
-| `InvalidArgument` | `cost-cluster-id` is missing or not valid. |
 
 On an `auth=none` listener, the tenant ID is `local`.
 
@@ -99,20 +100,19 @@ grpcurl -cacert ca.crt \
   cost.example.com:443 list
 ```
 
-Call `Send` as a client stream. `-d @` reads the request messages from stdin. Put one JSON message after another:
+Call `Report` with one JSON message. This is an example with the minimum fields:
 
 ```bash
 grpcurl -cacert ca.crt \
   -H "authorization: Bearer ${TOKEN}" \
   -H 'cost-cluster-id: 7c1e0a52-3f64-4b0e-9a57-0d1f2a6b8c11' \
   -H 'cost-cluster-name: prod-eu' \
-  -d @ cost.example.com:443 cost.v1.IngestService/Send <<'JSON'
-{"example": {"id": "1", "text": "hello"}}
-{"example": {"id": "2", "text": "world"}}
-JSON
+  -d '{"windowStart": "2026-12-03T10:00:00Z", "windowEnd": "2026-12-03T10:15:00Z",
+       "observedTo": "2026-12-03T10:15:00Z", "computedAt": "2026-12-03T10:15:01Z", "chunkCount": 1}' \
+  cost.example.com:443 cost.v1.IngestService/Report
 ```
 
-The collector answers with the number of messages: `{"received": "2"}`.
+The collector answers with the ack: `{}`.
 
 ## Expose the collector
 
@@ -156,7 +156,7 @@ The Service port must have `appProtocol: kubernetes.io/h2c`. The gateway termina
 ### Envoy Gateway
 
 Envoy Gateway supports `GRPCRoute` (v1). Its docs (v1.10) show a `GRPCRoute` that attaches to a `Gateway` and test it with `grpcurl`.
-A stream can live longer than the Envoy default request timeout of 15 s. Set `requestTimeout` to `0s` in a `BackendTrafficPolicy` for the route, or the stream closes.
+A `Report` call is short and fits in the Envoy default request timeout of 15 s.
 Source: [Envoy Gateway v1.10, gRPC routing](https://gateway.envoyproxy.io/docs/tasks/traffic/grpc-routing/) (checked 2026-12-01).
 
 ### Traefik
@@ -196,7 +196,6 @@ The annotation applies to all ports of the Service. Traefik then also calls the 
 An ALB target group can use the protocol version `gRPC`. Then the ALB sends gRPC to the targets.
 Limits from the AWS docs: the listener protocol must be HTTPS, the listener rule action must be `forward`, and the target type must be `instance` or `ip`.
 You must give a custom health check method in the form `/package.service/method`, and the gRPC status codes that mean success.
-The ALB supports client-side streaming.
 Source: [AWS, Target groups for Application Load Balancers, Protocol version](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html#target-group-protocol-version) (checked 2026-12-01).
 For the health check method, use `/grpc.health.v1.Health/Check`. It is open on the listener.
 

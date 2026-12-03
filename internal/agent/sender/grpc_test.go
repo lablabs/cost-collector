@@ -3,7 +3,6 @@ package sender
 import (
 	"context"
 	"net"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +14,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
@@ -87,55 +88,168 @@ func TestMetadataKeysMatchCollector(t *testing.T) {
 	}
 }
 
-func msg(id string) *costv1.ExampleMessage {
-	return &costv1.ExampleMessage{Id: id, Text: "x"}
+// testReport returns a valid one-chunk report.
+func testReport() *costv1.ReportRequest {
+	ws := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	return &costv1.ReportRequest{
+		WindowStart:  timestamppb.New(ws),
+		WindowEnd:    timestamppb.New(ws.Add(15 * time.Minute)),
+		ObservedFrom: timestamppb.New(ws),
+		ObservedTo:   timestamppb.New(ws.Add(15 * time.Minute)),
+		ComputedAt:   timestamppb.New(ws.Add(15*time.Minute + time.Second)),
+		ChunkCount:   1,
+		Pods:         []*costv1.PodUsage{{Name: "web", RunSeconds: 60}},
+	}
 }
 
-func TestGRPCSenderReconnects(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "ingest.sock")
-	spec := "unix://" + sock
-	l1, err := net.Listen("unix", sock)
+// fakeIngest records each Report call. fn sets the reply; nil means an empty response.
+type fakeIngest struct {
+	costv1.UnimplementedIngestServiceServer
+	mu   sync.Mutex
+	reqs []*costv1.ReportRequest
+	mds  []metadata.MD
+	fn   func(ctx context.Context) error
+}
+
+func (f *fakeIngest) Report(ctx context.Context, r *costv1.ReportRequest) (*costv1.ReportResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	f.mu.Lock()
+	f.reqs = append(f.reqs, r)
+	f.mds = append(f.mds, md)
+	fn := f.fn
+	f.mu.Unlock()
+	if fn != nil {
+		if err := fn(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return &costv1.ReportResponse{}, nil
+}
+
+// startFake serves f on a local TCP port and returns the address.
+func startFake(t *testing.T, f *fakeIngest) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var log1, log2 logBuf
-	stop1 := startServer(t, spec, l1, nil, log1.logger())
+	gs := grpc.NewServer()
+	costv1.RegisterIngestServiceServer(gs, f)
+	go func() { _ = gs.Serve(l) }()
+	t.Cleanup(gs.Stop)
+	return l.Addr().String()
+}
 
-	s, err := NewGRPCSender(GRPCConfig{
-		Endpoint: spec, ClusterID: "c1",
-		InitialBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
-	}, logr.Discard())
+func TestGRPCSendReport(t *testing.T) {
+	f := &fakeIngest{}
+	addr := startFake(t, f)
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: addr, Token: "tok", ClusterID: "c1", ClusterName: "prod"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	ctx := context.Background()
-	if err := s.Send(ctx, msg("1")); err != nil {
-		t.Fatal(err)
+	r := testReport()
+	if err := s.Send(context.Background(), mustChunk(t, r)); err != nil {
+		t.Fatalf("Send: %v", err)
 	}
-	log1.waitFor(t, "received", 1)
-
-	stop1()
-	l2, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reqs) != 1 || !proto.Equal(f.reqs[0], r) {
+		t.Fatalf("server got %v, want one copy of the report", f.reqs)
 	}
-	startServer(t, spec, l2, nil, log2.logger())
-
-	deadline := time.Now().Add(10 * time.Second)
-	for log2.count("received") < 1 {
-		if time.Now().After(deadline) {
-			t.Fatal("second server received nothing")
+	md := f.mds[0]
+	for k, want := range map[string]string{"authorization": "Bearer tok", MDClusterID: "c1", MDClusterName: "prod"} {
+		if got := md.Get(k); len(got) != 1 || got[0] != want {
+			t.Errorf("metadata %s = %v, want %q", k, got, want)
 		}
-		_ = s.Send(ctx, msg("2"))
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err := s.Send(ctx, msg("3")); err != nil {
-		t.Fatalf("send after reconnect: %v", err)
 	}
 }
 
-func TestGRPCSenderSendsIdentity(t *testing.T) {
+func TestGRPCSendNoOptionalMetadata(t *testing.T) {
+	f := &fakeIngest{}
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.Send(context.Background(), mustChunk(t, testReport())); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if md := f.mds[0]; len(md.Get("authorization")) != 0 || len(md.Get(MDClusterName)) != 0 {
+		t.Fatalf("metadata = %v, want no authorization and no cluster name", md)
+	}
+}
+
+func TestGRPCSendError(t *testing.T) {
+	f := &fakeIngest{fn: func(context.Context) error { return status.Error(codes.InvalidArgument, "bad report") }}
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	err = s.Send(context.Background(), mustChunk(t, testReport()))
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("Send = %v, want InvalidArgument", err)
+	}
+}
+
+func TestGRPCSendCallTimeout(t *testing.T) {
+	f := &fakeIngest{fn: func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1", CallTimeout: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	start := time.Now()
+	err = s.Send(context.Background(), mustChunk(t, testReport()))
+	if status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("Send = %v, want DeadlineExceeded", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Send took %s, want about 100ms", d)
+	}
+}
+
+func TestGRPCSendDefaultCallTimeout(t *testing.T) {
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: "127.0.0.1:1", ClusterID: "c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if got := s.(*grpcSender).cfg.CallTimeout; got != 10*time.Second {
+		t.Fatalf("CallTimeout = %s, want 10s", got)
+	}
+}
+
+// TestGRPCSendCtxDeadline checks that a ctx deadline shorter than CallTimeout ends the call.
+func TestGRPCSendCtxDeadline(t *testing.T) {
+	f := &fakeIngest{fn: func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1", CallTimeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := s.Send(ctx, mustChunk(t, testReport())); status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("Send = %v, want DeadlineExceeded", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Send took %s, want about 100ms", d)
+	}
+}
+
+// TestGRPCSendToCollector sends a report through the real ingest server with token auth.
+func TestGRPCSendToCollector(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -150,142 +264,95 @@ func TestGRPCSenderSendsIdentity(t *testing.T) {
 	}
 	s, err := NewGRPCSender(GRPCConfig{
 		Endpoint: l.Addr().String(), Token: token, ClusterID: "c1", ClusterName: "prod",
-	}, logr.Discard())
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Send(context.Background(), msg("1")); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		// Unary calls carry the metadata on each call.
+		if err := s.Send(context.Background(), mustChunk(t, testReport())); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	log.waitFor(t, `"tenantID"="acme" "clusterID"="c1" "clusterName"="prod"`, 1)
+	log.waitFor(t, `"tenantID"="acme" "clusterID"="c1" "clusterName"="prod"`, 2)
+	log.waitFor(t, `"chunk"="1/1" "pods"=1`, 2)
 }
 
-func TestGRPCSenderStalledPeer(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	var conns []net.Conn
-	var mu sync.Mutex
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			conns = append(conns, c) // Accept and never answer.
-			mu.Unlock()
-		}
-	}()
-	defer func() {
-		mu.Lock()
-		defer mu.Unlock()
-		for _, c := range conns {
-			_ = c.Close()
-		}
-	}()
-
-	s, err := NewGRPCSender(GRPCConfig{
-		Endpoint: l.Addr().String(), ClusterID: "c1",
-		InitialBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
-		CloseTimeout: 200 * time.Millisecond,
-	}, logr.Discard())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	if err := s.Send(ctx, msg("1")); err == nil {
-		t.Fatal("Send to a stalled peer returned nil")
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Fatalf("Send took %v, want under 1s", d)
-	}
-	start = time.Now()
-	_ = s.Close()
-	if d := time.Since(start); d > time.Second {
-		t.Fatalf("Close took %v, want under 1s", d)
-	}
-}
-
-func TestGRPCSenderRejectedGrowsBackoff(t *testing.T) {
+func TestGRPCSendRejectedToken(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	startServer(t, "tcp://"+l.Addr().String()+"?auth=token", l, identity.NewDevVerifier(logr.Discard()), logr.Discard())
-
-	s, err := NewGRPCSender(GRPCConfig{
-		Endpoint: l.Addr().String(), Token: "not-a-token", ClusterID: "c1",
-		InitialBackoff: 10 * time.Millisecond, MaxBackoff: 80 * time.Millisecond,
-	}, logr.Discard())
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: l.Addr().String(), Token: "not-a-token", ClusterID: "c1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	gs := s.(*grpcSender)
-	ctx := context.Background()
-	errs := 0
-	for i := 0; i < 12; i++ {
-		err := s.Send(ctx, msg("1"))
-		if err == nil {
-			continue
-		}
-		errs++
-		if c := status.Code(err); c != codes.Unauthenticated {
-			t.Fatalf("code = %v, want Unauthenticated (%v)", c, err)
-		}
-	}
-	if errs != 12 {
-		t.Fatalf("%d errors in 12 sends, want all", errs)
-	}
-	if got := gs.currentBackoff(); got != 80*time.Millisecond {
-		t.Fatalf("backoff = %v, want 80ms (max)", got)
+	if err := s.Send(context.Background(), mustChunk(t, testReport())); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("Send = %v, want Unauthenticated", err)
 	}
 }
 
-// blockingServer accepts a stream, sends the headers and then waits until the stream ends.
-type blockingServer struct {
-	costv1.UnimplementedIngestServiceServer
-}
-
-func (blockingServer) Send(stream costv1.IngestService_SendServer) error {
-	if err := stream.SendHeader(metadata.MD{}); err != nil {
-		return err
-	}
-	<-stream.Context().Done()
-	return stream.Context().Err()
-}
-
-func TestGRPCSenderCloseTimeout(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+func TestGRPCCloseClosesConnection(t *testing.T) {
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, &fakeIngest{}), ClusterID: "c1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	gs := grpc.NewServer()
-	costv1.RegisterIngestServiceServer(gs, blockingServer{})
-	go func() { _ = gs.Serve(l) }()
-	defer gs.Stop()
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := s.Send(context.Background(), mustChunk(t, testReport())); status.Code(err) != codes.Canceled {
+		t.Fatalf("Send after Close = %v, want Canceled", err)
+	}
+}
 
-	s, err := NewGRPCSender(GRPCConfig{
-		Endpoint: l.Addr().String(), ClusterID: "c1", CloseTimeout: 200 * time.Millisecond,
-	}, logr.Discard())
+func TestGRPCSendPermanentErrors(t *testing.T) {
+	tests := []struct {
+		code      codes.Code
+		permanent bool
+	}{
+		{codes.InvalidArgument, true},
+		{codes.ResourceExhausted, true},
+		{codes.Unavailable, false},
+		{codes.Unauthenticated, false},
+		{codes.Internal, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.code.String(), func(t *testing.T) {
+			f := &fakeIngest{fn: func(context.Context) error { return status.Error(tc.code, "x") }}
+			s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			err = s.Send(context.Background(), mustChunk(t, testReport()))
+			if status.Code(err) != tc.code {
+				t.Errorf("Send = %v, want code %s", err, tc.code)
+			}
+			if got := IsPermanent(err); got != tc.permanent {
+				t.Errorf("IsPermanent(%v) = %v, want %v", err, got, tc.permanent)
+			}
+		})
+	}
+}
+
+func TestGRPCSendBadChunkIsPermanent(t *testing.T) {
+	f := &fakeIngest{}
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Send(context.Background(), msg("1")); err != nil {
-		t.Fatal(err)
+	defer func() { _ = s.Close() }()
+	if err := s.Send(context.Background(), Chunk{Data: []byte{0xff, 0xff, 0xff}}); !IsPermanent(err) {
+		t.Fatalf("Send = %v, want a permanent error", err)
 	}
-	start := time.Now()
-	_ = s.Close()
-	d := time.Since(start)
-	if d < 150*time.Millisecond || d > time.Second {
-		t.Fatalf("Close took %v, want about the 200ms CloseTimeout", d)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reqs) != 0 {
+		t.Fatalf("server got %d calls, want 0", len(f.reqs))
 	}
 }

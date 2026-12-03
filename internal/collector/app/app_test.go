@@ -19,10 +19,8 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/health/grpc_health_v1"
 
-	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
-	"github.com/lablabs/cost-collector/internal/collector/ingest"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
 	"github.com/lablabs/cost-collector/internal/identity"
 )
@@ -476,16 +474,13 @@ func TestServeShutdownWithOpenGRPCStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	sctx := metadata.AppendToOutgoingContext(context.Background(), ingest.MDClusterID, "c1")
-	stream, err := costv1.NewIngestServiceClient(conn).Send(sctx)
+	// A health watch is a stream that stays open.
+	w, err := grpc_health_v1.NewHealthClient(conn).Watch(context.Background(), &grpc_health_v1.HealthCheckRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stream.Send(&costv1.SendRequest{Body: &costv1.SendRequest_Example{Example: &costv1.ExampleMessage{Id: "1"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := stream.Header(); err != nil {
-		t.Fatalf("stream header: %v", err)
+	if _, err := w.Recv(); err != nil {
+		t.Fatalf("watch: %v", err)
 	}
 
 	cancel()

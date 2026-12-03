@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/agent/ledger"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +45,7 @@ func reconcilePod(t *testing.T, r *PodReconciler) {
 func TestPodReconcileAdded(t *testing.T) {
 	var lines []string
 	c := fake.NewClientBuilder().WithObjects(testPod("a", "Pending")).Build()
-	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines)))
+	reconcilePod(t, NewPodReconciler(c, ledger.New(), captureLogger(&lines)))
 	if len(lines) != 1 || !strings.Contains(lines[0], `"change"="added"`) || !strings.Contains(lines[0], `"node_name"="n1"`) ||
 		!strings.Contains(lines[0], `"changed"=[]`) {
 		t.Fatalf("lines = %v, want one added line", lines)
@@ -53,7 +55,7 @@ func TestPodReconcileAdded(t *testing.T) {
 func TestPodReconcileNoChange(t *testing.T) {
 	var lines []string
 	c := fake.NewClientBuilder().WithObjects(testPod("a", "Pending")).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 	reconcilePod(t, r)
 	if len(lines) != 1 {
@@ -65,7 +67,7 @@ func TestPodReconcileUpdated(t *testing.T) {
 	var lines []string
 	pod := testPod("a", "Pending")
 	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 
 	pod.Status.Phase = corev1.PodRunning
@@ -85,7 +87,7 @@ func TestPodReconcilePendingToFailed(t *testing.T) {
 	pod := testPod("a", "Pending")
 	pod.Spec.NodeName = ""
 	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 
 	pod.Status.Phase = corev1.PodFailed
@@ -102,7 +104,7 @@ func TestPodReconcileRemoved(t *testing.T) {
 	var lines []string
 	pod := testPod("a", "Running")
 	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 
 	if err := c.Delete(context.Background(), pod); err != nil {
@@ -122,7 +124,7 @@ func TestPodReconcileRecreatedSameName(t *testing.T) {
 	var lines []string
 	pod := testPod("a", "Running")
 	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 
 	if err := c.Delete(context.Background(), pod); err != nil {
@@ -142,7 +144,7 @@ func TestPodReconcileRecreatedSameName(t *testing.T) {
 func TestPodReconcileUnknownNotFound(t *testing.T) {
 	var lines []string
 	c := fake.NewClientBuilder().Build()
-	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines)))
+	reconcilePod(t, NewPodReconciler(c, ledger.New(), captureLogger(&lines)))
 	if len(lines) != 0 {
 		t.Fatalf("lines = %v, want none", lines)
 	}
@@ -155,7 +157,7 @@ func (failingReader) Get(context.Context, client.ObjectKey, client.Object, ...cl
 }
 
 func TestPodReconcileGetError(t *testing.T) {
-	r := NewPodReconciler(failingReader{}, logr.Discard())
+	r := NewPodReconciler(failingReader{}, ledger.New(), logr.Discard())
 	if _, err := r.Reconcile(context.Background(), podReq); err == nil {
 		t.Fatal("Reconcile() error = nil, want error")
 	}
@@ -193,7 +195,7 @@ func TestPodReconcileP2Bound(t *testing.T) {
 	pod := testPod("a", "Pending")
 	pod.Spec.NodeName = ""
 	c := fake.NewClientBuilder().WithObjects(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 
 	pod.Spec.NodeName = "n1"
@@ -210,7 +212,7 @@ func TestPodReconcileP2Bound(t *testing.T) {
 func TestPodReconcileP3CreatedBound(t *testing.T) {
 	var lines []string
 	c := fake.NewClientBuilder().WithObjects(testPod("a", "Running")).Build()
-	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines)))
+	reconcilePod(t, NewPodReconciler(c, ledger.New(), captureLogger(&lines)))
 	expectLines(t, lines, []string{`"change"="added"`, `"node_name"="n1"`, `"phase"="Running"`})
 }
 
@@ -219,7 +221,7 @@ func TestPodReconcileP4Unschedulable(t *testing.T) {
 	pod := testPod("a", "Pending")
 	pod.Spec.NodeName = ""
 	c := fake.NewClientBuilder().WithObjects(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	for range 3 {
 		reconcilePod(t, r)
 	}
@@ -230,7 +232,7 @@ func TestPodReconcileP8JobSucceeded(t *testing.T) {
 	var lines []string
 	pod := testPod("a", "Running")
 	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 
 	pod.Status.Phase = corev1.PodSucceeded
@@ -253,7 +255,7 @@ func TestPodReconcileP9Evicted(t *testing.T) {
 	var lines []string
 	pod := testPod("a", "Running")
 	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 
 	pod.Status.Phase = corev1.PodFailed
@@ -273,7 +275,7 @@ func TestPodReconcileP10DeleteStarts(t *testing.T) {
 	pod := testPod("a", "Running")
 	pod.Finalizers = []string{"test/hold"}
 	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 
 	if err := c.Delete(context.Background(), pod); err != nil {
@@ -302,7 +304,7 @@ func TestPodReconcileP12ForceDelete(t *testing.T) {
 	var lines []string
 	pod := testPod("a", "Running")
 	c := fake.NewClientBuilder().WithObjects(pod).WithStatusSubresource(pod).Build()
-	r := NewPodReconciler(c, captureLogger(&lines))
+	r := NewPodReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcilePod(t, r)
 
 	if err := c.Delete(context.Background(), pod); err != nil {
@@ -320,15 +322,96 @@ func TestPodReconcileN9UnknownNode(t *testing.T) {
 	pod := testPod("a", "Running")
 	pod.Spec.NodeName = "ghost"
 	c := fake.NewClientBuilder().WithObjects(pod).Build()
-	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines)))
+	reconcilePod(t, NewPodReconciler(c, ledger.New(), captureLogger(&lines)))
 	expectLines(t, lines, []string{`"change"="added"`, `"node_name"="ghost"`})
 }
 
 func TestPodReconcileA1Restart(t *testing.T) {
 	var lines1, lines2 []string
 	c := fake.NewClientBuilder().WithObjects(testPod("a", "Running")).Build()
-	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines1)))
-	reconcilePod(t, NewPodReconciler(c, captureLogger(&lines2)))
+	reconcilePod(t, NewPodReconciler(c, ledger.New(), captureLogger(&lines1)))
+	reconcilePod(t, NewPodReconciler(c, ledger.New(), captureLogger(&lines2)))
 	expectLines(t, lines1, []string{`"change"="added"`, `"uid"="a"`})
 	expectLines(t, lines2, []string{`"change"="added"`, `"uid"="a"`})
+}
+
+// ledgerPods returns the Pods of a wide report window of l.
+func ledgerPods(l *ledger.Ledger) []*costv1.PodUsage {
+	var pods []*costv1.PodUsage
+	for _, r := range l.Build(wideWindow()) {
+		pods = append(pods, r.Pods...)
+	}
+	return pods
+}
+
+// wideWindow returns build parameters that cover the test times.
+func wideWindow() ledger.BuildParams {
+	return ledger.BuildParams{
+		WindowStart:  time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC),
+		WindowEnd:    time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC),
+		ObservedFrom: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC),
+		ObservedTo:   time.Date(2026, 12, 3, 23, 0, 0, 0, time.UTC),
+	}
+}
+
+func scheduledPod(uid string, at time.Time) *corev1.Pod {
+	p := testPod(uid, "Running")
+	p.Status.Conditions = []corev1.PodCondition{
+		{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(at)},
+	}
+	return p
+}
+
+func TestPodReconcilerFeedsLedger(t *testing.T) {
+	sched := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 3, 10, 7, 46, 0, time.UTC)
+	pod := scheduledPod("a", sched)
+	c := fake.NewClientBuilder().WithObjects(pod).Build()
+	l := ledger.New()
+	r := NewPodReconciler(c, l, logr.Discard())
+	r.now = func() time.Time { return end }
+	reconcilePod(t, r)
+
+	pods := ledgerPods(l)
+	if len(pods) != 1 || pods[0].Uid != "a" || pods[0].EndedAt != nil {
+		t.Fatalf("pods = %v, want one running Pod a", pods)
+	}
+	if err := c.Delete(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	reconcilePod(t, r)
+	pods = ledgerPods(l)
+	if len(pods) != 1 || !pods[0].EndedAt.AsTime().Equal(end) || pods[0].EndReason != costv1.EndReason_END_REASON_DELETED {
+		t.Fatalf("pods = %v, want Pod a ended at %v as DELETED", pods, end)
+	}
+}
+
+func TestPodReconcilerUIDChangeEndsOldPod(t *testing.T) {
+	sched := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC)
+	old := scheduledPod("a", sched)
+	c := fake.NewClientBuilder().WithObjects(old).Build()
+	l := ledger.New()
+	r := NewPodReconciler(c, l, logr.Discard())
+	r.now = func() time.Time { return now }
+	reconcilePod(t, r)
+
+	if err := c.Delete(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Create(context.Background(), scheduledPod("b", now)); err != nil {
+		t.Fatal(err)
+	}
+	reconcilePod(t, r)
+
+	byUID := map[string]*costv1.PodUsage{}
+	for _, p := range ledgerPods(l) {
+		byUID[p.Uid] = p
+	}
+	if a := byUID["a"]; a == nil || a.EndedAt == nil || a.EndReason != costv1.EndReason_END_REASON_DELETED {
+		t.Fatalf("old Pod = %v, want ended DELETED", a)
+	}
+	if b := byUID["b"]; b == nil || b.EndedAt != nil {
+		t.Fatalf("new Pod = %v, want running", b)
+	}
 }

@@ -2,9 +2,12 @@ package controller
 
 import (
 	"context"
+	"github.com/lablabs/cost-collector/internal/agent/ledger"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -16,7 +19,7 @@ func TestNodeReconcileAddedUpdatedRemoved(t *testing.T) {
 	var lines []string
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1", UID: "u1"}}
 	c := fake.NewClientBuilder().WithObjects(node).Build()
-	r := NewNodeReconciler(c, captureLogger(&lines))
+	r := NewNodeReconciler(c, ledger.New(), captureLogger(&lines))
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: "n1"}}
 	reconcileOnce := func() {
 		t.Helper()
@@ -61,7 +64,7 @@ func TestNodeReconcileRecreatedSameName(t *testing.T) {
 	var lines []string
 	old := testNode("a")
 	c := fake.NewClientBuilder().WithObjects(old).Build()
-	r := NewNodeReconciler(c, captureLogger(&lines))
+	r := NewNodeReconciler(c, ledger.New(), captureLogger(&lines))
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: "n1"}}
 	if _, err := r.Reconcile(context.Background(), req); err != nil {
 		t.Fatal(err)
@@ -84,7 +87,7 @@ func TestNodeReconcileRecreatedSameName(t *testing.T) {
 
 func TestNodeReconcileUnknownNotFound(t *testing.T) {
 	var lines []string
-	r := NewNodeReconciler(fake.NewClientBuilder().Build(), captureLogger(&lines))
+	r := NewNodeReconciler(fake.NewClientBuilder().Build(), ledger.New(), captureLogger(&lines))
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: "n1"}}
 	if _, err := r.Reconcile(context.Background(), req); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
@@ -108,7 +111,7 @@ func TestNodeReconcileN5DeleteStarts(t *testing.T) {
 	node := testNode("a")
 	node.Finalizers = []string{"test/hold"}
 	c := fake.NewClientBuilder().WithObjects(node).Build()
-	r := NewNodeReconciler(c, captureLogger(&lines))
+	r := NewNodeReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcileNode(t, r)
 
 	if err := c.Delete(context.Background(), node); err != nil {
@@ -134,7 +137,7 @@ func TestNodeReconcileN4LabelsIgnored(t *testing.T) {
 	var lines []string
 	node := testNode("a")
 	c := fake.NewClientBuilder().WithObjects(node).Build()
-	r := NewNodeReconciler(c, captureLogger(&lines))
+	r := NewNodeReconciler(c, ledger.New(), captureLogger(&lines))
 	reconcileNode(t, r)
 
 	node.Labels = map[string]string{"a": "b"}
@@ -144,4 +147,29 @@ func TestNodeReconcileN4LabelsIgnored(t *testing.T) {
 	}
 	reconcileNode(t, r)
 	expectLines(t, lines, []string{`"change"="added"`})
+}
+
+func TestNodeReconcilerFeedsLedger(t *testing.T) {
+	created := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 3, 10, 7, 46, 0, time.UTC)
+	node := testNode("a")
+	node.CreationTimestamp = metav1.NewTime(created)
+	c := fake.NewClientBuilder().WithObjects(node).Build()
+	l := ledger.New()
+	r := NewNodeReconciler(c, l, logr.Discard())
+	r.now = func() time.Time { return end }
+	reconcileNode(t, r)
+
+	nodes := l.Build(wideWindow())[0].Nodes
+	if len(nodes) != 1 || nodes[0].Uid != "a" || nodes[0].EndedAt != nil {
+		t.Fatalf("nodes = %v, want one running Node a", nodes)
+	}
+	if err := c.Delete(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	reconcileNode(t, r)
+	nodes = l.Build(wideWindow())[0].Nodes
+	if len(nodes) != 1 || !nodes[0].EndedAt.AsTime().Equal(end) {
+		t.Fatalf("nodes = %v, want Node a ended at %v", nodes, end)
+	}
 }
