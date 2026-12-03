@@ -26,6 +26,10 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		wssAgentRelease = "cost-agent-nats-wss"
 		wssAgentNS      = "cost-agent-nats-wss"
 		wssTenant       = "e2e-nats-wss"
+		// The third agent has a token signed by another key. The collector must reject its login.
+		badAgentRelease = "cost-agent-nats-bad"
+		badAgentNS      = "cost-agent-nats-bad"
+		badTenant       = "e2e-nats-bad"
 		// The HTTP port and the WebSocket port have their own Ingress and their own host.
 		natsHost   = "cost-nats.e2e.local"
 		apiHost    = "cost-api.e2e.local"
@@ -71,12 +75,15 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		caSum := fmt.Sprintf("%x", sha256.Sum256(caPEM))
 
-		By("installing the collector with 3 NATS nodes, a WebSocket Ingress and an HTTP Ingress")
+		By("installing the collector with 3 NATS nodes, a WebSocket Ingress, an HTTP Ingress and the public JWK set")
 		seed, err := devIssuerSeed()
+		Expect(err).NotTo(HaveOccurred())
+		_, publicJWKS, err := authKeys()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(helmInstall(collectorRelease, collectorNS,
 			"--set", "mode=remote-nats",
 			"--set", "agent.enabled=false",
+			"--set-file", "collector.auth.jwks.value="+publicJWKS,
 			"--set", "collector.replicaCount=3",
 			"--set", "collector.nats.issuerSeed.value="+seed,
 			"--set", "collector.nats.websocket.ingress.enabled=true",
@@ -91,8 +98,8 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 			"--set", "collector.http.ingress.tls[0].hosts[0]="+apiHost,
 		)).To(Succeed())
 
-		By("installing the agent with a dev token")
-		token, err := devToken(tenant)
+		By("installing the agent with a signed token")
+		token, err := signToken("--tenant-id", tenant)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(helmInstall(agentRelease, agentNS,
 			"--set", "mode=remote-nats",
@@ -104,7 +111,7 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		)).To(Succeed())
 
 		By("installing a second agent that connects with wss:// through the Ingress")
-		wssToken, err := devToken(wssTenant)
+		wssToken, err := signToken("--tenant-id", wssTenant)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(helmInstall(wssAgentRelease, wssAgentNS,
 			"--set", "mode=remote-nats",
@@ -125,7 +132,9 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		dumpLogs(collectorNS, collectorPods)
 		dumpLogs(agentNS, agentPods)
 		dumpLogs(wssAgentNS, agentPods)
+		dumpLogs(badAgentNS, agentPods)
 		dumpLogs(traefikNS, "app.kubernetes.io/name=traefik")
+		helmUninstall(badAgentRelease, badAgentNS)
 		helmUninstall(wssAgentRelease, wssAgentNS)
 		helmUninstall(agentRelease, agentNS)
 		helmUninstall(collectorRelease, collectorNS)
@@ -169,12 +178,35 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		Eventually(expectMetaCluster, timeout, interval).Should(Succeed())
 	})
 
-	It("logs the development warning", func() {
+	It("rejects a token signed by another key", func() {
+		clusterID, err := kubeSystemUID()
+		Expect(err).NotTo(HaveOccurred())
+
+		By("installing a third agent with a token from another key set")
+		private, _, err := newKeySet(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		badToken, err := signTokenWith(private, "--tenant-id", badTenant)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(helmInstall(badAgentRelease, badAgentNS,
+			"--set", "mode=remote-nats",
+			"--set", "collector.enabled=false",
+			"--set", "agent.clusterName="+clusterName,
+			"--set", "agent.transport.natsUrl=nats://"+natsService+"."+collectorNS+":4222",
+			"--set", "agent.report.window="+reportWindow,
+			"--set", "agent.token.value="+badToken,
+		)).To(Succeed())
+
+		By("waiting for the rejected login in the collector log")
 		Eventually(func(g Gomega) {
 			out, err := utils.Kubectl("-n", collectorNS, "logs", "-l", collectorPods, "-c", container, "--tail=-1")
 			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(out).To(ContainSubstring("token signatures are not verified"))
+			g.Expect(out).To(ContainSubstring("login rejected"))
 		}, timeout, interval).Should(Succeed())
+
+		By("checking that no report of tenant " + badTenant + " arrives in two report windows")
+		Consistently(func(g Gomega) {
+			g.Expect(tenantLinesOf(g, badTenant, clusterID)).To(BeEmpty())
+		}, "25s", interval).Should(Succeed())
 	})
 
 	It("receives reports over NATS", func() {

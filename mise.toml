@@ -377,6 +377,7 @@ helm upgrade --install traefik traefik/traefik --version "$TRAEFIK_CHART_VERSION
 
 [tasks."eks:template"]
 description = "Render all EKS modes (ECR images) into build/eks/ and print the install steps. With a mode (local-grpc, remote-grpc, remote-nats): print it to stdout"
+depends = ["build"]
 run = "deploy/eks.sh template"
 
 [tasks."eks:install:local-grpc"]

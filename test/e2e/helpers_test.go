@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -71,9 +72,51 @@ func kubeSystemUID() (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-// devToken returns an unsigned development JWT for tenant from `cost-collector dev-token`.
-func devToken(tenant string) (string, error) {
-	return collectorOutput("dev-token", "--tenant-id", tenant)
+// suiteKeys holds the JWK set files that authKeys creates once for the suite.
+var suiteKeys struct {
+	once                 sync.Once
+	dir, private, public string
+	err                  error
+}
+
+// authKeys returns the private and public JWK set files of the suite. The first call runs `cost-collector jwks generate`.
+func authKeys() (privatePath, publicPath string, err error) {
+	suiteKeys.once.Do(func() {
+		if suiteKeys.dir, suiteKeys.err = os.MkdirTemp("", "cost-e2e-jwks-"); suiteKeys.err != nil {
+			return
+		}
+		suiteKeys.private, suiteKeys.public, suiteKeys.err = newKeySet(suiteKeys.dir)
+	})
+	return suiteKeys.private, suiteKeys.public, suiteKeys.err
+}
+
+// removeAuthKeys deletes the JWK set files of the suite.
+func removeAuthKeys() {
+	if suiteKeys.dir != "" {
+		_ = os.RemoveAll(suiteKeys.dir)
+	}
+}
+
+// newKeySet runs `cost-collector jwks generate` into dir and returns the private and public JWK set files.
+func newKeySet(dir string) (privatePath, publicPath string, err error) {
+	privatePath = filepath.Join(dir, "private.jwks.json")
+	publicPath = filepath.Join(dir, "public.jwks.json")
+	_, err = collectorOutput("jwks", "generate", "--private-out", privatePath, "--public-out", publicPath)
+	return privatePath, publicPath, err
+}
+
+// signToken returns a token signed with the suite key set. args go to `cost-collector token sign`, for example --tenant-id.
+func signToken(args ...string) (string, error) {
+	private, _, err := authKeys()
+	if err != nil {
+		return "", err
+	}
+	return signTokenWith(private, args...)
+}
+
+// signTokenWith returns a token signed with the private JWK set file privatePath.
+func signTokenWith(privatePath string, args ...string) (string, error) {
+	return collectorOutput(append([]string{"token", "sign", "--jwks", privatePath}, args...)...)
 }
 
 // devIssuerSeed returns a new NATS account NKey seed from `cost-collector dev-issuer-seed`.
