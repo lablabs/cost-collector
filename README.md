@@ -24,7 +24,8 @@ Install the collector centrally (mode `remote-grpc`):
 helm upgrade --install cost-collector oci://ghcr.io/lablabs/cost-collector/cost-collector \
   --namespace cost-collector --create-namespace \
   --set mode=remote-grpc \
-  --set agent.enabled=false
+  --set agent.enabled=false \
+  --set collector.auth.jwks.url=https://platform.example.com/.well-known/jwks.json
 ```
 
 Install the agent in a customer cluster (mode `remote-grpc`):
@@ -53,7 +54,8 @@ helm upgrade --install cost-collector oci://ghcr.io/lablabs/cost-collector/cost-
   --set mode=remote-nats \
   --set agent.enabled=false \
   --set collector.replicaCount=3 \
-  --set collector.nats.issuerSeed.existingSecret=cost-collector-issuer
+  --set collector.nats.issuerSeed.existingSecret=cost-collector-issuer \
+  --set collector.auth.jwks.url=https://platform.example.com/.well-known/jwks.json
 ```
 
 Install the agent in a customer cluster (mode `remote-nats`):
@@ -91,13 +93,14 @@ Rules:
 - In `local-grpc`, the pod uses the agent ServiceAccount. Pod-level settings (security context, `nodeSelector`, `tolerations`, `affinity`) come from the `collector` values. `collector.service.port`, `agent.health.port` and `agent.metrics.port` must differ.
 - In `remote-grpc`, an enabled agent needs `agent.transport.collectorEndpoint` and a token (`agent.token.value` or `agent.token.existingSecret`). The chart mounts the token at `/var/run/cost-agent/token`.
 - In `remote-nats`, an enabled agent needs `agent.transport.natsUrl` and a token. The URL must use `nats://`, `ws://` or `wss://` and must not contain user info. A `wss://` URL enables TLS. The embedded NATS server has no `tls://` listener, so the chart rejects a `tls://` URL. `agent.transport.tls` is not used.
+- In `remote-grpc` and `remote-nats`, an enabled collector needs exactly one public JWK set source: `collector.auth.jwks.value`, `collector.auth.jwks.existingSecret`, `collector.auth.jwks.existingConfigMap` or `collector.auth.jwks.url`. The chart fails without one. The JWK set file mounts at `/var/run/cost-collector/jwks/<key>`. `local-grpc` has no auth and ignores `collector.auth`.
 - In `remote-nats`, an enabled collector needs the callout issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). All pods use the same seed.
 - In `remote-nats`, rotating the issuer seed needs a short outage. The route password comes from the seed, so a rolling update stalls. Restart all collector pods at the same time: scale the StatefulSet to 0 and back, or delete all collector pods. The `checksum/issuer-seed` annotation tracks only `issuerSeed.value`, not the content of `existingSecret`. See [docs/protocol/nats.md](docs/protocol/nats.md#rotate-the-issuer-seed).
 - In `remote-nats`, a change of `collector.replicaCount` from 1 to 3 or 5 is not an in-place migration: the standalone JetStream store becomes a clustered store. Plan for the loss of unconsumed messages. The collector applies a new stream replica count at start.
 - In `remote-nats`, the chart computes one `--nats-routes` for each pod from `collector.replicaCount` and the headless Service. With one pod, the chart sets no routes. `collector.nats.streamReplicas` must be 1, 3 or 5 and not larger than `collector.replicaCount`.
 - In `remote-nats`, an even `collector.replicaCount` works, but it gives no extra fault tolerance. The install notes print a warning.
 - The collector HTTP server has a Service in every mode and an optional Ingress (`collector.http.ingress`).
-- `charts/cost-collector/ci/` has one values file for each install. `mise run helm:template` renders each file into `build/helm/<name>.yaml`.
+- `charts/cost-collector/ci/` has one values file for each install. `mise run helm:template` renders each file into `build/helm/<name>.yaml`. `mise run helm:check` renders good and bad values and checks the output and the render errors.
 
 Create a development key pair and a signed token for the agent:
 
@@ -106,7 +109,16 @@ cost-collector jwks generate --private-out private.jwks.json --public-out public
 cost-collector token sign --jwks private.jwks.json --tenant-id <tenant>
 ```
 
-The collector checks the signature with the public JWK set (`--auth-jwks-file`). Use these commands only for development.
+The collector checks the signature with the public JWK set (`--auth-jwks-file`). Use these commands only for development. Install the public set in the collector and the token in the agent:
+
+```bash
+helm upgrade --install cost-collector oci://ghcr.io/lablabs/cost-collector/cost-collector \
+  --namespace cost-collector --create-namespace \
+  --set mode=remote-grpc --set agent.enabled=false \
+  --set-file collector.auth.jwks.value=public.jwks.json
+kubectl -n cost-agent create secret generic cost-agent-token \
+  --from-literal=token="$(cost-collector token sign --jwks private.jwks.json --tenant-id <tenant>)"
+```
 
 Create a development issuer seed for `remote-nats` and store it in a Secret:
 
@@ -114,6 +126,16 @@ Create a development issuer seed for `remote-nats` and store it in a Secret:
 kubectl -n cost-collector create secret generic cost-collector-issuer \
   --from-literal=seed="$(cost-collector dev-issuer-seed)"
 ```
+
+## Upgrade to 0.4.0
+
+Chart 0.4.0 verifies the agent tokens:
+
+- In `remote-grpc` and `remote-nats`, the collector needs a public JWK set (`collector.auth.jwks.*`). The chart fails without one.
+- The collector rejects unsigned tokens. Sign a new agent token with your key, or for development with `cost-collector token sign`, and replace the agent token Secret.
+- The token must have the role `cost-agent` (`collector.auth.requiredRole`) and an `exp` claim.
+
+`local-grpc` renders the same objects as in 0.3.0.
 
 ## Upgrade to 0.3.0
 
@@ -156,6 +178,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `agent.token.value` | `""` | JWT for the collector (`remote-grpc`, `remote-nats`). The chart creates a Secret from it. |
 | `agent.token.existingSecret` | `""` | Existing Secret with the JWT. It replaces `agent.token.value`. |
 | `agent.token.key` | `token` | Key of the JWT in the Secret. |
+| `agent.token.tenantClaim` | `tenant_id` | Name of the token claim with the tenant ID (`--token-tenant-claim`). Must match `collector.auth.tenantClaim`. |
 | `agent.hostAliases` | `[]` | Extra `/etc/hosts` entries of the agent pod (the local pod in `local-grpc`). Use it when DNS cannot resolve the collector host. |
 | `collector.enabled` | `true` | Deploy cost-collector. |
 | `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`, `remote-nats`). In `remote-nats` each pod is one NATS node: use 1, 3 or 5. `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
@@ -182,6 +205,22 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`). |
 | `collector.nats.persistence.storageClassName` | `""` | StorageClass of the volume. Empty means the cluster default. |
 | `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods. Other ports stay open. The API server service proxy to the monitor port can then be blocked. |
+| `collector.auth.jwks.value` | `""` | Public JWK set (JSON) inline (`remote-grpc`, `remote-nats`). The chart creates the ConfigMap `<fullname>-collector-jwks` from it and sets `--auth-jwks-file`. The `checksum/jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
+| `collector.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set. |
+| `collector.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set. |
+| `collector.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/jwks/<key>`. |
+| `collector.auth.jwks.url` | `""` | HTTPS URL of the public JWK set (`--auth-jwks-url`). |
+| `collector.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.auth.jwks.url` (`--auth-jwks-ca-file`). Needs `collector.auth.jwks.url`. Empty means the system CAs. |
+| `collector.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/jwks-ca/<caKey>`. |
+| `collector.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--auth-jwks-refresh-interval`). The minimum is `1m`. |
+| `collector.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--auth-jwks-min-refresh-interval`). |
+| `collector.auth.issuer` | `""` | Required `iss` claim (`--auth-issuer`). Empty means no check. |
+| `collector.auth.audience` | `""` | Required `aud` value (`--auth-audience`). Empty means no check. |
+| `collector.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant ID (`--auth-tenant-claim`). |
+| `collector.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-role-claim`). |
+| `collector.auth.requiredRole` | `cost-agent` | Role that the token must have (`--auth-required-role`). |
+| `collector.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-algorithms`). |
+| `collector.auth.clockSkew` | `1m` | Tolerance for `exp` and `nbf` (`--auth-clock-skew`). |
 | `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-nats`). |
 | `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
 | `image.registry` | `ghcr.io` | Registry of both images. |

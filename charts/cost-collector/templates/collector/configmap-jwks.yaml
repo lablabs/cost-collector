@@ -1,0 +1,11 @@
+{{- if and .Values.collector.enabled (ne (include "cost-collector.mode" .) "local-grpc") .Values.collector.auth.jwks.value }}
+# Public JWK set that verifies the agent tokens. It holds public keys only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cost-collector.collector.jwksConfigMapName" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
+data:
+  {{ .Values.collector.auth.jwks.key }}: {{ .Values.collector.auth.jwks.value | quote }}
+{{- end }}

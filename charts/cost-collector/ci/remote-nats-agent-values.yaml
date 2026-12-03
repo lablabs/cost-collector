@@ -7,5 +7,6 @@ agent:
     # NATS client Service of the collector install in namespace cost-collector-central.
     natsUrl: nats://cost-collector-collector-nats.cost-collector-central:4222
   token:
-    # Unsigned development token from `cost-collector dev-token --tenant-id ci`.
-    value: eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ0ZW5hbnRfaWQiOiJjaSJ9.
+    # Placeholder for the render checks. The agent rejects it at start. Create a signed token with
+    # `cost-collector token sign --jwks <private JWK set file> --tenant-id <tenant>`.
+    value: placeholder-create-a-token-with-cost-collector-token-sign

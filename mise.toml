@@ -54,10 +54,11 @@ description = "Run go vet, including the e2e build tag"
 run = "go vet -tags e2e ./..."
 
 [tasks.lint]
-description = "Run golangci-lint, helm lint (plain and with each ci values file) and buf lint"
+description = "Run golangci-lint, helm lint (plain and with each ci values file), the chart render checks and buf lint"
 run = [
   "golangci-lint run ./...",
   "mise run helm:lint",
+  "mise run helm:check",
   "buf lint",
   "buf format --diff --exit-code",
 ]
@@ -84,6 +85,127 @@ for f in charts/cost-collector/ci/*-values.yaml; do
   helm template cost-collector charts/cost-collector -f "$f" > "build/helm/$name.yaml"
   echo "rendered build/helm/$name.yaml"
 done
+"""
+
+[tasks."helm:check"]
+description = "Render the chart with good and bad values and check the output and the render errors"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+chart=charts/cost-collector
+jwksfile="$(mktemp)"
+trap 'rm -f "$jwksfile"' EXIT
+echo '{"keys":[]}' > "$jwksfile"
+fails=0
+out=""
+# render runs helm template with the arguments and keeps the output in $out. It fails the check on a render error.
+render() {
+  if ! out="$(helm template t "$chart" "$@" 2>&1)"; then
+    echo "FAIL: render failed: $*"; echo "$out"; fails=$((fails + 1)); out=""
+  fi
+}
+# has fails the check when the last output does not contain $1.
+has() { grep -qF -- "$1" <<<"$out" || { echo "FAIL: output has no '$1' ($case)"; fails=$((fails + 1)); }; }
+# hasnot fails the check when the last output contains $1.
+hasnot() { ! grep -qF -- "$1" <<<"$out" || { echo "FAIL: output has '$1' ($case)"; fails=$((fails + 1)); }; }
+# rejects fails the check when helm template works, or when the error has no $1.
+rejects() {
+  local msg=$1; shift
+  local err
+  if err="$(helm template t "$chart" "$@" 2>&1)"; then
+    echo "FAIL: render works, expected an error with '$msg' ($case)"; fails=$((fails + 1))
+  elif ! grep -qF -- "$msg" <<<"$err"; then
+    echo "FAIL: error has no '$msg' ($case): $err"; fails=$((fails + 1))
+  fi
+}
+grpc=(--set mode=remote-grpc --set agent.enabled=false)
+nats=(--set mode=remote-nats --set agent.enabled=false --set collector.nats.issuerSeed.value=SEED)
+
+case="remote-grpc without a JWK set source"
+rejects "collector.auth.jwks" "${grpc[@]}"
+case="remote-nats without a JWK set source"
+rejects "collector.auth.jwks" "${nats[@]}"
+case="two JWK set sources"
+rejects "collector.auth.jwks" "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.auth.jwks.url=https://idp.example.com/jwks.json
+case="caSecret without url"
+rejects "collector.auth.jwks.caSecret" "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.auth.jwks.caSecret=ca
+case="http url"
+rejects "collector.auth.jwks.url" "${grpc[@]}" --set collector.auth.jwks.url=http://idp.example.com/jwks.json
+
+case="remote-grpc with jwks.value"
+render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile"
+has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
+has "name: t-cost-collector-collector-jwks"
+has "checksum/jwks:"
+has "mountPath: /var/run/cost-collector/jwks"
+hasnot "--auth-jwks-url"
+hasnot "--auth-tenant-claim"
+hasnot "--auth-role-claim"
+hasnot "--auth-required-role"
+hasnot "--auth-algorithms"
+hasnot "--auth-jwks-refresh-interval"
+hasnot "--auth-issuer"
+hasnot "--auth-audience"
+
+case="remote-nats with jwks.value"
+render "${nats[@]}" --set-file collector.auth.jwks.value="$jwksfile"
+has "kind: StatefulSet"
+has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
+has "checksum/jwks:"
+
+case="remote-grpc with jwks.existingSecret and a custom key"
+render "${grpc[@]}" --set collector.auth.jwks.existingSecret=idp-jwks --set collector.auth.jwks.key=keys.json
+has "--auth-jwks-file=/var/run/cost-collector/jwks/keys.json"
+has "secretName: idp-jwks"
+hasnot "kind: ConfigMap"
+
+case="remote-grpc with jwks.existingConfigMap"
+render "${grpc[@]}" --set collector.auth.jwks.existingConfigMap=idp-jwks
+has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
+has "name: idp-jwks"
+hasnot "kind: ConfigMap"
+
+case="remote-grpc with jwks.url and caSecret"
+render "${grpc[@]}" --set collector.auth.jwks.url=https://idp.example.com/jwks.json --set collector.auth.jwks.caSecret=idp-ca
+has "--auth-jwks-url=https://idp.example.com/jwks.json"
+has "--auth-jwks-ca-file=/var/run/cost-collector/jwks-ca/ca.crt"
+has "secretName: idp-ca"
+hasnot "--auth-jwks-file"
+
+case="remote-grpc with changed auth values"
+render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" \
+  --set collector.auth.jwks.refreshInterval=5m --set collector.auth.jwks.minRefreshInterval=2m \
+  --set collector.auth.issuer=https://platform.example.com --set collector.auth.audience=cost \
+  --set collector.auth.tenantClaim=org --set collector.auth.roleClaim=roles --set collector.auth.requiredRole=agent \
+  --set 'collector.auth.algorithms={ES256}' --set collector.auth.clockSkew=30s
+has "--auth-jwks-refresh-interval=5m"
+has "--auth-jwks-min-refresh-interval=2m"
+has "--auth-issuer=https://platform.example.com"
+has "--auth-audience=cost"
+has "--auth-tenant-claim=org"
+has "--auth-role-claim=roles"
+has "--auth-required-role=agent"
+has "--auth-algorithms=ES256"
+has "--auth-clock-skew=30s"
+
+case="local-grpc"
+render --set-file collector.auth.jwks.value="$jwksfile"
+hasnot "--auth-"
+hasnot "kind: ConfigMap"
+hasnot "--token-tenant-claim"
+
+case="agent with the default tenant claim"
+render --set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:443 --set agent.token.value=x
+hasnot "--token-tenant-claim"
+case="agent with a custom tenant claim"
+render --set mode=remote-nats --set collector.enabled=false --set agent.transport.natsUrl=nats://c:4222 --set agent.token.value=x --set agent.token.tenantClaim=org
+has "--token-tenant-claim=org"
+
+if [ "$fails" -gt 0 ]; then
+  echo "helm:check: $fails check(s) failed" >&2
+  exit 1
+fi
+echo "helm:check: all checks passed"
 """
 
 [tasks.generate]
@@ -263,12 +385,12 @@ depends = ["build"]
 run = "deploy/eks.sh install local-grpc"
 
 [tasks."eks:install:remote-grpc"]
-description = "Install mode remote-grpc in $EKS_CONTEXT: collector (gRPC) and agent with a dev token"
+description = "Install mode remote-grpc in $EKS_CONTEXT: collector (gRPC) with a JWK set and agent with a signed token"
 depends = ["build"]
 run = "deploy/eks.sh install remote-grpc"
 
 [tasks."eks:install:remote-nats"]
-description = "Install mode remote-nats in $EKS_CONTEXT: 3 NATS nodes and agent with a dev token"
+description = "Install mode remote-nats in $EKS_CONTEXT: 3 NATS nodes with a JWK set and agent with a signed token"
 depends = ["build"]
 run = "deploy/eks.sh install remote-nats"
 
