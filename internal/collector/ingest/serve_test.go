@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
-	"github.com/lablabs/cost-collector/internal/identity"
 )
 
 func testLogger() logr.Logger { return logr.Discard() }
@@ -157,7 +156,7 @@ func TestServeTCPNeedsToken(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), time.Second)
+		done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, sharedIssuer(t).Verifier(t), time.Second)
 	}()
 
 	conn := dial(t, l.Addr().String())
@@ -166,7 +165,7 @@ func TestServeTCPNeedsToken(t *testing.T) {
 		t.Fatalf("code = %v, want Unauthenticated (%v)", status.Code(err), err)
 	}
 
-	tok, _ := identity.NewDevToken("acme", time.Now().Add(time.Hour))
+	tok := signedToken(t)
 	mctx = metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1", "authorization", "Bearer "+tok)
 	if err := reportOne(mctx, conn); err != nil {
 		t.Fatal(err)
@@ -239,7 +238,7 @@ func TestHealthAndReflectionStayOpen(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() {
-				done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), time.Second)
+				done <- ServeListeners(ctx, testLogger(), []Listener{{Spec: spec, L: l}}, sharedIssuer(t).Verifier(t), time.Second)
 			}()
 			defer func() {
 				cancel()
@@ -298,7 +297,7 @@ func TestServeListenersWarnsOnTCPWithoutAuth(t *testing.T) {
 			log := logr.FromSlogHandler(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			if err := ServeListeners(ctx, log, []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(logr.Discard()), time.Second); err != nil {
+			if err := ServeListeners(ctx, log, []Listener{{Spec: spec, L: l}}, sharedIssuer(t).Verifier(t), time.Second); err != nil {
 				t.Fatal(err)
 			}
 			got := strings.Contains(buf.String(), NoAuthWarning)

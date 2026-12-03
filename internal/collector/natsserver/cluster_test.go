@@ -11,7 +11,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/lablabs/cost-collector/internal/identity"
+	"github.com/lablabs/cost-collector/internal/auth/authtest"
 )
 
 const (
@@ -30,9 +30,9 @@ type clusterNode struct {
 	stop func() // Stops the callout service and the node.
 }
 
-// startClusterNode starts a node with cfg and runs one callout service on it.
+// startClusterNode starts a node with cfg and runs one callout service on it that verifies tokens of iss.
 // It retries Start once, because the route port from freePort can be taken for a short time.
-func startClusterNode(t *testing.T, cfg Config) *clusterNode {
+func startClusterNode(t *testing.T, cfg Config, iss *authtest.Issuer) *clusterNode {
 	t.Helper()
 	e, err := Start(cfg, logr.Discard())
 	if err != nil {
@@ -53,7 +53,7 @@ func startClusterNode(t *testing.T, cfg Config) *clusterNode {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- RunCallout(ctx, co, issuer, identity.NewDevVerifier(logr.Discard()), logr.Discard()) }()
+	go func() { done <- RunCallout(ctx, co, issuer, iss.Verifier(t), logr.Discard()) }()
 
 	n := &clusterNode{cfg: cfg, e: e}
 	stopped := false
@@ -157,6 +157,7 @@ func TestThreeNodeCluster(t *testing.T) {
 		t.Skip("starts a 3-node cluster; skipped in -short mode")
 	}
 	seed := testConfig(t).IssuerSeed
+	iss := authtest.NewIssuer(t, "ES256")
 	routes := make([]string, clusterSize)
 	ports := make([]int, clusterSize)
 	for i := range ports {
@@ -174,7 +175,7 @@ func TestThreeNodeCluster(t *testing.T) {
 			StoreDir:       t.TempDir(),
 			StreamReplicas: clusterSize,
 			IssuerSeed:     seed,
-		})
+		}, iss)
 	}
 
 	waitFor(t, "meta leader", func() string {
@@ -202,10 +203,7 @@ func TestThreeNodeCluster(t *testing.T) {
 		t.Fatalf("EnsureStream with %d replicas: %v", clusterSize, err)
 	}
 
-	tok, err := identity.NewDevToken("acme", time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	tok := iss.AgentToken(t, "acme", time.Now().Add(24*time.Hour))
 	ac, err := nats.Connect(nodes[0].e.ClientURL(), nats.Token(tok), nats.Timeout(5*time.Second),
 		nats.CustomInboxPrefix("_INBOX.acme"))
 	if err != nil {
@@ -223,7 +221,7 @@ func TestThreeNodeCluster(t *testing.T) {
 	publishUntilAck(t, agentJS, "m2")
 
 	// Node 3 restarts with the same name and store dir and rejoins the cluster.
-	nodes[2] = startClusterNode(t, nodes[2].cfg)
+	nodes[2] = startClusterNode(t, nodes[2].cfg, iss)
 	waitFor(t, "meta cluster of 3 with node 3 current", func() string {
 		meta := leaderMetaInfo(nodes)
 		if meta == nil {

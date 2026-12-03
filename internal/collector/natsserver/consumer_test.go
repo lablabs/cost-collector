@@ -18,7 +18,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
-	"github.com/lablabs/cost-collector/internal/identity"
 )
 
 // streamInfo returns the config and state of the ingest stream.
@@ -38,7 +37,7 @@ func streamInfo(t *testing.T, js jetstream.JetStream) *jetstream.StreamInfo {
 }
 
 func TestEnsureStreamIdempotent(t *testing.T) {
-	c := startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, signedVerifier)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for i := range 2 {
@@ -74,7 +73,7 @@ func TestEnsureStreamIdempotent(t *testing.T) {
 }
 
 func TestEnsureStreamUpdatesSubjects(t *testing.T) {
-	c := startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, signedVerifier)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := c.js.CreateStream(ctx, jetstream.StreamConfig{Name: StreamName, Subjects: []string{"cost.old.>"},
@@ -90,7 +89,7 @@ func TestEnsureStreamUpdatesSubjects(t *testing.T) {
 }
 
 func TestEnsureStreamRejectsRetentionChange(t *testing.T) {
-	c := startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, signedVerifier)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := c.js.CreateStream(ctx, jetstream.StreamConfig{Name: StreamName, Subjects: []string{"cost.agent.v1.>"}}); err != nil {
@@ -143,7 +142,7 @@ type consumeEnv struct {
 // startConsume starts a node with a callout service, creates the ingest stream and runs Consume.
 func startConsume(t *testing.T) *consumeEnv {
 	t.Helper()
-	c := startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, signedVerifier)
 	ctx, cancel := context.WithCancel(context.Background())
 	sctx, scancel := context.WithTimeout(ctx, 5*time.Second)
 	defer scancel()

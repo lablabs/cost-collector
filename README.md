@@ -99,13 +99,14 @@ Rules:
 - The collector HTTP server has a Service in every mode and an optional Ingress (`collector.http.ingress`).
 - `charts/cost-collector/ci/` has one values file for each install. `mise run helm:template` renders each file into `build/helm/<name>.yaml`.
 
-Create a development token for the agent:
+Create a development key pair and a signed token for the agent:
 
 ```bash
-cost-collector dev-token --tenant-id <tenant>
+cost-collector jwks generate --private-out private.jwks.json --public-out public.jwks.json
+cost-collector token sign --jwks private.jwks.json --tenant-id <tenant>
 ```
 
-The token has no signature. Use it only for development.
+The collector checks the signature with the public JWK set (`--auth-jwks-file`). Use these commands only for development.
 
 Create a development issuer seed for `remote-nats` and store it in a Secret:
 
@@ -225,6 +226,7 @@ Env prefix: `COST_AGENT_`.
 | `--collector-tls` | `false` | Use TLS for the gRPC collector connection (`--transport=grpc` only). Not allowed with a `unix://` endpoint. For NATS, use a `wss://` `--nats-url`. |
 | `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls` (gRPC) or a `wss://` `--nats-url` (NATS). Every URL in the list must use `wss://`. |
 | `--collector-token-file` | empty | File that holds the JWT for the collector. Required for `--transport=nats`. |
+| `--token-tenant-claim` | `tenant_id` | Name of the token claim that holds the tenant ID. Must match `--auth-tenant-claim` of the collector. Must not be empty. |
 | `--cluster-name` | empty | Display name of the cluster. |
 | `--report-window` | `15m` | Length of one report window. The leader sends a report at each window end. At least `1s`, whole seconds, and it must divide one hour exactly (3600 s % window = 0), so windows align to the hour. Production: `5m`, `10m`, `15m`, `30m` or `60m`. Tests use `10s`. |
 | `--report-backfill-windows` | `1` | Number of complete windows before the start that the agent reports from the live objects. 0 to 8. |
@@ -234,7 +236,6 @@ Env prefix: `COST_AGENT_`.
 
 ```text
 cost-collector serve     start the HTTP health server and the optional gRPC listeners
-cost-collector dev-token print an unsigned development token
 cost-collector jwks generate print nothing; write a private and a public JWK set (development and tests only)
 cost-collector token sign print a signed JWT for a tenant (development and tests only)
 cost-collector dev-issuer-seed print a new NATS account seed for development and tests
@@ -273,8 +274,6 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-required-role` | `serve` | `cost-agent` | Role that the token must have. |
 | `--auth-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
 | `--auth-clock-skew` | `serve` | `1m` | Tolerance for `exp` and `nbf`. |
-| `--tenant-id` | `dev-token` | | Tenant ID in the token. Required. |
-| `--ttl` | `dev-token` | `0` | Token lifetime. `0` means no `exp` claim. |
 | `--alg` | `jwks generate` | `ES256` | Key algorithm: `ES256`, `EdDSA` or `RS256`. |
 | `--kid` | `jwks generate` | random 16 hex characters | Key ID of the new key. |
 | `--private-out` | `jwks generate` | | Path of the private JWK set file, mode `0600`. Required. |

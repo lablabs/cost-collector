@@ -18,7 +18,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
-	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/report"
 )
 
@@ -75,7 +74,7 @@ func reportServer(t *testing.T, auth AuthMode) (*grpc.ClientConn, *logRecorder) 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = ServeListeners(ctx, rec.logger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), time.Second)
+		_ = ServeListeners(ctx, rec.logger(), []Listener{{Spec: spec, L: l}}, sharedIssuer(t).Verifier(t), time.Second)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return dial(t, target), rec
@@ -96,7 +95,7 @@ func validReport() *costv1.ReportRequest {
 
 func tokenCtx(t *testing.T, clusterID string) context.Context {
 	t.Helper()
-	return metadata.AppendToOutgoingContext(context.Background(), MDClusterID, clusterID, "authorization", "Bearer "+devToken(t, "acme"))
+	return metadata.AppendToOutgoingContext(context.Background(), MDClusterID, clusterID, "authorization", "Bearer "+signedToken(t))
 }
 
 func TestReportLogsReceived(t *testing.T) {

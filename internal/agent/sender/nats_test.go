@@ -9,6 +9,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,12 +21,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/auth/authtest"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
-	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/report"
 )
 
-// startNATSCollector starts an embedded collector node with the dev callout, the ingest stream and a consumer.
+// startNATSCollector starts an embedded collector node with a callout that verifies signed tokens, the ingest stream and a consumer.
 // The consumer logs go to the returned buffer.
 func startNATSCollector(t *testing.T) (*natsserver.Embedded, *logBuf) {
 	t.Helper()
@@ -75,7 +76,7 @@ func startNATSCollectorWS(t *testing.T, wsListen string) (*natsserver.Embedded, 
 	ctx, cancel := context.WithCancel(context.Background())
 	calloutDone := make(chan error, 1)
 	go func() {
-		calloutDone <- natsserver.RunCallout(ctx, co, issuer, identity.NewDevVerifier(logr.Discard()), logr.Discard())
+		calloutDone <- natsserver.RunCallout(ctx, co, issuer, sharedIssuer(t).Verifier(t), logr.Discard())
 	}()
 	sctx, scancel := context.WithTimeout(ctx, 5*time.Second)
 	defer scancel()
@@ -102,14 +103,22 @@ func startNATSCollectorWS(t *testing.T, wsListen string) (*natsserver.Embedded, 
 	return e, logs
 }
 
-// devToken returns a dev JWT for tenantID.
+var (
+	issuerOnce   sync.Once
+	issuerShared *authtest.Issuer
+)
+
+// sharedIssuer returns one test issuer for all tests of the package, so a token and a verifier from different helpers match.
+func sharedIssuer(t testing.TB) *authtest.Issuer {
+	t.Helper()
+	issuerOnce.Do(func() { issuerShared = authtest.NewIssuer(t, "ES256") })
+	return issuerShared
+}
+
+// devToken returns a signed agent token for tenantID that is valid for one day.
 func devToken(t *testing.T, tenantID string) string {
 	t.Helper()
-	tok, err := identity.NewDevToken(tenantID, time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return tok
+	return sharedIssuer(t).AgentToken(t, tenantID, time.Now().Add(24*time.Hour))
 }
 
 // rep returns a valid report. A different n gives a different computed_at, so a different report ID.

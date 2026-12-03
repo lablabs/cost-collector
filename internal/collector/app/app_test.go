@@ -25,7 +25,6 @@ import (
 
 	"github.com/lablabs/cost-collector/internal/auth/authtest"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
-	"github.com/lablabs/cost-collector/internal/identity"
 )
 
 // execute runs the root command with args and returns its output and error.
@@ -84,40 +83,6 @@ func TestServeAnswersHealthAndStopsOnCancel(t *testing.T) {
 	waitStopped(t, errc, 5*time.Second)
 }
 
-func TestDevTokenCommand(t *testing.T) {
-	out, err := execute(context.Background(), t, "dev-token", "--tenant-id", "acme")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := identity.TenantFromToken(strings.TrimSpace(out))
-	if err != nil || got != "acme" {
-		t.Fatalf("tenant = %q, err = %v, output = %q", got, err, out)
-	}
-}
-
-func TestDevTokenCommandValidates(t *testing.T) {
-	for _, args := range [][]string{
-		{"dev-token", "--tenant-id", "a.b"},
-		{"dev-token"},
-		{"dev-token", "--tenant-id", "acme", "--ttl", "-1s"},
-	} {
-		if _, err := execute(context.Background(), t, args...); err == nil {
-			t.Errorf("args %v: want an error", args)
-		}
-	}
-}
-
-func TestDevTokenCommandTenantFromEnv(t *testing.T) {
-	t.Setenv("COST_COLLECTOR_TENANT_ID", "envco")
-	out, err := execute(context.Background(), t, "dev-token", "--ttl", "1h")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := identity.TenantFromToken(strings.TrimSpace(out)); got != "envco" {
-		t.Fatalf("tenant = %q", got)
-	}
-}
-
 func TestValidateGRPCListen(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -166,20 +131,6 @@ func TestGRPCListenFlagAndEnv(t *testing.T) {
 	_, err = execute(context.Background(), t, "serve")
 	if err == nil || !strings.Contains(err.Error(), "http://:1") {
 		t.Fatalf("error = %v, want invalid spec from env", err)
-	}
-}
-
-func TestDevTokenCommandTTLSetsExpiry(t *testing.T) {
-	out, err := execute(context.Background(), t, "dev-token", "--tenant-id", "acme", "--ttl", "1h")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exp, ok := identity.ExpiryFromToken(strings.TrimSpace(out))
-	if !ok {
-		t.Fatalf("token has no exp: %q", out)
-	}
-	if d := time.Until(exp) - time.Hour; d < -time.Minute || d > time.Minute {
-		t.Fatalf("exp = %v, want about now+1h", exp)
 	}
 }
 
