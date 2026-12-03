@@ -346,10 +346,11 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	}
 
 	// serve never migrates. Run "cost-collector migrate up" before it.
+	// The report writer and the price jobs share one ClickHouse setting set.
 	var w store.Writer = store.Nop{}
+	var cfg store.Config
 	if o.ClickHouse.Enabled() {
-		cfg, err := o.ClickHouse.Config()
-		if err != nil {
+		if cfg, err = o.ClickHouse.Config(); err != nil {
 			return err
 		}
 		ch, err := store.Open(ctx, cfg)
@@ -361,7 +362,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		log.Info("clickhouse enabled", "host", cfg.Host(), "database", cfg.Database)
 	}
 
-	schedules, closeStore, err := o.schedules(ctx, log)
+	schedules, closeStore, err := o.schedules(ctx, log, cfg)
 	if err != nil {
 		return err
 	}

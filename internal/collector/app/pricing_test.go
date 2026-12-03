@@ -4,10 +4,14 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/pflag"
 
 	"github.com/lablabs/cost-collector/internal/collector/store"
 )
@@ -201,11 +205,43 @@ func TestServeWithPricingSchedulesJobs(t *testing.T) {
 
 func TestSchedulesEmptyWhenPricingDisabled(t *testing.T) {
 	o := NewOptions()
-	s, closeStore, err := o.schedules(context.Background(), o.newLogger(&syncBuffer{}))
+	s, closeStore, err := o.schedules(context.Background(), o.newLogger(&syncBuffer{}), store.Config{})
 	if err != nil || len(s) != 0 {
 		t.Fatalf("schedules() = %v, %v, want none", s, err)
 	}
 	if err := closeStore(); err != nil {
 		t.Fatalf("close: %v", err)
+	}
+}
+
+func TestPricingSharesStorageFlags(t *testing.T) {
+	// One flag set: a second registration of a --clickhouse-* flag panics.
+	fs := pflag.NewFlagSet("serve", pflag.ContinueOnError)
+	o := NewOptions()
+	o.AddServeFlags(fs)
+	for _, f := range []string{"clickhouse-url", "clickhouse-database", "clickhouse-username", "clickhouse-username-file",
+		"clickhouse-password", "clickhouse-password-file", "pricing-enabled"} {
+		if fs.Lookup(f) == nil {
+			t.Errorf("serve has no flag --%s", f)
+		}
+	}
+	// The price jobs accept every storage setting: an HTTPS URL and the user name from a file.
+	dir := t.TempDir()
+	user, pw := filepath.Join(dir, "user"), filepath.Join(dir, "pw")
+	for p, v := range map[string]string{user: "cost\n", pw: "secret\n"} {
+		if err := os.WriteFile(p, []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fs.Parse([]string{"--pricing-enabled", "--pricing-regions=eu-west-1", "--clickhouse-url=https://ch:8443",
+		"--clickhouse-username-file=" + user, "--clickhouse-password-file=" + pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Validate(); err != nil {
+		t.Fatalf("Validate() = %v", err)
+	}
+	cfg, err := o.ClickHouse.Config()
+	if err != nil || cfg.Username != "cost" || cfg.Password != "secret" || cfg.Database != "k8s_cost" || !cfg.Secure {
+		t.Fatalf("Config() = %+v, %v", cfg, err)
 	}
 }

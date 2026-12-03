@@ -9,6 +9,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/go-logr/logr"
+
+	"github.com/lablabs/cost-collector/internal/collector/store"
 )
 
 type fakeRow struct {
@@ -28,9 +30,10 @@ type fakeConn struct {
 	driver.Conn
 	execs   []string
 	queries []string
+	pings   int
 }
 
-func (f *fakeConn) Ping(context.Context) error { return nil }
+func (f *fakeConn) Ping(context.Context) error { f.pings++; return nil }
 func (f *fakeConn) Exec(_ context.Context, q string, _ ...any) error {
 	f.execs = append(f.execs, q)
 	return nil
@@ -40,10 +43,15 @@ func (f *fakeConn) QueryRow(_ context.Context, q string, _ ...any) driver.Row {
 	return fakeRow{ts: time.Unix(100, 0), n: 1}
 }
 
-func TestStoreRetriesInitAfterFailure(t *testing.T) {
+// testConfig returns a store.Config for the database "cost".
+func testConfig(db string) store.Config {
+	return store.Config{Addr: "x:9000", Database: db}
+}
+
+func TestStoreRetriesConnectAfterFailure(t *testing.T) {
 	fc := &fakeConn{}
 	calls := 0
-	s := New(Config{URL: "clickhouse://x:9000", Database: "cost"}, logr.Discard())
+	s := New(testConfig("cost"), logr.Discard())
 	s.dial = func(context.Context) (driver.Conn, error) {
 		calls++
 		if calls == 1 {
@@ -61,18 +69,30 @@ func TestStoreRetriesInitAfterFailure(t *testing.T) {
 	if _, _, err := s.LatestSpotTime(context.Background(), "eu-west-1"); err != nil {
 		t.Fatal(err)
 	}
-	if len(fc.execs) != 2 || calls != 2 {
-		t.Fatalf("creates=%d dials=%d, want 2 and 2", len(fc.execs), calls)
+	if calls != 2 || fc.pings != 1 {
+		t.Fatalf("dials=%d pings=%d, want 2 and 1", calls, fc.pings)
 	}
-	for _, q := range fc.execs {
-		if !strings.Contains(q, "cost.ec2_") {
-			t.Fatalf("create does not use the database: %s", q)
+	for _, q := range fc.queries {
+		if !strings.Contains(q, "cost.ec2_spot_prices") {
+			t.Fatalf("query does not use the database: %s", q)
 		}
 	}
 }
 
+func TestStoreRunsNoDDL(t *testing.T) {
+	fc := &fakeConn{}
+	s := New(testConfig("cost"), logr.Discard())
+	s.dial = func(context.Context) (driver.Conn, error) { return fc, nil }
+	if _, _, err := s.LatestSpotTime(context.Background(), "eu-west-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(fc.execs) != 0 {
+		t.Fatalf("store ran %d statements, want none (the migrations create the tables): %v", len(fc.execs), fc.execs)
+	}
+}
+
 func TestNewRejectsBadDatabaseName(t *testing.T) {
-	s := New(Config{URL: "clickhouse://x:9000", Database: "a; DROP"}, logr.Discard())
+	s := New(testConfig("a; DROP"), logr.Discard())
 	s.dial = func(context.Context) (driver.Conn, error) { return &fakeConn{}, nil }
 	if _, _, err := s.LatestSpotTime(context.Background(), "r"); err == nil {
 		t.Fatal("want error for bad database name")
@@ -80,7 +100,7 @@ func TestNewRejectsBadDatabaseName(t *testing.T) {
 }
 
 func TestEmptyInsertsMakeNoCall(t *testing.T) {
-	s := New(Config{URL: "clickhouse://x:9000", Database: "cost"}, logr.Discard())
+	s := New(testConfig("cost"), logr.Discard())
 	s.dial = func(context.Context) (driver.Conn, error) { t.Fatal("dial called"); return nil, nil }
 	if err := s.InsertSpotPrices(context.Background(), nil); err != nil {
 		t.Fatal(err)

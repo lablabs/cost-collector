@@ -26,6 +26,9 @@ func setLockTiming(t *testing.T, poll, wait, stale time.Duration) {
 	t.Cleanup(func() { lockPoll, lockWait, lockStale = oldPoll, oldWait, oldStale })
 }
 
+// migrationCount is the number of embedded migration files.
+const migrationCount = 3
+
 func TestUp_CreatesTables(t *testing.T) {
 	c := testConfig(t)
 	m := newTestMigrator(t, c)
@@ -33,11 +36,11 @@ func TestUp_CreatesTables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Up: %v", err)
 	}
-	if applied != 1 {
-		t.Errorf("applied = %d, want 1", applied)
+	if applied != migrationCount {
+		t.Errorf("applied = %d, want %d", applied, migrationCount)
 	}
 	got := strings.Join(tableNames(t, adminDB(t), c.Database), ",")
-	want := "goose_db_version,namespace_info,node_usage,pod_usage,report_log"
+	want := "ec2_ondemand_prices,ec2_spot_prices,goose_db_version,namespace_info,node_usage,pod_usage,report_log"
 	if got != want {
 		t.Errorf("tables = %s, want %s", got, want)
 	}
@@ -75,6 +78,32 @@ func TestUp_Settings(t *testing.T) {
 		}
 		if !strings.Contains(create, "non_replicated_deduplication_window = 10000") {
 			t.Errorf("%s: create_table_query has no non_replicated_deduplication_window = 10000: %s", table, create)
+		}
+	}
+}
+
+func TestUp_PriceTables(t *testing.T) {
+	c := testConfig(t)
+	m := newTestMigrator(t, c)
+	if _, err := m.Up(context.Background()); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	want := map[string]struct{ sortingKey, partitionKey string }{
+		"ec2_spot_prices":     {"region, instance_type, az_id, product_description, timestamp", "toYYYYMM(timestamp)"},
+		"ec2_ondemand_prices": {"region, instance_type, operating_system, tenancy, publication_id", ""},
+	}
+	db := adminDB(t)
+	for table, w := range want {
+		var engine, sortingKey, partitionKey string
+		err := db.QueryRowContext(context.Background(),
+			"SELECT engine, sorting_key, partition_key FROM system.tables WHERE database = ? AND name = ?",
+			c.Database, table).Scan(&engine, &sortingKey, &partitionKey)
+		if err != nil {
+			t.Fatalf("%s: %v", table, err)
+		}
+		if engine != "ReplacingMergeTree" || sortingKey != w.sortingKey || partitionKey != w.partitionKey {
+			t.Errorf("%s: engine, sorting_key, partition_key = %s, %q, %q; want ReplacingMergeTree, %q, %q",
+				table, engine, sortingKey, partitionKey, w.sortingKey, w.partitionKey)
 		}
 	}
 }
@@ -127,8 +156,8 @@ func TestUp_Concurrent(t *testing.T) {
 			t.Errorf("Up %d: %v", i, err)
 		}
 	}
-	if n := total.Load(); n != 1 {
-		t.Errorf("sum of applied = %d, want 1", n)
+	if n := total.Load(); n != migrationCount {
+		t.Errorf("sum of applied = %d, want %d", n, migrationCount)
 	}
 	rows, err := adminDB(t).QueryContext(context.Background(),
 		"SELECT version_id, count() FROM "+c.Database+".goose_db_version GROUP BY version_id ORDER BY version_id")
@@ -163,9 +192,13 @@ func TestDownUp(t *testing.T) {
 	if err := m.Down(ctx); err != nil {
 		t.Fatalf("Down: %v", err)
 	}
+	// Down undoes only the last file (0003): one change for each file.
 	db := adminDB(t)
-	if hasTable(t, db, c.Database, "pod_usage") {
-		t.Errorf("pod_usage exists after Down")
+	if hasTable(t, db, c.Database, "ec2_ondemand_prices") {
+		t.Errorf("ec2_ondemand_prices exists after Down")
+	}
+	if !hasTable(t, db, c.Database, "ec2_spot_prices") || !hasTable(t, db, c.Database, "pod_usage") {
+		t.Errorf("Down removed the tables of an earlier file")
 	}
 	applied, err := m.Up(ctx)
 	if err != nil {
@@ -174,7 +207,7 @@ func TestDownUp(t *testing.T) {
 	if applied != 1 {
 		t.Errorf("applied = %d, want 1", applied)
 	}
-	for _, table := range []string{"pod_usage", "node_usage", "namespace_info", "report_log"} {
+	for _, table := range []string{"pod_usage", "node_usage", "namespace_info", "report_log", "ec2_spot_prices", "ec2_ondemand_prices"} {
 		if !hasTable(t, db, c.Database, table) {
 			t.Errorf("%s does not exist after Down and Up", table)
 		}
@@ -289,8 +322,8 @@ func TestStatus_FreshDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if len(status) != 1 || status[0].Source.Version != 1 || status[0].State != "pending" {
-		t.Fatalf("status = %+v, want version 1 pending", status)
+	if len(status) != migrationCount || status[0].Source.Version != 1 || status[0].State != "pending" {
+		t.Fatalf("status = %+v, want %d versions pending", status, migrationCount)
 	}
 	if hasTable(t, adminDB(t), c.Database, "goose_db_version") {
 		t.Errorf("Status created goose_db_version outside the lock")
@@ -308,8 +341,8 @@ func TestStatus_MissingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if len(status) != 1 || status[0].State != "pending" {
-		t.Fatalf("status = %+v, want version 1 pending", status)
+	if len(status) != migrationCount || status[0].State != "pending" {
+		t.Fatalf("status = %+v, want %d versions pending", status, migrationCount)
 	}
 	var n uint64
 	if err := adminDB(t).QueryRowContext(context.Background(),

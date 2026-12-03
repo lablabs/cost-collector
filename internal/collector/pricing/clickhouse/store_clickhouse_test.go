@@ -1,46 +1,43 @@
-//go:build integration
+//go:build clickhouse
 
 package clickhouse
 
 import (
 	"context"
-	"fmt"
-	"math/rand/v2"
-	"os"
 	"testing"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
-	"github.com/go-logr/logr"
+	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/go-logr/logr/testr"
 
 	"github.com/lablabs/cost-collector/internal/collector/pricing"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 )
 
-// newTestStore makes a store on a fresh database and drops the database at the end.
+// newTestStore runs the goose migrations on a new database and returns a store on it.
+// The store uses a user with INSERT and SELECT only, like the serve user in production.
 func newTestStore(t *testing.T) (*Store, string) {
 	t.Helper()
-	url := os.Getenv("CLICKHOUSE_TEST_URL")
-	if url == "" {
-		t.Skip("CLICKHOUSE_TEST_URL is empty")
-	}
-	db := fmt.Sprintf("test_%d", rand.Uint64())
-	opts, err := clickhouse.ParseDSN(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin, err := clickhouse.Open(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := context.Background()
-	if err := admin.Exec(ctx, "CREATE DATABASE "+db); err != nil {
-		t.Fatal(err)
+	db := testDatabase(t)
+	admin := store.Config{Protocol: ch.Native, Addr: adminAddr, Database: db, Username: adminUser, Password: adminPassword}
+	m, err := store.NewMigrator(ctx, admin, testr.New(t))
+	if err != nil {
+		t.Fatalf("NewMigrator: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = admin.Exec(ctx, "DROP DATABASE "+db)
-		_ = admin.Close()
-	})
-	s := New(Config{URL: url, Database: db, Username: "default"}, logr.Discard())
+	if _, err := m.Up(ctx); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	_ = m.Close()
+
+	user := "u_" + db
+	adminExec(t,
+		"CREATE USER "+user+" IDENTIFIED WITH sha256_password BY 'pw'",
+		"GRANT INSERT, SELECT ON "+db+".* TO "+user,
+	)
+	t.Cleanup(func() { adminExec(t, "DROP USER IF EXISTS "+user, "DROP DATABASE IF EXISTS "+db) })
+
+	s := New(store.Config{Protocol: ch.Native, Addr: adminAddr, Database: db, Username: user, Password: "pw"}, testr.New(t))
 	t.Cleanup(func() { _ = s.Close() })
 	return s, db
 }
@@ -61,18 +58,18 @@ func spotRows(ts time.Time) []pricing.SpotPrice {
 	}
 }
 
-func TestIntegrationCreatesTables(t *testing.T) {
+func TestClickHouseServeUserWritesAndReads(t *testing.T) {
 	s, db := newTestStore(t)
-	if _, _, err := s.LatestSpotTime(context.Background(), "eu-west-1"); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	if err := s.InsertSpotPrices(ctx, spotRows(time.Now().UTC().Truncate(time.Millisecond))); err != nil {
+		t.Fatalf("insert as the INSERT/SELECT user: %v", err)
 	}
-	q := fmt.Sprintf("SELECT count() FROM system.tables WHERE database = '%s' AND name IN ('ec2_spot_prices','ec2_ondemand_prices')", db)
-	if n := count(t, s, q); n != 2 {
-		t.Fatalf("tables = %d, want 2", n)
+	if n := count(t, s, "SELECT count() FROM "+db+".ec2_spot_prices"); n != 2 {
+		t.Fatalf("rows = %d, want 2", n)
 	}
 }
 
-func TestIntegrationInsertTwiceOneRow(t *testing.T) {
+func TestClickHouseInsertTwiceOneRow(t *testing.T) {
 	s, db := newTestStore(t)
 	ctx := context.Background()
 	rows := spotRows(time.Now().UTC().Truncate(time.Millisecond))
@@ -86,7 +83,7 @@ func TestIntegrationInsertTwiceOneRow(t *testing.T) {
 	}
 }
 
-func TestIntegrationLatestSpotTime(t *testing.T) {
+func TestClickHouseLatestSpotTime(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
 	if _, ok, err := s.LatestSpotTime(ctx, "eu-west-1"); err != nil || ok {
@@ -106,7 +103,7 @@ func TestIntegrationLatestSpotTime(t *testing.T) {
 	}
 }
 
-func TestIntegrationOnDemandPublicationLatest(t *testing.T) {
+func TestClickHouseOnDemandPublicationLatest(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
 	if _, ok, err := s.OnDemandPublication(ctx, "eu-west-1"); err != nil || ok {

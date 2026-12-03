@@ -101,6 +101,16 @@ func columns[T any]() string {
 // Close closes the connections to the server.
 func (c *ClickHouse) Close() error { return c.conn.Close() }
 
+// Dial makes a driver connection for the Config with Config.Database as the default database.
+// It does not connect; the first call does. Other ClickHouse stores of the collector use it, so all share one setting set.
+func Dial(c Config) (driver.Conn, error) {
+	conn, err := clickhouse.Open(clientOptions(c, c.Database))
+	if err != nil {
+		return nil, fmt.Errorf("open ClickHouse at %s: %w", c.Host(), err)
+	}
+	return conn, nil
+}
+
 // clientOptions returns the driver options for the Config, with the given default database.
 func clientOptions(c Config, database string) *clickhouse.Options {
 	o := &clickhouse.Options{

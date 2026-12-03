@@ -86,7 +86,8 @@ var _ = Describe("ClickHouse storage", Ordered, func() {
 		out, err := clickhouseQuery("SHOW TABLES FROM k8s_cost")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.Fields(out)).To(ConsistOf(
-			"goose_db_version", "pod_usage", "node_usage", "namespace_info", "report_log"))
+			"goose_db_version", "pod_usage", "node_usage", "namespace_info", "report_log",
+			"ec2_spot_prices", "ec2_ondemand_prices"))
 		Expect(out).NotTo(ContainSubstring("_migration_lock"))
 	})
 

@@ -129,8 +129,9 @@ func validateHTTPURL(flag, raw string) error {
 }
 
 // schedules returns the schedules of the price jobs and a function that closes their store.
+// ch is the parsed --clickhouse-* setting; the price store uses the same server, database and credentials as the report writer.
 // It returns no schedules and a no-op close function when the price jobs are off. Call it after Validate.
-func (o *Options) schedules(ctx context.Context, log logr.Logger) ([]jobs.Schedule, func() error, error) {
+func (o *Options) schedules(ctx context.Context, log logr.Logger, ch store.Config) ([]jobs.Schedule, func() error, error) {
 	p := o.Pricing
 	if !p.Enabled {
 		return nil, func() error { return nil }, nil
@@ -139,26 +140,21 @@ func (o *Options) schedules(ctx context.Context, log logr.Logger) ([]jobs.Schedu
 	if err != nil {
 		return nil, nil, err
 	}
-	store := clickhouse.New(clickhouse.Config{
-		URL:          o.ClickHouse.URL,
-		Database:     o.ClickHouse.Database,
-		Username:     o.ClickHouse.Username,
-		PasswordFile: o.ClickHouse.PasswordFile,
-	}, log.WithName("clickhouse"))
+	prices := clickhouse.New(ch, log.WithName("clickhouse"))
 	spot := pricing.NewSpotJob(pricing.SpotConfig{
 		Regions:             p.Regions,
 		ProductDescriptions: p.SpotProductDescriptions,
 		InitialLookback:     p.SpotInitialLookback,
 		Overlap:             spotOverlap,
-	}, ec2Clients, store, time.Now, log.WithName("spot-prices"))
+	}, ec2Clients, prices, time.Now, log.WithName("spot-prices"))
 	// The job context limits each download; a client timeout would stop a large offer file.
 	onDemand := pricing.NewOnDemandJob(pricing.OnDemandConfig{
 		Regions:          p.Regions,
 		OperatingSystems: p.OnDemandOperatingSystems,
 		BaseURL:          p.OnDemandBaseURL,
-	}, &http.Client{}, store, time.Now, log.WithName("ondemand-prices"))
+	}, &http.Client{}, prices, time.Now, log.WithName("ondemand-prices"))
 	return []jobs.Schedule{
 		{Job: spot, Cron: p.SpotSchedule},
 		{Job: onDemand, Cron: p.OnDemandSchedule},
-	}, store.Close, nil
+	}, prices.Close, nil
 }

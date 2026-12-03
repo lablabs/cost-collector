@@ -4,30 +4,24 @@ package clickhouse
 import (
 	"context"
 	"fmt"
-	"os"
-	"strings"
 	"sync"
 	"time"
 
-	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/go-logr/logr"
 
 	"github.com/lablabs/cost-collector/internal/collector/pricing"
+	"github.com/lablabs/cost-collector/internal/collector/store"
 )
 
 var _ pricing.PriceStore = (*Store)(nil)
 
-// Config holds the connection settings of the store.
-type Config struct {
-	URL, Database, Username, PasswordFile string
-}
-
 type dialFunc func(ctx context.Context) (driver.Conn, error)
 
 // Store keeps EC2 prices in ClickHouse.
+// The goose migrations of internal/collector/store create its tables; the store runs no DDL.
 type Store struct {
-	cfg  Config
+	cfg  store.Config
 	log  logr.Logger
 	dial dialFunc
 
@@ -35,8 +29,8 @@ type Store struct {
 	conn driver.Conn
 }
 
-// New returns a store that connects and creates its tables at the first call.
-func New(cfg Config, log logr.Logger) *Store {
+// New returns a store that connects at the first call. It uses the --clickhouse-* settings of the collector.
+func New(cfg store.Config, log logr.Logger) *Store {
 	s := &Store{cfg: cfg, log: log}
 	s.dial = s.dialClickHouse
 	return s
@@ -54,29 +48,12 @@ func (s *Store) Close() error {
 	return err
 }
 
-// dialClickHouse opens a native-protocol connection from the config.
-func (s *Store) dialClickHouse(ctx context.Context) (driver.Conn, error) {
-	opts, err := ch.ParseDSN(s.cfg.URL)
-	if err != nil {
-		return nil, fmt.Errorf("parse ClickHouse URL: %w", err)
-	}
-	password := ""
-	if s.cfg.PasswordFile != "" {
-		b, err := os.ReadFile(s.cfg.PasswordFile)
-		if err != nil {
-			return nil, fmt.Errorf("read ClickHouse password file: %w", err)
-		}
-		password = strings.TrimSpace(string(b))
-	}
-	opts.Auth = ch.Auth{Database: s.cfg.Database, Username: s.cfg.Username, Password: password}
-	conn, err := ch.Open(opts)
-	if err != nil {
-		return nil, fmt.Errorf("open ClickHouse connection: %w", err)
-	}
-	return conn, nil
+// dialClickHouse makes the connection from the config with the shared client options of the store package.
+func (s *Store) dialClickHouse(context.Context) (driver.Conn, error) {
+	return store.Dial(s.cfg)
 }
 
-// ready connects and creates the tables when this did not succeed before.
+// ready connects and pings the server when this did not succeed before.
 func (s *Store) ready(ctx context.Context) (driver.Conn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -90,26 +67,13 @@ func (s *Store) ready(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := initSchema(ctx, conn, s.cfg.Database); err != nil {
+	if err := conn.Ping(ctx); err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, fmt.Errorf("ping ClickHouse at %s: %w", s.cfg.Host(), err)
 	}
 	s.conn = conn
-	s.log.Info("ClickHouse store ready", "database", s.cfg.Database)
+	s.log.Info("ClickHouse store ready", "host", s.cfg.Host(), "database", s.cfg.Database)
 	return conn, nil
-}
-
-// initSchema pings the server and creates both tables.
-func initSchema(ctx context.Context, conn driver.Conn, db string) error {
-	if err := conn.Ping(ctx); err != nil {
-		return fmt.Errorf("ping ClickHouse: %w", err)
-	}
-	for _, stmt := range schemaStatements(db) {
-		if err := conn.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("create ClickHouse table: %w", err)
-		}
-	}
-	return nil
 }
 
 // LatestSpotTime returns the newest stored spot timestamp of the region.
