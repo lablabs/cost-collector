@@ -34,6 +34,9 @@ EKS_NATS_HOST = "{{ get_env(name='EKS_NATS_HOST', default='') }}"
 # Optional agent NATS URL in remote-nats, for example wss://<EKS_NATS_HOST>:443. Empty: the in-cluster nats:// URL.
 EKS_AGENT_NATS_URL = "{{ get_env(name='EKS_AGENT_NATS_URL', default='') }}"
 KIND_CLUSTER = "cost-collector-e2e"
+# ClickHouse server image of test:integration.
+# renovate: datasource=docker depName=clickhouse/clickhouse-server
+CLICKHOUSE_TEST_VERSION = "25.8.9"
 # Traefik Helm chart for the e2e ingress controller (repo https://traefik.github.io/charts).
 # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik
 TRAEFIK_CHART_VERSION = "42.4.1"
@@ -198,6 +201,23 @@ run = [
   "mkdir -p build",
   "go test -race -coverprofile build/cover.out ./...",
 ]
+
+[tasks."test:integration"]
+description = "Run the ClickHouse integration tests against a ClickHouse container"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+name="cost-ch-test-$$"
+docker run -d --rm --name "$name" -e CLICKHOUSE_SKIP_USER_SETUP=1 -p 127.0.0.1::9000 "clickhouse/clickhouse-server:${CLICKHOUSE_TEST_VERSION}" >/dev/null
+trap 'docker stop "$name" >/dev/null' EXIT
+for _ in $(seq 1 60); do
+  docker exec "$name" clickhouse-client --query 'SELECT 1' >/dev/null 2>&1 && break
+  sleep 1
+done
+docker exec "$name" clickhouse-client --query 'SELECT 1' >/dev/null
+port=$(docker port "$name" 9000/tcp | head -n1 | sed 's/.*://')
+CLICKHOUSE_TEST_URL="clickhouse://127.0.0.1:${port}" go test -tags integration -count=1 ./internal/collector/pricing/clickhouse/ -v
+"""
 
 [tasks."test:e2e"]
 description = "Run e2e tests in a kind cluster. SKIP_CLEANUP=true keeps the cluster"

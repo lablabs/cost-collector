@@ -36,6 +36,7 @@ The project is at an early step. The agent logs these records and keeps them in 
 Everything runs through **mise** from the repo root. There is no Makefile. `mise tasks` lists every task with its description.
 
 - `mise run test` runs unit tests. They use the controller-runtime fake client and `httptest`, not envtest, so they need no cluster.
+- `mise run test:integration` starts a ClickHouse container, runs the tests with build tag `integration` against it and stops the container. Needs a running Docker daemon.
 - `mise run test:e2e` creates a kind cluster, builds and loads both images, installs the chart and runs `test/e2e` (Ginkgo, build tag `e2e`). It deletes the cluster at the end; `SKIP_CLEANUP=true` keeps it. Needs a running Docker daemon (locally: `colima start`).
 - `mise run build` writes binaries to `./build` (git-ignored).
 - `mise run lint` runs golangci-lint, `helm lint` and `buf lint`.
