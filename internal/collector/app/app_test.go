@@ -389,12 +389,16 @@ func startServe(ctx context.Context, t *testing.T, args ...string) <-chan error 
 	return errc
 }
 
+// probeClient sends each request on its own connection. A shared keep-alive client can leave a dialed but
+// unused connection open, and http.Server.Shutdown waits up to 5 s for such a connection.
+var probeClient = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
 // waitReady waits until GET /readyz on addr returns 200.
 func waitReady(t *testing.T, addr string, errc <-chan error) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		resp, err := http.Get("http://" + addr + "/readyz")
+		resp, err := probeClient.Get("http://" + addr + "/readyz")
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -639,7 +643,7 @@ func TestServeReadyWaitsForJWKSURL(t *testing.T) {
 		"--auth-jwks-min-refresh-interval", "100ms")
 
 	readyz := func() int {
-		resp, err := http.Get("http://" + addr + "/readyz")
+		resp, err := probeClient.Get("http://" + addr + "/readyz")
 		if err != nil {
 			return 0
 		}
