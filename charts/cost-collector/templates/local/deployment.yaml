@@ -49,6 +49,9 @@ spec:
         # Writable JetStream store of the embedded NATS server. A pod restart removes it.
         - name: nats-store
           emptyDir: {}
+        {{- with include "cost-collector.collector.clickhouseVolume" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
       {{- with .Values.collector.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

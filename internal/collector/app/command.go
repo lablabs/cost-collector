@@ -377,12 +377,16 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
-	nr, err := startNATS(ctx, log, o.NATS, verifier, stop)
+	schedules, closeStore, err := o.schedules(ctx, log)
 	if err != nil {
 		return err
 	}
-	// The schedule list stays empty until the price jobs exist.
-	nr.startJobs(ctx, nil, jobs.RunnerConfig{Replicas: o.NATS.StreamReplicas})
+	nr, err := startNATS(ctx, log, o.NATS, verifier, stop)
+	if err != nil {
+		return errors.Join(err, closeStore())
+	}
+	// The schedule list is empty when the price jobs are off.
+	nr.startJobs(ctx, schedules, jobs.RunnerConfig{Replicas: o.NATS.StreamReplicas, JobTimeout: o.Pricing.JobTimeout})
 	// /readyz waits for the ingest consumer only when NATS is public. It never waits for the job runner.
 	ready := func() bool { return true }
 	if o.NATS.Enabled {
@@ -440,6 +444,13 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		httpDone <- errors.Join(errs...)
 	}()
 	natsDone := make(chan error, 1)
-	go func() { natsDone <- nr.shutdown(sctx) }()
+	go func() {
+		// The store closes after the job runner stopped, so no running job loses its connection.
+		err := nr.shutdown(sctx)
+		if cerr := closeStore(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close price store: %w", cerr))
+		}
+		natsDone <- err
+	}()
 	return errors.Join(<-httpDone, <-grpcErr, <-natsDone)
 }

@@ -23,6 +23,8 @@ type Options struct {
 	ShutdownTimeout time.Duration
 	GRPCListen      []string
 	NATS            NATSOptions
+	Pricing         PricingOptions
+	ClickHouse      ClickHouseOptions
 
 	grpcSpecs []ingest.ListenSpec
 }
@@ -58,6 +60,19 @@ func NewOptions() *Options {
 			StoreDir:       "/data/nats",
 			StreamReplicas: 1,
 		},
+		Pricing: PricingOptions{
+			SpotSchedule:             "0 5 * * * *",
+			SpotInitialLookback:      24 * time.Hour,
+			SpotProductDescriptions:  []string{"Linux/UNIX"},
+			OnDemandSchedule:         "0 0 */6 * * *",
+			OnDemandOperatingSystems: []string{"Linux"},
+			OnDemandBaseURL:          "https://pricing.us-east-1.amazonaws.com",
+			JobTimeout:               30 * time.Minute,
+		},
+		ClickHouse: ClickHouseOptions{
+			Database: "cost",
+			Username: "default",
+		},
 	}
 }
 
@@ -76,6 +91,7 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 		"gRPC listener as tcp://<host>:<port> or unix://<absolute path>, with optional ?auth=token|none. "+
 			"Repeat the flag for more listeners. The environment variable takes one spec.")
 	o.addNATSFlags(fs)
+	o.addPricingFlags(fs)
 }
 
 // addNATSFlags registers the flags of the embedded NATS server.
@@ -179,6 +195,7 @@ func (o *Options) Validate() error {
 		o.grpcSpecs = append(o.grpcSpecs, spec)
 	}
 	errs = append(errs, o.NATS.validate()...)
+	errs = append(errs, o.Pricing.validate(o.ClickHouse)...)
 	return errors.Join(errs...)
 }
 

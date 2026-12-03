@@ -1,0 +1,15 @@
+# Agent and collector in one pod, with the EC2 price jobs on. The pod uses the
+# agent ServiceAccount, so the IRSA role annotation goes there.
+mode: local-grpc
+agent:
+  serviceAccount:
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::111111111111:role/cost-collector-pricing
+collector:
+  pricing:
+    enabled: true
+    regions: [eu-west-1, us-east-1]
+  clickhouse:
+    url: clickhouse://clickhouse.clickhouse:9000
+    passwordSecret:
+      name: clickhouse-password

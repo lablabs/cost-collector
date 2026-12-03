@@ -164,6 +164,17 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- fail (printf "collector.nats.streamReplicas=%d is larger than collector.replicaCount=%d." $replicas (int .Values.collector.replicaCount)) }}
 {{- end }}
 {{- end }}
+{{- if and .Values.collector.enabled .Values.collector.pricing.enabled }}
+{{- if not .Values.collector.pricing.regions }}
+{{- fail "collector.pricing.enabled=true needs collector.pricing.regions." }}
+{{- end }}
+{{- if not .Values.collector.clickhouse.url }}
+{{- fail "collector.pricing.enabled=true needs collector.clickhouse.url." }}
+{{- end }}
+{{- if contains "@" .Values.collector.clickhouse.url }}
+{{- fail "collector.clickhouse.url must not contain user info: use collector.clickhouse.username and collector.clickhouse.passwordSecret." }}
+{{- end }}
+{{- end }}
 {{- $mode -}}
 {{- end }}
 
@@ -215,6 +226,32 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{/* Directory with the NATS issuer seed (see cost-collector.collector.needsIssuerSeed). */}}
 {{- define "cost-collector.collector.issuerDir" -}}
 /var/run/cost-collector/issuer
+{{- end }}
+
+{{/* "true" when the price jobs are on and the ClickHouse password comes from a Secret. */}}
+{{- define "cost-collector.collector.clickhousePassword" -}}
+{{- if and .Values.collector.pricing.enabled .Values.collector.clickhouse.passwordSecret.name }}true{{ end }}
+{{- end }}
+
+{{/* Directory with the ClickHouse password file (see cost-collector.collector.clickhousePassword). */}}
+{{- define "cost-collector.collector.clickhouseDir" -}}
+/etc/cost-collector/clickhouse
+{{- end }}
+
+{{/*
+Volume with the ClickHouse password. Include it in the volumes of the collector pod.
+Mode 0444: the local-grpc pod has no fsGroup, so a group-only mode blocks the non-root user.
+*/}}
+{{- define "cost-collector.collector.clickhouseVolume" -}}
+{{- if include "cost-collector.collector.clickhousePassword" . -}}
+- name: clickhouse-password
+  secret:
+    secretName: {{ .Values.collector.clickhouse.passwordSecret.name }}
+    defaultMode: 0444
+    items:
+      - key: {{ .Values.collector.clickhouse.passwordSecret.key }}
+        path: password
+{{- end }}
 {{- end }}
 
 {{/* Directory of the collector gRPC socket in local-grpc (a shared emptyDir). */}}
@@ -376,6 +413,36 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     - "--nats-monitor-listen=:{{ $nats.monitorPort }}"
     {{- end }}
     {{- end }}
+    {{- with .Values.collector.pricing }}
+    {{- if .enabled }}
+    - "--pricing-enabled=true"
+    {{- range .regions }}
+    - "--pricing-regions={{ . }}"
+    {{- end }}
+    - "--pricing-spot-schedule={{ .spot.schedule }}"
+    - "--pricing-spot-initial-lookback={{ .spot.initialLookback }}"
+    {{- range .spot.productDescriptions }}
+    - "--pricing-spot-product-descriptions={{ . }}"
+    {{- end }}
+    - "--pricing-ondemand-schedule={{ .onDemand.schedule }}"
+    {{- range .onDemand.operatingSystems }}
+    - "--pricing-ondemand-operating-systems={{ . }}"
+    {{- end }}
+    - "--pricing-ondemand-base-url={{ .onDemand.baseUrl }}"
+    {{- with .ec2Endpoint }}
+    - "--pricing-ec2-endpoint={{ . }}"
+    {{- end }}
+    - "--pricing-job-timeout={{ .jobTimeout }}"
+    {{- with $.Values.collector.clickhouse }}
+    - "--clickhouse-url={{ .url }}"
+    - "--clickhouse-database={{ .database }}"
+    - "--clickhouse-username={{ .username }}"
+    {{- if .passwordSecret.name }}
+    - "--clickhouse-password-file={{ include "cost-collector.collector.clickhouseDir" $ }}/password"
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
     {{- range .Values.collector.extraArgs }}
     - {{ . | quote }}
     {{- end }}
@@ -447,6 +514,11 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
       mountPath: {{ include "cost-collector.collector.issuerDir" . }}
       readOnly: true
     {{- end }}
+  {{- end }}
+  {{- if include "cost-collector.collector.clickhousePassword" . }}
+    - name: clickhouse-password
+      mountPath: {{ include "cost-collector.collector.clickhouseDir" . }}
+      readOnly: true
   {{- end }}
   {{- with .Values.collector.securityContext }}
   securityContext:

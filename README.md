@@ -192,6 +192,21 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`) in `remote-grpc` and `remote-nats`. `local-grpc` uses an `emptyDir`. |
 | `collector.nats.persistence.storageClassName` | `""` | StorageClass of the volume. Empty means the cluster default. |
 | `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods (`remote-grpc`, `remote-nats`). The other collector ports stay open. The API server service proxy to the monitor port can then be blocked. |
+| `collector.pricing.enabled` | `false` | Turn on the EC2 price jobs (all modes). Needs `collector.pricing.regions` and `collector.clickhouse.url`. See [EC2 price jobs](#ec2-price-jobs). |
+| `collector.pricing.regions` | `[]` | AWS regions to load prices for, for example `[eu-west-1]`. |
+| `collector.pricing.spot.schedule` | `0 5 * * * *` | Cron schedule of the spot price job: 6 fields with seconds first. |
+| `collector.pricing.spot.initialLookback` | `24h` | Start point of the spot price job when the store has no spot price for a region. Max `2160h` (90 days). |
+| `collector.pricing.spot.productDescriptions` | `[Linux/UNIX]` | Spot product descriptions to load. |
+| `collector.pricing.onDemand.schedule` | `0 0 */6 * * *` | Cron schedule of the on-demand price job: 6 fields with seconds first. |
+| `collector.pricing.onDemand.operatingSystems` | `[Linux]` | Operating systems of the on-demand prices. |
+| `collector.pricing.onDemand.baseUrl` | `https://pricing.us-east-1.amazonaws.com` | Base URL of the AWS Price List bulk files. |
+| `collector.pricing.ec2Endpoint` | `""` | EC2 API endpoint URL. Empty means the AWS endpoint of each region. |
+| `collector.pricing.jobTimeout` | `30m` | Maximum run time of one price job. |
+| `collector.clickhouse.url` | `""` | ClickHouse native protocol URL without user info, for example `clickhouse://clickhouse:9000`. Required with `collector.pricing.enabled=true`. |
+| `collector.clickhouse.database` | `cost` | Database of the price tables. The database must exist. The collector creates the tables. |
+| `collector.clickhouse.username` | `default` | ClickHouse user name. |
+| `collector.clickhouse.passwordSecret.name` | `""` | Existing Secret with the ClickHouse password. The chart mounts it read-only at `/etc/cost-collector/clickhouse/password` and sets `--clickhouse-password-file`. Empty means no password. |
+| `collector.clickhouse.passwordSecret.key` | `password` | Key of the password in the Secret. |
 | `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-grpc`, `remote-nats`). It is useful only with more than one pod. |
 | `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-grpc` and `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
 | `image.registry` | `ghcr.io` | Registry of both images. |
@@ -244,7 +259,7 @@ Env prefix: `COST_AGENT_`.
 ### cost-collector
 
 ```text
-cost-collector serve     start the HTTP health server and the optional gRPC listeners
+cost-collector serve     start the HTTP health server, the embedded NATS server with the price jobs and the optional gRPC listeners
 cost-collector dev-token print an unsigned development token
 cost-collector dev-issuer-seed print a new NATS account seed for development and tests
 cost-collector version   print the version
@@ -270,8 +285,62 @@ Env prefix: `COST_COLLECTOR_`.
 | `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream and the job stream: 1, 3 or 5. Not larger than the node count. |
 | `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers and makes the route password. Required with `--nats-enabled` or `--nats-cluster-listen`. |
 | `--nats-monitor-listen` | `serve` | empty | NATS HTTP monitoring port, for example `:8222`. Empty disables it. |
+| `--pricing-enabled` | `serve` | `false` | Turn on the EC2 price jobs. Needs `--pricing-regions` and `--clickhouse-url`. See [EC2 price jobs](#ec2-price-jobs). |
+| `--pricing-regions` | `serve` | none | AWS region to load prices for, for example `eu-west-1`. Repeat the flag or separate the regions with commas. |
+| `--pricing-spot-schedule` | `serve` | `0 5 * * * *` | Cron schedule of the spot price job: 6 fields with seconds first, or `@every <duration>`. |
+| `--pricing-spot-initial-lookback` | `serve` | `24h` | Start point of the spot price job when the store has no spot price for the region. Max `2160h` (90 days). |
+| `--pricing-spot-product-descriptions` | `serve` | `Linux/UNIX` | Spot product descriptions to load. Repeat the flag or separate the values with commas. |
+| `--pricing-ondemand-schedule` | `serve` | `0 0 */6 * * *` | Cron schedule of the on-demand price job: 6 fields with seconds first, or `@every <duration>`. |
+| `--pricing-ondemand-operating-systems` | `serve` | `Linux` | Operating systems of the on-demand prices. Repeat the flag or separate the values with commas. |
+| `--pricing-ondemand-base-url` | `serve` | `https://pricing.us-east-1.amazonaws.com` | Base URL of the AWS Price List bulk files (`http` or `https`). Tests set a fake server. |
+| `--pricing-ec2-endpoint` | `serve` | empty | EC2 API endpoint URL (`http` or `https`). Empty means the AWS endpoint of each region. Tests set a fake server. |
+| `--pricing-job-timeout` | `serve` | `30m` | Maximum run time of one price job. |
+| `--clickhouse-url` | `serve` | empty | ClickHouse native protocol URL, for example `clickhouse://clickhouse:9000`. Required with `--pricing-enabled`. User info is not allowed; use `--clickhouse-username` and `--clickhouse-password-file`. |
+| `--clickhouse-database` | `serve` | `cost` | Database of the price tables: letters, digits and `_`. The database must exist. The collector creates the tables. |
+| `--clickhouse-username` | `serve` | `default` | ClickHouse user name. |
+| `--clickhouse-password-file` | `serve` | empty | File with the ClickHouse password. Empty means no password. A file keeps the password out of the process list. |
 | `--tenant-id` | `dev-token` | | Tenant ID in the token. Required. |
 | `--ttl` | `dev-token` | `0` | Token lifetime. `0` means no `exp` claim. |
+
+### EC2 price jobs
+
+With `--pricing-enabled` (Helm: `collector.pricing.enabled=true`), the collector runs two jobs. The job runner on the embedded NATS server starts them on their schedules:
+
+- `spot-prices` loads the EC2 spot price history of each region in `--pricing-regions`. It calls the EC2 API.
+- `ondemand-prices` loads the EC2 on-demand list prices from the public AWS Price List bulk files. It needs no AWS credentials.
+
+Both jobs write to ClickHouse. A failed job does not stop the collector. The runner tries the job again later.
+
+ClickHouse:
+
+- Create the database (`--clickhouse-database`, default `cost`) before you turn on the jobs. The collector creates the tables, but not the database.
+- Put no credentials in `--clickhouse-url`. Use `--clickhouse-username` and `--clickhouse-password-file`. In the chart, set `collector.clickhouse.passwordSecret.name` to an existing Secret.
+
+AWS identity:
+
+- The spot job uses the default AWS SDK credential chain: IRSA or EKS Pod Identity in the cluster, environment variables or a profile on a workstation. It uses one account: the account of the pod identity.
+- Give the role this IAM policy:
+
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": ["ec2:DescribeSpotPriceHistory", "ec2:DescribeAvailabilityZones"],
+        "Resource": "*"
+      }
+    ]
+  }
+  ```
+
+- Put the IRSA annotation `eks.amazonaws.com/role-arn: <role ARN>` on the ServiceAccount of the collector pod. In `local-grpc`, the pod uses the agent ServiceAccount: set `agent.serviceAccount.annotations`. In `remote-grpc` and `remote-nats`, set `collector.serviceAccount.annotations`.
+
+Coverage limit:
+
+- An account sees spot prices only for the AZ IDs that it can use. Some old AZ IDs (for example `use1-az3`) are closed to new accounts. A node in an AZ ID that the account cannot see gets no spot price.
+- After each run, the spot job logs the AZ IDs that the account sees in each region (`spot AZ coverage`).
+- Enable opt-in regions in the account once: `aws account enable-region --region-name <region>`. The job logs an error for a region that is not enabled.
 
 ### Shutdown
 

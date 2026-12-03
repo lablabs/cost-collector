@@ -267,6 +267,48 @@ collector:
     networkPolicy:
       enabled: false
 
+  # EC2 price jobs (all modes). They load spot and on-demand prices into ClickHouse.
+  # The spot job uses the AWS identity of the pod: put the IRSA role annotation
+  # (eks.amazonaws.com/role-arn) in agent.serviceAccount.annotations in local-grpc,
+  # else in collector.serviceAccount.annotations. See the README for the IAM policy.
+  pricing:
+    # Turn on the price jobs. Needs regions and clickhouse.url.
+    enabled: false
+    # AWS regions to load prices for, for example [eu-west-1].
+    regions: []
+    spot:
+      # Cron schedule of the spot price job: 6 fields with seconds first.
+      schedule: "0 5 * * * *"
+      # Start point when the store has no spot price for a region. Max 2160h (90 days).
+      initialLookback: 24h
+      # Spot product descriptions to load.
+      productDescriptions: ["Linux/UNIX"]
+    onDemand:
+      # Cron schedule of the on-demand price job: 6 fields with seconds first.
+      schedule: "0 0 */6 * * *"
+      # Operating systems of the on-demand prices.
+      operatingSystems: ["Linux"]
+      # Base URL of the AWS Price List bulk files.
+      baseUrl: https://pricing.us-east-1.amazonaws.com
+    # EC2 API endpoint URL. Empty means the AWS endpoint of each region.
+    ec2Endpoint: ""
+    # Maximum run time of one price job.
+    jobTimeout: 30m
+
+  # ClickHouse store of the price jobs. Used only when pricing.enabled=true.
+  clickhouse:
+    # Native protocol URL without credentials, for example clickhouse://clickhouse:9000.
+    url: ""
+    # Database of the price tables. It must exist. The collector creates the tables.
+    database: cost
+    # ClickHouse user name.
+    username: default
+    # Existing Secret with the ClickHouse password. Empty name means no password.
+    # The chart mounts the key read-only at /etc/cost-collector/clickhouse/password.
+    passwordSecret:
+      name: ""
+      key: password
+
   # PodDisruptionBudget for the collector StatefulSet (remote-grpc and remote-nats), maxUnavailable 1.
   # It is useful only with replicaCount > 1.
   pdb:
