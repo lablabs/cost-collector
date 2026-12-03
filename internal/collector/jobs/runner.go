@@ -100,9 +100,11 @@ func (r *Runner) Ready() bool { return r.ready.Load() }
 // It retries setup errors and returns only when ctx is done.
 func (r *Runner) Run(ctx context.Context) {
 	defer r.ready.Store(false)
-	pending := slices.Clone(r.schedules)
 	loggedReady := false
 	for ctx.Err() == nil {
+		// Each setup pass ensures all schedules: the stream can be new after a delete or a loss.
+		// EnsureSchedule publishes only when the stream does not hold the same schedule.
+		pending := slices.Clone(r.schedules)
 		cons, err := r.setup(ctx, &pending)
 		if err != nil {
 			if ctx.Err() == nil {

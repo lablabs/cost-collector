@@ -300,3 +300,18 @@ func publishTrigger(t *testing.T, js jetstream.JetStream, job string) {
 		t.Fatal(err)
 	}
 }
+
+func TestRunnerRecoversAfterStreamDelete(t *testing.T) {
+	_, js := startJetStream(t)
+	j := &fakeJob{name: "again"}
+	rr := startRunner(t, js, testConfig(), []Schedule{{Job: j, Cron: "@every 1s"}})
+	waitUntil(t, 4*time.Second, "first run", func() bool { return len(j.calls()) >= 1 })
+	if err := js.DeleteStream(context.Background(), StreamName); err != nil {
+		t.Fatal(err)
+	}
+	before := len(j.calls())
+	waitUntil(t, 6*time.Second, "run after stream delete", func() bool { return len(j.calls()) > before })
+	if !rr.r.Ready() {
+		t.Error("runner not ready after recovery")
+	}
+}
