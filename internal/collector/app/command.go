@@ -57,7 +57,7 @@ func NewRootCommand() *cobra.Command {
 	}
 	o.AddServeFlags(serve.Flags())
 
-	root.AddCommand(serve, newDevTokenCommand(), newDevIssuerSeedCommand(), cliutil.NewVersionCommand())
+	root.AddCommand(serve, newJWKSCommand(), newTokenCommand(), newDevTokenCommand(), newDevIssuerSeedCommand(), cliutil.NewVersionCommand())
 	return root
 }
 

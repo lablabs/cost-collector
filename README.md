@@ -235,6 +235,8 @@ Env prefix: `COST_AGENT_`.
 ```text
 cost-collector serve     start the HTTP health server and the optional gRPC listeners
 cost-collector dev-token print an unsigned development token
+cost-collector jwks generate print nothing; write a private and a public JWK set (development and tests only)
+cost-collector token sign print a signed JWT for a tenant (development and tests only)
 cost-collector dev-issuer-seed print a new NATS account seed for development and tests
 cost-collector version   print the version
 ```
@@ -273,6 +275,19 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-clock-skew` | `serve` | `1m` | Tolerance for `exp` and `nbf`. |
 | `--tenant-id` | `dev-token` | | Tenant ID in the token. Required. |
 | `--ttl` | `dev-token` | `0` | Token lifetime. `0` means no `exp` claim. |
+| `--alg` | `jwks generate` | `ES256` | Key algorithm: `ES256`, `EdDSA` or `RS256`. |
+| `--kid` | `jwks generate` | random 16 hex characters | Key ID of the new key. |
+| `--private-out` | `jwks generate` | | Path of the private JWK set file, mode `0600`. Required. |
+| `--public-out` | `jwks generate` | | Path of the public JWK set file. Required. |
+| `--append` | `jwks generate` | `false` | Add the key to the existing files instead of replacing them. |
+| `--jwks` | `token sign` | | Path of the private JWK set file. Required. |
+| `--kid` | `token sign` | first key | Key ID to sign with. |
+| `--tenant-id` | `token sign` | | Tenant ID in the token. Required. |
+| `--role` | `token sign` | `cost-agent` | Value of the role claim. |
+| `--ttl` | `token sign` | `8760h` | Token lifetime. It must be more than `0`. |
+| `--issuer`, `--audience`, `--subject` | `token sign` | empty | `iss`, `aud` and `sub` claims. Empty means no claim. |
+| `--tenant-claim`, `--role-claim` | `token sign` | `tenant_id`, `role` | Names of the tenant and role claims. |
+| `--claim` | `token sign` | | Extra claim as `key=value`. The value is a string. Repeat the flag for more claims. |
 
 ### Shutdown
 
