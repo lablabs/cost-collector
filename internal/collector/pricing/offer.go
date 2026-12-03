@@ -102,6 +102,7 @@ func ParseOffer(r io.Reader, region, publicationID string, operatingSystems []st
 func matchesProduct(p offerProduct, operatingSystems []string) bool {
 	a := p.Attributes
 	return p.ProductFamily == "Compute Instance" &&
+		a["locationType"] == "AWS Region" &&
 		strings.Contains(a["usagetype"], "BoxUsage") &&
 		a["capacitystatus"] == "Used" &&
 		a["tenancy"] == "Shared" &&
