@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -40,7 +41,16 @@ func FromContext(ctx context.Context) (Identity, bool) {
 	return id, ok
 }
 
-// Verifier checks a bearer token and returns the tenant ID it names.
+// Principal is the verified identity of a token.
+type Principal struct {
+	TenantID  string
+	Subject   string    // sub, may be empty
+	TokenID   string    // jti, may be empty
+	KeyID     string    // kid of the verifying key
+	ExpiresAt time.Time // exp; zero only for the dev verifier
+}
+
+// Verifier checks a bearer token and returns its principal.
 type Verifier interface {
-	Verify(ctx context.Context, token string) (tenantID string, err error)
+	Verify(ctx context.Context, token string) (Principal, error)
 }

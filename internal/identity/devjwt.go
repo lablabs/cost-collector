@@ -28,26 +28,31 @@ func NewDevVerifier(log logr.Logger) Verifier {
 	return &devVerifier{log: log, now: time.Now}
 }
 
-// Verify returns the tenant ID in token and logs DevWarning.
+// Verify returns the principal of token and logs DevWarning.
+// The principal has the tenant ID and, when the token has one, the exp claim.
 // It rejects a token with an exp claim that is malformed or not after the current time.
-func (v *devVerifier) Verify(_ context.Context, token string) (string, error) {
+func (v *devVerifier) Verify(_ context.Context, token string) (Principal, error) {
 	tenant, err := TenantFromToken(token)
 	if err != nil {
-		return "", err
+		return Principal{}, err
 	}
 	claims, err := payload(token)
 	if err != nil {
-		return "", err
+		return Principal{}, err
 	}
 	exp, present, err := expiry(claims)
 	if err != nil {
-		return "", err
+		return Principal{}, err
 	}
 	if present && !v.now().Before(exp) {
-		return "", fmt.Errorf("token expired at %s", exp.UTC().Format(time.RFC3339))
+		return Principal{}, fmt.Errorf("token expired at %s", exp.UTC().Format(time.RFC3339))
 	}
 	v.log.Info(DevWarning, "severity", "warning", "tenantID", tenant)
-	return tenant, nil
+	p := Principal{TenantID: tenant}
+	if present {
+		p.ExpiresAt = exp
+	}
+	return p, nil
 }
 
 // payload decodes the payload segment of an unsigned or signed JWT.

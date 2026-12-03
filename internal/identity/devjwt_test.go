@@ -33,9 +33,9 @@ func TestDevTokenRoundTrip(t *testing.T) {
 	if !ok || exp.Unix() != 2000000000 {
 		t.Fatalf("exp = %v, %v", exp, ok)
 	}
-	tenant, err := NewDevVerifier(logr.Discard()).Verify(context.Background(), tok)
-	if err != nil || tenant != "acme" {
-		t.Fatalf("verify = %q, %v", tenant, err)
+	p, err := NewDevVerifier(logr.Discard()).Verify(context.Background(), tok)
+	if err != nil || p.TenantID != "acme" {
+		t.Fatalf("verify = %+v, %v", p, err)
 	}
 }
 
@@ -110,12 +110,12 @@ func TestDevVerifierChecksExpiry(t *testing.T) {
 		t.Errorf("expired token: err = %v, want an error that contains expired", err)
 	}
 	future, _ := NewDevToken("acme", now.Add(time.Hour))
-	if tenant, err := v.Verify(context.Background(), future); err != nil || tenant != "acme" {
-		t.Errorf("future exp: %q, %v", tenant, err)
+	if p, err := v.Verify(context.Background(), future); err != nil || p.TenantID != "acme" || p.ExpiresAt.IsZero() {
+		t.Errorf("future exp: %+v, %v", p, err)
 	}
 	noExp, _ := NewDevToken("acme", time.Time{})
-	if tenant, err := v.Verify(context.Background(), noExp); err != nil || tenant != "acme" {
-		t.Errorf("no exp: %q, %v", tenant, err)
+	if p, err := v.Verify(context.Background(), noExp); err != nil || p.TenantID != "acme" || !p.ExpiresAt.IsZero() {
+		t.Errorf("no exp: %+v, %v", p, err)
 	}
 	for _, p := range []string{`{"tenant_id":"acme","exp":"soon"}`, `{"tenant_id":"acme","exp":1e300}`} {
 		if _, err := v.Verify(context.Background(), rawToken(p)); err == nil {

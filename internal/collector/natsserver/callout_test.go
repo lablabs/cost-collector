@@ -11,8 +11,10 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
+	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nkeys"
 
 	"github.com/lablabs/cost-collector/internal/identity"
 )
@@ -321,10 +323,10 @@ type blockingVerifier struct {
 }
 
 // Verify blocks for the token "slow" and delegates every other token.
-func (b blockingVerifier) Verify(ctx context.Context, token string) (string, error) {
+func (b blockingVerifier) Verify(ctx context.Context, token string) (identity.Principal, error) {
 	if token == "slow" {
 		<-ctx.Done()
-		return "", ctx.Err()
+		return identity.Principal{}, ctx.Err()
 	}
 	return b.next.Verify(ctx, token)
 }
@@ -355,8 +357,8 @@ func TestCalloutVerifyTimeout(t *testing.T) {
 type stubVerifier map[string]string
 
 // Verify returns the tenant ID mapped to token.
-func (s stubVerifier) Verify(_ context.Context, token string) (string, error) {
-	return s[token], nil
+func (s stubVerifier) Verify(_ context.Context, token string) (identity.Principal, error) {
+	return identity.Principal{TenantID: s[token]}, nil
 }
 
 func TestCalloutRejectsUnsafeTenantFromVerifier(t *testing.T) {
@@ -377,5 +379,45 @@ func TestCalloutRejectsUnsafeTenantFromVerifier(t *testing.T) {
 	}
 	if _, err := c.connectToken(t, "good"); err != nil {
 		t.Fatalf("verifier tenant acme: %v", err)
+	}
+}
+
+func TestUserJWTExpiryFromPrincipal(t *testing.T) {
+	issuer, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := nkeys.CreateUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	userPub, err := user.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	cases := map[string]struct {
+		exp  time.Time
+		want time.Time
+	}{
+		"earlier exp": {exp: now.Add(10 * time.Minute), want: now.Add(10 * time.Minute)},
+		"zero exp":    {want: now.Add(time.Hour)},
+		"later exp":   {exp: now.Add(5 * time.Hour), want: now.Add(time.Hour)},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			signed, err := userJWT(userPub, identity.Principal{TenantID: "acme", ExpiresAt: tc.exp}, issuer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			uc, err := jwt.DecodeUserClaims(signed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := time.Unix(uc.Expires, 0)
+			if d := got.Sub(tc.want); d < -time.Second || d > time.Second {
+				t.Errorf("Expires = %s, want about %s", got, tc.want)
+			}
+		})
 	}
 }
