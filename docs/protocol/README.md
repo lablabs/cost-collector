@@ -54,7 +54,6 @@ Decided: the agent sends each report chunk with **one unary gRPC call** to the c
 
 | Point | Question |
 |---|---|
-| Storage | The collector only logs each report. The ClickHouse writer is a later step. |
 | Token rotation | The agent reads the token file once. A live reload is not decided. |
 
-Closed: the transport (unary gRPC call or NATS JetStream), the encoding (protobuf) and the authentication (token, with the Unix socket without a token).
+Closed: the transport (unary gRPC call or NATS JetStream), the encoding (protobuf), the authentication (signed JWT, with the Unix socket without a token) and the storage (ClickHouse, see [v1-message-format.md](v1-message-format.md)).

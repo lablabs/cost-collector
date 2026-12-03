@@ -332,7 +332,7 @@ Env prefix: `COST_COLLECTOR_`.
 | `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream and the job stream: 1, 3 or 5. Not larger than the node count. |
 | `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers and makes the route password. Required with `--nats-enabled` or `--nats-cluster-listen`. |
 | `--nats-monitor-listen` | `serve` | empty | NATS HTTP monitoring port, for example `:8222`. Empty disables it. |
-| `--clickhouse-url` | `serve`, `migrate` | empty | `clickhouse://host:9000`, `clickhouses://host:9440` (TLS), `http://host:8123` or `https://host:8443`. No user info, no path, no query. Empty turns storage off in `serve`. `migrate` requires it. |
+| `--clickhouse-url` | `serve`, `migrate` | empty | `clickhouse://host:9000`, `clickhouses://host:9440` (TLS), `http://host:8123` or `https://host:8443`. No user info, no path, no query. Empty turns storage off in `serve`. `migrate` and `--pricing-enabled` require it. |
 | `--clickhouse-database` | `serve`, `migrate` | `k8s_cost` | Database of the tables. |
 | `--clickhouse-username` | `serve`, `migrate` | empty | ClickHouse user name. |
 | `--clickhouse-username-file` | `serve`, `migrate` | empty | File with the user name. |
@@ -376,7 +376,7 @@ Env prefix: `COST_COLLECTOR_`.
 
 ### ClickHouse
 
-When `--clickhouse-url` is set, `serve` stores each report in the tables `pod_usage`, `node_usage`, `namespace_info` and `report_log`. The design is in [`docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md`](docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md).
+When `--clickhouse-url` is set, `serve` stores each report in the tables `pod_usage`, `node_usage`, `namespace_info` and `report_log`. The EC2 price jobs use the same settings and write to `ec2_spot_prices` and `ec2_ondemand_prices` (see [EC2 price jobs](#ec2-price-jobs)). The migrations create all six tables. The design is in [`docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md`](docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md).
 
 The command `cost-collector migrate` manages the schema:
 
@@ -410,8 +410,9 @@ Both jobs write to ClickHouse. A failed job does not stop the collector. The run
 
 ClickHouse:
 
-- Create the database (`--clickhouse-database`, default `cost`) before you turn on the jobs. The collector creates the tables, but not the database.
-- Put no credentials in `--clickhouse-url`. Use `--clickhouse-username` and `--clickhouse-password-file`. In the chart, set `collector.clickhouse.passwordSecret.name` to an existing Secret.
+- The jobs use the same `--clickhouse-*` settings as the report storage (see [ClickHouse](#clickhouse)). They write to the tables `ec2_spot_prices` and `ec2_ondemand_prices` in `--clickhouse-database` (default `k8s_cost`).
+- `cost-collector migrate up` creates the price tables (migrations `0002` and `0003`). The chart runs it in the init container `migrate`. The jobs do not create tables, so the serve user needs only `INSERT` and `SELECT`.
+- Put no credentials in `--clickhouse-url`. Use `--clickhouse-username` or `--clickhouse-username-file`, and `--clickhouse-password-file`. In the chart, set `collector.clickhouse.existingSecret`.
 
 AWS identity:
 
@@ -453,7 +454,7 @@ Install [mise](https://mise.jdx.dev), then run `mise install` in the repo root. 
 |---|---|
 | `mise run test` | Unit tests. No cluster needed. |
 | `mise run test:e2e` | E2E tests in a kind cluster. It installs Traefik (`TRAEFIK_CHART_VERSION`) as the ingress controller. It refuses to run when the kubectl context is not `kind-$KIND_CLUSTER`. Needs Docker. `SKIP_CLEANUP=true` keeps the cluster. |
-| `mise run test:clickhouse` | ClickHouse integration tests in a Docker container (`$CLICKHOUSE_IMAGE`). Needs Docker. |
+| `mise run test:clickhouse` | ClickHouse integration tests of the report store and the price store in a Docker container (`$CLICKHOUSE_IMAGE`). Needs Docker. |
 | `mise run build` | Build both binaries into `./build`. |
 | `mise run lint` | golangci-lint, helm lint (plain and with each `ci/` values file) and buf lint. |
 | `mise run helm:template` | Render the chart with each `ci/` values file into `build/helm/`. |
