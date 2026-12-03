@@ -20,6 +20,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 
 	"github.com/lablabs/cost-collector/test/utils"
 )
@@ -63,6 +64,33 @@ func collectorReceived(ns, selector string) ([]receivedLine, error) {
 		}
 	}
 	return lines, nil
+}
+
+// collectorLogs returns the full cost-collector container log of each pod that matches selector, by pod name.
+func collectorLogs(ns, selector string) (map[string]string, error) {
+	out, err := utils.Kubectl("-n", ns, "get", "pods", "-l", selector, "-o", "name")
+	if err != nil {
+		return nil, err
+	}
+	logs := map[string]string{}
+	for _, pod := range strings.Fields(out) {
+		log, err := utils.Kubectl("-n", ns, "logs", pod, "-c", "cost-collector", "--tail=-1")
+		if err != nil {
+			return nil, err
+		}
+		logs[strings.TrimPrefix(pod, "pod/")] = log
+	}
+	return logs, nil
+}
+
+// expectJobStreamReady checks that pods collector pods match selector and that each one logs "job stream ready".
+func expectJobStreamReady(g Gomega, ns, selector string, pods int) {
+	logs, err := collectorLogs(ns, selector)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(logs).To(HaveLen(pods))
+	for pod, log := range logs {
+		g.Expect(log).To(ContainSubstring("job stream ready"), "pod %s", pod)
+	}
 }
 
 // kubeSystemUID returns the UID of the kube-system namespace, which the agent uses as the cluster ID.

@@ -8,6 +8,7 @@ cost-collector health check:
 {{- if eq $mode "remote-grpc" }}
 
 cost-collector gRPC (token auth): svc/{{ include "cost-collector.collector.fullname" . }} port {{ .Values.collector.grpc.port }}
+  NATS cluster for the jobs: {{ .Values.collector.replicaCount }} nodes, job stream replicas {{ include "cost-collector.collector.natsStreamReplicas" . }}
 {{- end }}
 {{- if eq $mode "remote-nats" }}
 
@@ -18,12 +19,12 @@ cost-collector NATS (token auth): svc/{{ include "cost-collector.collector.natsS
   Agent URL in this cluster: nats://{{ include "cost-collector.collector.natsServiceName" . }}.{{ .Release.Namespace }}:{{ .Values.collector.nats.clientPort }}
   NATS cluster: {{ .Values.collector.replicaCount }} nodes, ingest stream replicas {{ include "cost-collector.collector.natsStreamReplicas" . }}
   NATS monitor (ClusterIP only): svc/{{ include "cost-collector.collector.natsMonitorServiceName" . }} port {{ .Values.collector.nats.monitorPort }}
-{{- if eq (mod (int .Values.collector.replicaCount) 2) 0 }}
+{{- end }}
+{{- if and (ne $mode "local-grpc") (eq (mod (int .Values.collector.replicaCount) 2) 0) }}
 
 WARNING: collector.replicaCount={{ .Values.collector.replicaCount }} is even. It works, but it gives no
 extra fault tolerance: {{ .Values.collector.replicaCount }} nodes tolerate the same number of failures as {{ sub (int .Values.collector.replicaCount) 1 }}.
 Use an odd number (1, 3 or 5).
-{{- end }}
 {{- end }}
 {{- end }}
 {{- if .Values.agent.enabled }}

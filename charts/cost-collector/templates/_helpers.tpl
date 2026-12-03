@@ -88,16 +88,6 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- end }}
 {{- if eq $mode "remote-nats" }}
 {{- if .Values.collector.enabled }}
-{{- if lt (int .Values.collector.replicaCount) 1 }}
-{{- fail "mode remote-nats needs collector.replicaCount >= 1." }}
-{{- end }}
-{{- $replicas := int (include "cost-collector.collector.natsStreamReplicas" .) }}
-{{- if not (has $replicas (list 1 3 5)) }}
-{{- fail (printf "collector.nats.streamReplicas=%d is not valid: use 1, 3 or 5." $replicas) }}
-{{- end }}
-{{- if gt $replicas (int .Values.collector.replicaCount) }}
-{{- fail (printf "collector.nats.streamReplicas=%d is larger than collector.replicaCount=%d." $replicas (int .Values.collector.replicaCount)) }}
-{{- end }}
 {{- if not (or .Values.collector.nats.issuerSeed.value .Values.collector.nats.issuerSeed.existingSecret) }}
 {{- fail "mode remote-nats with collector.enabled=true needs collector.nats.issuerSeed.value or collector.nats.issuerSeed.existingSecret (create a development seed with `cost-collector dev-issuer-seed`)." }}
 {{- end }}
@@ -145,6 +135,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- fail "mode local-grpc runs both containers in one pod: collector.service.port, agent.health.port and agent.metrics.port must differ." }}
 {{- end }}
 {{- else if eq $mode "remote-grpc" }}
+{{- if and .Values.collector.enabled (gt (int .Values.collector.replicaCount) 1) (not (or .Values.collector.nats.issuerSeed.value .Values.collector.nats.issuerSeed.existingSecret)) }}
+{{- fail "mode remote-grpc with collector.replicaCount > 1 needs collector.nats.issuerSeed.value or collector.nats.issuerSeed.existingSecret: the NATS route password comes from the seed (create a development seed with `cost-collector dev-issuer-seed`)." }}
+{{- end }}
 {{- if .Values.agent.enabled }}
 {{- if not .Values.agent.transport.collectorEndpoint }}
 {{- fail "mode remote-grpc with agent.enabled=true needs agent.transport.collectorEndpoint." }}
@@ -159,10 +152,38 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- else }}
 {{- fail (printf "mode %q is not valid: use local-grpc, remote-grpc or remote-nats." $mode) }}
 {{- end }}
+{{- if and .Values.collector.enabled (ne $mode "local-grpc") }}
+{{- if lt (int .Values.collector.replicaCount) 1 }}
+{{- fail (printf "mode %s needs collector.replicaCount >= 1." $mode) }}
+{{- end }}
+{{- $replicas := int (include "cost-collector.collector.natsStreamReplicas" .) }}
+{{- if not (has $replicas (list 1 3 5)) }}
+{{- fail (printf "collector.nats.streamReplicas=%d is not valid: use 1, 3 or 5." $replicas) }}
+{{- end }}
+{{- if gt $replicas (int .Values.collector.replicaCount) }}
+{{- fail (printf "collector.nats.streamReplicas=%d is larger than collector.replicaCount=%d." $replicas (int .Values.collector.replicaCount)) }}
+{{- end }}
+{{- end }}
 {{- $mode -}}
 {{- end }}
 
-{{/* Replicas of the NATS ingest stream: the set value, or 3 when replicaCount >= 3, else 1. */}}
+{{/* "true" when the collector needs the NATS issuer seed: in remote-nats, or in remote-grpc with more than one pod (route password). */}}
+{{- define "cost-collector.collector.needsIssuerSeed" -}}
+{{- $mode := include "cost-collector.mode" . -}}
+{{- if or (eq $mode "remote-nats") (and (eq $mode "remote-grpc") (gt (int .Values.collector.replicaCount) 1)) }}true{{ end }}
+{{- end }}
+
+{{/* "true" when the collector pods form one NATS cluster: a StatefulSet mode with more than one pod. */}}
+{{- define "cost-collector.collector.natsRoutes" -}}
+{{- if and (ne (include "cost-collector.mode" .) "local-grpc") (gt (int .Values.collector.replicaCount) 1) }}true{{ end }}
+{{- end }}
+
+{{/* Directory of the JetStream store. The collector always runs the embedded NATS server. */}}
+{{- define "cost-collector.collector.natsStoreDir" -}}
+/data/nats
+{{- end }}
+
+{{/* Replicas of the NATS ingest stream and job stream: the set value, or 3 when replicaCount >= 3, else 1. */}}
 {{- define "cost-collector.collector.natsStreamReplicas" -}}
 {{- if kindIs "invalid" .Values.collector.nats.streamReplicas }}
 {{- if ge (int .Values.collector.replicaCount) 3 }}3{{ else }}1{{ end }}
@@ -171,7 +192,7 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- end }}
 {{- end }}
 
-{{/* Name of the headless Service for the NATS routes in remote-nats. */}}
+{{/* Name of the headless Service of the collector StatefulSet (NATS routes) in remote-grpc and remote-nats. */}}
 {{- define "cost-collector.collector.headlessName" -}}
 {{- printf "%s-headless" (include "cost-collector.collector.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
@@ -191,7 +212,7 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- default (printf "%s-issuer" (include "cost-collector.collector.fullname" .)) .Values.collector.nats.issuerSeed.existingSecret }}
 {{- end }}
 
-{{/* Directory with the NATS callout issuer seed in remote-nats. */}}
+{{/* Directory with the NATS issuer seed (see cost-collector.collector.needsIssuerSeed). */}}
 {{- define "cost-collector.collector.issuerDir" -}}
 /var/run/cost-collector/issuer
 {{- end }}
@@ -321,18 +342,24 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     - "--listen-address=:{{ .Values.collector.service.port }}"
     {{- if eq $mode "local-grpc" }}
     - "--grpc-listen={{ include "cost-collector.local.grpcEndpoint" . }}"
-    {{- else if eq $mode "remote-grpc" }}
-    - "--grpc-listen=tcp://:{{ .Values.collector.grpc.port }}"
+    # One NATS node for the jobs, with its store on an emptyDir.
+    - "--nats-server-name=local"
+    - "--nats-store-dir={{ include "cost-collector.collector.natsStoreDir" . }}"
+    - "--nats-stream-replicas=1"
     {{- else }}
     {{- $nats := .Values.collector.nats }}
+    {{- if eq $mode "remote-grpc" }}
+    - "--grpc-listen=tcp://:{{ .Values.collector.grpc.port }}"
+    {{- else }}
     - "--nats-enabled=true"
-    - "--nats-server-name=$(POD_NAME)"
     - "--nats-client-listen=:{{ $nats.clientPort }}"
     {{- if $nats.websocket.enabled }}
     - "--nats-websocket-listen=:{{ $nats.websocket.port }}"
     {{- end }}
+    {{- end }}
+    - "--nats-server-name=$(POD_NAME)"
     - "--nats-cluster-name={{ $nats.clusterName }}"
-    {{- if gt (int .Values.collector.replicaCount) 1 }}
+    {{- if include "cost-collector.collector.natsRoutes" . }}
     - "--nats-cluster-listen=:{{ $nats.clusterPort }}"
     {{- $sts := include "cost-collector.collector.fullname" . }}
     {{- $headless := include "cost-collector.collector.headlessName" . }}
@@ -340,17 +367,21 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     - "--nats-routes=nats://{{ $sts }}-{{ $i }}.{{ $headless }}.{{ $.Release.Namespace }}.svc:{{ $nats.clusterPort }}"
     {{- end }}
     {{- end }}
-    - "--nats-store-dir=/data/nats"
+    - "--nats-store-dir={{ include "cost-collector.collector.natsStoreDir" . }}"
     - "--nats-stream-replicas={{ include "cost-collector.collector.natsStreamReplicas" . }}"
+    {{- if include "cost-collector.collector.needsIssuerSeed" . }}
     - "--nats-callout-issuer-seed-file={{ include "cost-collector.collector.issuerDir" . }}/seed"
+    {{- end }}
+    {{- if eq $mode "remote-nats" }}
     - "--nats-monitor-listen=:{{ $nats.monitorPort }}"
+    {{- end }}
     {{- end }}
     {{- range .Values.collector.extraArgs }}
     - {{ . | quote }}
     {{- end }}
-  {{- if or (eq $mode "remote-nats") .Values.collector.extraEnv }}
+  {{- if or (ne $mode "local-grpc") .Values.collector.extraEnv }}
   env:
-    {{- if eq $mode "remote-nats" }}
+    {{- if ne $mode "local-grpc" }}
     - name: POD_NAME
       valueFrom:
         fieldRef:
@@ -377,11 +408,13 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
       containerPort: {{ .Values.collector.nats.websocket.port }}
       protocol: TCP
     {{- end }}
-    - name: cluster
-      containerPort: {{ .Values.collector.nats.clusterPort }}
-      protocol: TCP
     - name: monitor
       containerPort: {{ .Values.collector.nats.monitorPort }}
+      protocol: TCP
+    {{- end }}
+    {{- if include "cost-collector.collector.natsRoutes" . }}
+    - name: cluster
+      containerPort: {{ .Values.collector.nats.clusterPort }}
       protocol: TCP
     {{- end }}
   livenessProbe:
@@ -398,18 +431,22 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     {{- with .Values.collector.readinessProbe }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
-  {{- if eq $mode "local-grpc" }}
   volumeMounts:
+  {{- if eq $mode "local-grpc" }}
     - name: socket
       mountPath: {{ include "cost-collector.local.socketDir" . }}
-  {{- else if eq $mode "remote-nats" }}
-  volumeMounts:
+    # Writable JetStream store. The root filesystem stays read-only.
+    - name: nats-store
+      mountPath: {{ include "cost-collector.collector.natsStoreDir" . }}
+  {{- else }}
     # Writable JetStream store. The root filesystem stays read-only.
     - name: data
       mountPath: /data
+    {{- if include "cost-collector.collector.needsIssuerSeed" . }}
     - name: issuer-seed
       mountPath: {{ include "cost-collector.collector.issuerDir" . }}
       readOnly: true
+    {{- end }}
   {{- end }}
   {{- with .Values.collector.securityContext }}
   securityContext:

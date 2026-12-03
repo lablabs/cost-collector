@@ -81,21 +81,23 @@ The Helm value `mode` selects the topology. `agent.enabled` and `collector.enabl
 
 | Mode | Agent | Collector | Link |
 |---|---|---|---|
-| `local-grpc` (default) | Container in the collector pod. One Deployment, two containers. | Same pod. | `unix:///run/cost/grpc.sock` on a shared `emptyDir`. No auth. |
-| `remote-grpc` | Deployment. Agent install: `collector.enabled=false`. | Deployment. Collector install: `agent.enabled=false`. Service port `grpc` (h2c). Optional Ingress and optional Gateway API `GRPCRoute`. | `agent.transport.collectorEndpoint`. Token from a Secret. |
+| `local-grpc` (default) | Container in the collector pod. One Deployment, two containers. | Same pod. One NATS node with its store on an `emptyDir` (`/data/nats`). | `unix:///run/cost/grpc.sock` on a shared `emptyDir`. No auth. |
+| `remote-grpc` | Deployment. Agent install: `collector.enabled=false`. | StatefulSet with a persistent volume per pod. Each pod is one embedded NATS node with JetStream, without a client port. Collector install: `agent.enabled=false`. Headless Service (port `cluster`) for the routes. Service port `grpc` (h2c). Optional Ingress and optional Gateway API `GRPCRoute`. PodDisruptionBudget. | `agent.transport.collectorEndpoint`. Token from a Secret. |
 | `remote-nats` | Deployment. Agent install: `collector.enabled=false`. | StatefulSet with a persistent volume per pod. Each pod is one embedded NATS node with JetStream. Collector install: `agent.enabled=false`. Headless Service (port `cluster`) for the routes. Service `<fullname>-collector-nats` with ports `client` and `websocket`. ClusterIP Service `<fullname>-collector-nats-monitor` with port `monitor`. Optional Ingress for the WebSocket port. PodDisruptionBudget. | `agent.transport.natsUrl`. Token from a Secret. |
 
 Rules:
 
 - In `local-grpc`, both components must be enabled. The chart fails otherwise.
 - In `local-grpc`, the pod uses the agent ServiceAccount. Pod-level settings (security context, `nodeSelector`, `tolerations`, `affinity`) come from the `collector` values. `collector.service.port`, `agent.health.port` and `agent.metrics.port` must differ.
+- Every mode runs the embedded NATS server for the jobs (stream `COST_JOBS`). The collector needs a writable `/data/nats`. The chart gives it an `emptyDir` in `local-grpc` and a PVC (`collector.nats.persistence`) in the StatefulSet modes.
 - In `remote-grpc`, an enabled agent needs `agent.transport.collectorEndpoint` and a token (`agent.token.value` or `agent.token.existingSecret`). The chart mounts the token at `/var/run/cost-agent/token`.
 - In `remote-nats`, an enabled agent needs `agent.transport.natsUrl` and a token. The URL must use `nats://`, `ws://` or `wss://` and must not contain user info. A `wss://` URL enables TLS. The embedded NATS server has no `tls://` listener, so the chart rejects a `tls://` URL. `agent.transport.tls` is not used.
 - In `remote-nats`, an enabled collector needs the callout issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). All pods use the same seed.
+- In `remote-grpc`, a collector with `collector.replicaCount` greater than 1 needs the issuer seed too: the route password comes from the seed. The pods then form one NATS cluster for the jobs.
+- In `remote-grpc` and `remote-nats`, the chart computes one `--nats-routes` for each pod from `collector.replicaCount` and the headless Service. With one pod, the chart sets no routes. `collector.nats.streamReplicas` must be 1, 3 or 5 and not larger than `collector.replicaCount`. Use an odd `collector.replicaCount`.
 - In `remote-nats`, rotating the issuer seed needs a short outage. The route password comes from the seed, so a rolling update stalls. Restart all collector pods at the same time: scale the StatefulSet to 0 and back, or delete all collector pods. The `checksum/issuer-seed` annotation tracks only `issuerSeed.value`, not the content of `existingSecret`. See [docs/protocol/nats.md](docs/protocol/nats.md#rotate-the-issuer-seed).
-- In `remote-nats`, a change of `collector.replicaCount` from 1 to 3 or 5 is not an in-place migration: the standalone JetStream store becomes a clustered store. Plan for the loss of unconsumed messages. The collector applies a new stream replica count at start.
-- In `remote-nats`, the chart computes one `--nats-routes` for each pod from `collector.replicaCount` and the headless Service. With one pod, the chart sets no routes. `collector.nats.streamReplicas` must be 1, 3 or 5 and not larger than `collector.replicaCount`.
-- In `remote-nats`, an even `collector.replicaCount` works, but it gives no extra fault tolerance. The install notes print a warning.
+- In `remote-grpc` and `remote-nats`, a change of `collector.replicaCount` from 1 to 3 or 5 is not an in-place migration: the standalone JetStream store becomes a clustered store. Plan for the loss of unconsumed messages. The collector applies a new stream replica count at start.
+- In `remote-grpc` and `remote-nats`, an even `collector.replicaCount` works, but it gives no extra fault tolerance. The install notes print a warning.
 - The collector HTTP server has a Service in every mode and an optional Ingress (`collector.http.ingress`).
 - `charts/cost-collector/ci/` has one values file for each install. `mise run helm:template` renders each file into `build/helm/<name>.yaml`.
 
@@ -113,6 +115,15 @@ Create a development issuer seed for `remote-nats` and store it in a Secret:
 kubectl -n cost-collector create secret generic cost-collector-issuer \
   --from-literal=seed="$(cost-collector dev-issuer-seed)"
 ```
+
+## Upgrade: embedded NATS in every mode
+
+The collector always runs an embedded NATS server for the jobs. Read these changes before you upgrade:
+
+- In `remote-grpc`, the collector is a StatefulSet. It replaces the collector Deployment. Helm deletes the old Deployment and creates the StatefulSet, so the collector has a short outage. The agents keep their reports in the queue and send them again.
+- In `remote-grpc`, each collector pod gets a PVC (`collector.nats.persistence`, default `1Gi`). The cluster needs a default StorageClass, or set `collector.nats.persistence.storageClassName`. When you uninstall the release, the PVCs stay. Delete them yourself.
+- In `remote-grpc` with `collector.replicaCount` greater than 1, set the issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). The chart fails without it.
+- In `local-grpc`, the pod gets an `emptyDir` volume `nats-store` at `/data/nats`.
 
 ## Upgrade to 0.3.0
 
@@ -157,7 +168,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `agent.token.key` | `token` | Key of the JWT in the Secret. |
 | `agent.hostAliases` | `[]` | Extra `/etc/hosts` entries of the agent pod (the local pod in `local-grpc`). Use it when DNS cannot resolve the collector host. |
 | `collector.enabled` | `true` | Deploy cost-collector. |
-| `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`, `remote-nats`). In `remote-nats` each pod is one NATS node: use 1, 3 or 5. `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
+| `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`, `remote-nats`). Each pod is one NATS node: use 1, 3 or 5. In `remote-grpc`, more than 1 needs the issuer seed. `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
 | `collector.service.port` | `8080` | Port of the HTTP server. |
 | `collector.log.level` | `info` | `debug`, `info`, `warn`, `error`. |
 | `collector.http.ingress.*` | disabled | Optional Ingress for the HTTP server: `enabled`, `className`, `annotations`, `hosts`, `tls`. |
@@ -165,24 +176,24 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.grpc.ingress.*` | disabled | Optional Ingress for the gRPC port (`remote-grpc`). Same keys as `collector.http.ingress`. Most controllers need an annotation for gRPC backends. For Traefik, set the Service annotation `traefik.ingress.kubernetes.io/service.serversscheme: h2c` in `collector.service.annotations`. This annotation applies to all ports of the collector Service, so an HTTP Ingress through Traefik on the same Service does not work. |
 | `collector.grpc.grpcRoute.*` | disabled | Optional Gateway API `GRPCRoute` (`gateway.networking.k8s.io/v1`) for the gRPC port (`remote-grpc`): `enabled`, `parentRefs`, `hostnames`. |
 | `collector.nats.clientPort` | `4222` | Port of the NATS client listener (`remote-nats`). |
-| `collector.nats.clusterPort` | `6222` | Port of the NATS route listener (`remote-nats`). |
+| `collector.nats.clusterPort` | `6222` | Port of the NATS route listener (`remote-grpc`, `remote-nats`; only with more than one pod). |
 | `collector.nats.monitorPort` | `8222` | Port of the NATS HTTP monitoring (`/varz`, `/jsz`) (`remote-nats`). |
-| `collector.nats.clusterName` | `cost` | NATS cluster name (`remote-nats`). |
-| `collector.nats.streamReplicas` | `null` | Replicas of the ingest stream: 1, 3 or 5, not larger than `collector.replicaCount`. `null` means 3 when `collector.replicaCount` is 3 or more, else 1. |
-| `collector.nats.terminationGracePeriodSeconds` | `30` | Pod termination grace period of the StatefulSet. Keep it greater than `--shutdown-timeout`. |
+| `collector.nats.clusterName` | `cost` | NATS cluster name (`remote-grpc`, `remote-nats`). |
+| `collector.nats.streamReplicas` | `null` | Replicas of the ingest stream and the job stream (`remote-grpc`, `remote-nats`; `local-grpc` always uses 1): 1, 3 or 5, not larger than `collector.replicaCount`. `null` means 3 when `collector.replicaCount` is 3 or more, else 1. |
+| `collector.nats.terminationGracePeriodSeconds` | `30` | Pod termination grace period of the StatefulSet (`remote-grpc`, `remote-nats`). Keep it greater than `--shutdown-timeout`. |
 | `collector.nats.service.type` | `ClusterIP` | Type of the NATS client Service (ports `client`, `websocket`). The monitor Service is always `ClusterIP`. |
 | `collector.nats.service.annotations` | `{}` | Annotations of the NATS Service. |
 | `collector.nats.websocket.enabled` | `true` | Open the plaintext NATS WebSocket listener. End TLS at an Ingress. |
 | `collector.nats.websocket.port` | `8443` | Port of the WebSocket listener. |
 | `collector.nats.websocket.ingress.*` | disabled | Optional Ingress for the WebSocket port. Same keys as `collector.http.ingress`. Needs `collector.nats.websocket.enabled=true`. |
-| `collector.nats.issuerSeed.value` | `""` | Account NKey seed that signs the callout answers. The chart creates a Secret from it. Create a development seed with `cost-collector dev-issuer-seed`. |
+| `collector.nats.issuerSeed.value` | `""` | Account NKey seed that signs the callout answers and makes the route password. Required in `remote-nats`, and in `remote-grpc` with more than one pod. The chart creates a Secret from it. Create a development seed with `cost-collector dev-issuer-seed`. |
 | `collector.nats.issuerSeed.existingSecret` | `""` | Existing Secret with the seed. It replaces `collector.nats.issuerSeed.value`. |
 | `collector.nats.issuerSeed.key` | `seed` | Key of the seed in the Secret. |
-| `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`). |
+| `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`) in `remote-grpc` and `remote-nats`. `local-grpc` uses an `emptyDir`. |
 | `collector.nats.persistence.storageClassName` | `""` | StorageClass of the volume. Empty means the cluster default. |
-| `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods. Other ports stay open. The API server service proxy to the monitor port can then be blocked. |
-| `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-nats`). |
-| `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
+| `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods (`remote-grpc`, `remote-nats`). The other collector ports stay open. The API server service proxy to the monitor port can then be blocked. |
+| `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-grpc`, `remote-nats`). It is useful only with more than one pod. |
+| `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-grpc` and `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
 | `image.registry` | `ghcr.io` | Registry of both images. |
 | `image.tag` | chart `appVersion` | Tag of both images. |
 | `image.pullPolicy` | `IfNotPresent` | Pull policy of both images. |

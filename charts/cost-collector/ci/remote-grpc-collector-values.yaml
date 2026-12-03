@@ -12,3 +12,10 @@ collector:
         - secretName: cost-tls
           hosts:
             - cost.example.com
+  # Three collector pods form one NATS cluster for the jobs. The route
+  # password comes from the issuer seed.
+  replicaCount: 3
+  nats:
+    issuerSeed:
+      # Development seed from `cost-collector dev-issuer-seed`. Do not use it in production.
+      value: SAAGEYMT5WL3OOQBOPFKFAD3CFDXQUNNRCPRQAWA7J5Z24VKQHCAWXEWJE
