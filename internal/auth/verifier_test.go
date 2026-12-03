@@ -346,6 +346,7 @@ func TestConfigValidate(t *testing.T) {
 		"empty tenant claim": func(c *auth.Config) { c.TenantClaim = "" },
 		"empty role claim":   func(c *auth.Config) { c.RoleClaim = "" },
 		"empty role":         func(c *auth.Config) { c.RequiredRole = "" },
+		"same claim names":   func(c *auth.Config) { c.RoleClaim = c.TenantClaim },
 		"alg none":           func(c *auth.Config) { c.Algorithms = []string{"none"} },
 		"alg HS256":          func(c *auth.Config) { c.Algorithms = []string{"HS256"} },
 		"alg unknown":        func(c *auth.Config) { c.Algorithms = []string{"XX"} },

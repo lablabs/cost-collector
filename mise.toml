@@ -188,6 +188,10 @@ has "--auth-required-role=agent"
 has "--auth-algorithms=ES256"
 has "--auth-clock-skew=30s"
 
+case="issuer with a double quote"
+render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set 'collector.auth.issuer=a"b'
+has '- "--auth-issuer=a\\"b"'
+
 case="local-grpc"
 render --set-file collector.auth.jwks.value="$jwksfile"
 hasnot "--auth-"

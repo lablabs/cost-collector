@@ -301,7 +301,7 @@ collector:
     requiredRole: cost-agent
     # Allowed alg values: ES256, EdDSA and RS256.
     algorithms: [ES256, EdDSA, RS256]
-    # Tolerance for exp and nbf.
+    # Tolerance for exp, nbf and iat.
     clockSkew: 1m
 
   # PodDisruptionBudget for the collector StatefulSet (remote-nats only), maxUnavailable 1.

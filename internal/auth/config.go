@@ -52,6 +52,9 @@ func (c Config) Validate() error {
 	if c.RoleClaim == "" {
 		errs = append(errs, errors.New("role claim must not be empty"))
 	}
+	if c.TenantClaim != "" && c.TenantClaim == c.RoleClaim {
+		errs = append(errs, errors.New("tenant claim and role claim must have different names"))
+	}
 	if c.RequiredRole == "" {
 		errs = append(errs, errors.New("required role must not be empty"))
 	}

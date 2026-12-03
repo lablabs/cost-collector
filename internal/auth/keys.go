@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -39,6 +40,12 @@ func CheckPublicSet(set jwk.Set) error {
 		}
 		if kid == "" {
 			return fmt.Errorf("JWK set key %d: kid is missing", i)
+		}
+		if use, ok := key.KeyUsage(); ok && use != jwk.ForSignature.String() {
+			return fmt.Errorf("JWK set key %d (kid %q): use %q is not allowed: use sig", i, kid, use)
+		}
+		if ops, ok := key.KeyOps(); ok && len(ops) > 0 && !slices.Contains(ops, jwk.KeyOpVerify) {
+			return fmt.Errorf("JWK set key %d (kid %q): key_ops has no verify", i, kid)
 		}
 	}
 	return nil

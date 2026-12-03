@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -170,6 +171,9 @@ func (o *TokenSignOptions) Validate() error {
 	if o.RoleClaim == "" {
 		errs = append(errs, errors.New("--role-claim must not be empty"))
 	}
+	if o.TenantClaim != "" && o.TenantClaim == o.RoleClaim {
+		errs = append(errs, errors.New("--tenant-claim and --role-claim must have different names"))
+	}
 	if o.Role == "" {
 		errs = append(errs, errors.New("--role must not be empty"))
 	}
@@ -268,16 +272,29 @@ func readSetFile(path string) (jwk.Set, error) {
 	return set, nil
 }
 
-// writeSetFile writes set as indented JSON and sets the file mode, also for an existing file.
+// writeSetFile writes set as indented JSON to a temp file with the mode, then renames it over path.
 func writeSetFile(path string, set jwk.Set, mode os.FileMode) error {
 	data, err := json.MarshalIndent(set, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode JWK set: %w", err)
 	}
-	if err := os.WriteFile(path, append(data, '\n'), mode); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".jwks-*")
+	if err != nil {
 		return err
 	}
-	return os.Chmod(path, mode)
+	defer func() { _ = os.Remove(tmp.Name()) }() // No-op after a successful rename.
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // randomHex returns 2*n random hex characters.

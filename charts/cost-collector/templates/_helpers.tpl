@@ -226,10 +226,10 @@ The other flags are set only when the value differs from the flag default.
 - "--auth-jwks-min-refresh-interval={{ $a.jwks.minRefreshInterval }}"
 {{- end }}
 {{- with $a.issuer }}
-- "--auth-issuer={{ . }}"
+- {{ printf "--auth-issuer=%s" . | quote }}
 {{- end }}
 {{- with $a.audience }}
-- "--auth-audience={{ . }}"
+- {{ printf "--auth-audience=%s" . | quote }}
 {{- end }}
 {{- if ne $a.tenantClaim "tenant_id" }}
 - "--auth-tenant-claim={{ $a.tenantClaim }}"

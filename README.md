@@ -220,7 +220,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-role-claim`). |
 | `collector.auth.requiredRole` | `cost-agent` | Role that the token must have (`--auth-required-role`). |
 | `collector.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-algorithms`). |
-| `collector.auth.clockSkew` | `1m` | Tolerance for `exp` and `nbf` (`--auth-clock-skew`). |
+| `collector.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-clock-skew`). |
 | `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-nats`). |
 | `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
 | `image.registry` | `ghcr.io` | Registry of both images. |
@@ -312,7 +312,7 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-role-claim` | `serve` | `role` | Name of the claim with the role. |
 | `--auth-required-role` | `serve` | `cost-agent` | Role that the token must have. |
 | `--auth-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
-| `--auth-clock-skew` | `serve` | `1m` | Tolerance for `exp` and `nbf`. |
+| `--auth-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
 | `--alg` | `jwks generate` | `ES256` | Key algorithm: `ES256`, `EdDSA` or `RS256`. |
 | `--kid` | `jwks generate` | random 16 hex characters | Key ID of the new key. |
 | `--private-out` | `jwks generate` | | Path of the private JWK set file, mode `0600`. Required. |

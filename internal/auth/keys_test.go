@@ -47,14 +47,33 @@ func TestCheckPublicSet(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	withAttr := func(name string, value any) jwk.Key {
+		k, err := public.Clone()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := k.Set(name, value); err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	encKey := withAttr(jwk.KeyUsageKey, "enc")
+	signOnly := withAttr(jwk.KeyOpsKey, jwk.KeyOperationList{jwk.KeyOpSign})
+	verifyOps := withAttr(jwk.KeyOpsKey, jwk.KeyOperationList{jwk.KeyOpVerify})
+	if err := auth.CheckPublicSet(setOf(t, verifyOps)); err != nil {
+		t.Fatalf("key_ops with verify: %v", err)
+	}
+
 	if err := auth.CheckPublicSet(setOf(t, public)); err != nil {
 		t.Fatalf("public set: %v", err)
 	}
 	cases := map[string]jwk.Set{
-		"private key": setOf(t, private),
-		"oct key":     setOf(t, oct),
-		"no kid":      setOf(t, noKid),
-		"empty set":   jwk.NewSet(),
+		"private key":   setOf(t, private),
+		"oct key":       setOf(t, oct),
+		"no kid":        setOf(t, noKid),
+		"empty set":     jwk.NewSet(),
+		"use enc":       setOf(t, encKey),
+		"ops no verify": setOf(t, signOnly),
 	}
 	for name, set := range cases {
 		t.Run(name, func(t *testing.T) {

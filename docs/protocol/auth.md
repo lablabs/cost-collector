@@ -167,6 +167,10 @@ The public file then has both keys.
 
 - No token issuance. A platform will issue tokens and publish the JWK set later. The verifier can already read a JWK set URL.
 - No revocation. There is no `jti` deny list. A token is valid until `exp`. To stop an agent, remove its key from the set.
+  All dev tokens share one key today. Removing it stops every agent.
+  The change takes time: the kubelet sync, plus up to `--auth-jwks-refresh-interval` (default 15m), plus up to 1 h for open NATS connections (the user JWT maximum age).
+- A token is valid up to `--auth-clock-skew` after `exp` in gRPC. NATS rejects the login in this case, because the user JWT would already be expired.
+- The URL client honours `HTTPS_PROXY` and `NO_PROXY`. Do not put secrets in the query of the JWK set URL. The URL can appear in errors and logs.
 - No token reload in the agent. The agent reads its token file once at start. A new token needs a restart.
 - No per-tenant keys, no mTLS and no OIDC discovery.
-- The NATS issuer nkey (`--nats-issuer-seed`) is not related to agent tokens. It signs the callout answers.
+- The NATS issuer nkey (`--nats-callout-issuer-seed-file`) is not related to agent tokens. It signs the callout answers.

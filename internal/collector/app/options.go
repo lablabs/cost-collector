@@ -120,7 +120,7 @@ func (a *AuthOptions) addFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&a.RoleClaim, "auth-role-claim", a.RoleClaim, "Name of the claim with the role.")
 	fs.StringVar(&a.RequiredRole, "auth-required-role", a.RequiredRole, "Role that the token must have.")
 	fs.StringSliceVar(&a.Algorithms, "auth-algorithms", a.Algorithms, "Allowed alg values: ES256, EdDSA or RS256.")
-	fs.DurationVar(&a.ClockSkew, "auth-clock-skew", a.ClockSkew, "Tolerance for exp and nbf.")
+	fs.DurationVar(&a.ClockSkew, "auth-clock-skew", a.ClockSkew, "Tolerance for exp, nbf and iat.")
 }
 
 // config returns the verifier rules.

@@ -47,7 +47,7 @@ type Principal struct {
 	Subject   string    // sub, may be empty
 	TokenID   string    // jti, may be empty
 	KeyID     string    // kid of the verifying key
-	ExpiresAt time.Time // exp; zero only for the dev verifier
+	ExpiresAt time.Time // exp of the verified token; never zero for a JWT
 }
 
 // Verifier checks a bearer token and returns its principal.

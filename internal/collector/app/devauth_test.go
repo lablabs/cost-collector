@@ -257,6 +257,7 @@ func TestTokenSignRejects(t *testing.T) {
 		"claim no value":   {"--tenant-id", "acme", "--claim", "novalue"},
 		"claim empty key":  {"--tenant-id", "acme", "--claim", "=v"},
 		"empty tenant clm": {"--tenant-id", "acme", "--tenant-claim", ""},
+		"same claim names": {"--tenant-id", "acme", "--tenant-claim", "x", "--role-claim", "x"},
 	} {
 		if _, err := execute(context.Background(), t, append(append([]string{}, base...), extra...)...); err == nil {
 			t.Errorf("%s: want error", name)
@@ -271,5 +272,23 @@ func TestTokenSignHelp(t *testing.T) {
 	out, err := execute(context.Background(), t, "token", "sign", "--help")
 	if err != nil || !strings.Contains(out, "For development and tests only.") {
 		t.Fatalf("out = %q, err = %v", out, err)
+	}
+}
+
+func TestWriteSetFileReplacesWiderMode(t *testing.T) {
+	dir := t.TempDir()
+	priv := filepath.Join(dir, "priv.json")
+	if err := os.WriteFile(priv, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSetFile(priv, jwk.NewSet(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(priv); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v", st.Mode().Perm())
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("leftover files: %v", entries)
 	}
 }
