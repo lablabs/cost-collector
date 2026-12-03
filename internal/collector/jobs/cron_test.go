@@ -10,6 +10,7 @@ func TestValidateCron(t *testing.T) {
 	invalid := []string{
 		"", "5 * * * *", "0 5 * * * * *", "@every 500ms", "@every x",
 		"@sometimes", "0 60 * * * *", "x 5 * * * *",
+		"@every  5s", "@every 5s ",
 	}
 	for _, e := range valid {
 		if err := ValidateCron(e); err != nil {

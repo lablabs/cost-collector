@@ -34,7 +34,7 @@ func ValidateCron(expr string) error {
 			return nil
 		}
 		if d, ok := strings.CutPrefix(expr, "@every "); ok {
-			dur, err := time.ParseDuration(strings.TrimSpace(d))
+			dur, err := time.ParseDuration(d)
 			if err != nil {
 				return fmt.Errorf("invalid @every duration %q: %w", d, err)
 			}
