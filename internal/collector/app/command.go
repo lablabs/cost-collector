@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/lablabs/cost-collector/internal/cliutil"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
+	"github.com/lablabs/cost-collector/internal/collector/jobs"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
 	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/version"
@@ -33,26 +35,29 @@ const EnvPrefix = "COST_COLLECTOR"
 func NewRootCommand() *cobra.Command {
 	o := NewOptions()
 	root := cliutil.NewRoot("cost-collector", "Receive and analyse cluster inventory sent by cost-agent",
-		"cost-collector runs centrally. It serves HTTP health endpoints. Optionally, it opens\n"+
-			"gRPC listeners and starts an embedded NATS server with JetStream. Both receive the agent data.\n\n"+
+		"cost-collector runs centrally. It serves HTTP health endpoints and runs an embedded NATS server\n"+
+			"with JetStream that schedules the price jobs. Optionally, it opens gRPC listeners and opens the\n"+
+			"embedded NATS server to the agents. Both receive the agent data.\n\n"+
 			cliutil.EnvUsage(EnvPrefix, "log-level"),
 		EnvPrefix)
 	o.AddGlobalFlags(root.PersistentFlags())
 
 	serve := &cobra.Command{
 		Use:   "serve",
-		Short: "Start the HTTP health server, the optional gRPC listeners and the optional embedded NATS server",
+		Short: "Start the HTTP health server, the embedded NATS server with the price jobs and the optional gRPC listeners",
 		Long: "Start the HTTP server with /healthz and /readyz.\n" +
 			"Start one gRPC listener for each --grpc-listen flag. No flag means no gRPC listeners.\n" +
-			"Start the embedded NATS server and consume the ingest stream when --nats-enabled is set.\n" +
-			"Then /readyz returns 503 until the ingest stream exists.\n\n" +
+			"Always start the embedded NATS server and the job runner. Job errors do not stop the process.\n" +
+			"Without --nats-enabled, the server has no client port and no auth callout.\n" +
+			"With --nats-enabled, open the client and WebSocket listeners, the auth callout and the ingest stream.\n" +
+			"Then /readyz returns 503 until the ingest stream exists. /readyz never waits for the job runner.\n\n" +
 			cliutil.EnvUsage(EnvPrefix, "listen-address"),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := o.Validate(); err != nil {
 				return err
 			}
-			return serve(cmd.Context(), o)
+			return serve(cmd.Context(), o, cmd.ErrOrStderr())
 		},
 	}
 	o.AddServeFlags(serve.Flags())
@@ -166,33 +171,52 @@ func readyHandler(ready func() bool) http.HandlerFunc {
 // natsFatal returns the fatal error channel of the embedded server. Tests replace it.
 var natsFatal = func(e *natsserver.Embedded) <-chan string { return e.Fatal() }
 
-// natsRuntime is the embedded NATS server with its callout service and its stream consumer.
+// natsRuntime is the embedded NATS server with the job runner and, when public, the callout service and the ingest consumer.
 type natsRuntime struct {
-	srv          *natsserver.Embedded
-	conns        []*nats.Conn
-	ready        atomic.Bool
+	srv    *natsserver.Embedded
+	js     jetstream.JetStream
+	log    logr.Logger
+	conns  []*nats.Conn
+	ready  atomic.Bool
+	runner *jobs.Runner
+
+	// jobsCtx ends when the job runner must stop: at shutdown or after a fatal error of a private server.
+	jobsCtx      context.Context
+	stopJobs     context.CancelFunc
 	stopConsumer context.CancelFunc
 	stopCallout  context.CancelFunc
 	stopWatch    context.CancelFunc
+	jobsDone     chan error
 	consumerDone chan error
 	calloutDone  chan error
 	watchDone    chan error
 }
 
-// startNATS starts the embedded server, the callout service and the stream consumer.
-// An error of the callout service or the consumer, or a fatal server error, calls stop.
+// startNATS starts the embedded server. When n.Enabled is set, it also starts the callout service and the ingest consumer.
+// An error of the callout service or the ingest consumer calls stop.
+// A fatal server error calls stop only when n.Enabled is set; else it stops only the job runner.
 func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.Verifier, stop func()) (*natsRuntime, error) {
-	seed, err := os.ReadFile(n.IssuerSeedFile)
-	if err != nil {
-		return nil, fmt.Errorf("read NATS issuer seed file: %w", err)
+	var seed []byte
+	if n.IssuerSeedFile != "" {
+		var err error
+		if seed, err = os.ReadFile(n.IssuerSeedFile); err != nil {
+			return nil, fmt.Errorf("read NATS issuer seed file: %w", err)
+		}
 	}
-	issuer, err := natsserver.ParseIssuerSeed(seed)
-	if err != nil {
-		return nil, err
+	var issuer nkeys.KeyPair
+	if n.Enabled {
+		var err error
+		if issuer, err = natsserver.ParseIssuerSeed(seed); err != nil {
+			return nil, err
+		}
+	}
+	name := n.ServerName
+	if name == "" {
+		name = defaultNATSServerName
 	}
 	srv, err := natsserver.Start(natsserver.Config{
-		Public:          true,
-		ServerName:      n.ServerName,
+		Public:          n.Enabled,
+		ServerName:      name,
 		ClientListen:    n.ClientListen,
 		WebsocketListen: n.WebsocketListen,
 		ClusterName:     n.ClusterName,
@@ -206,23 +230,24 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 	if err != nil {
 		return nil, err
 	}
-	r := &natsRuntime{srv: srv,
+	r := &natsRuntime{srv: srv, log: log, jobsDone: make(chan error, 1),
 		consumerDone: make(chan error, 1), calloutDone: make(chan error, 1), watchDone: make(chan error, 1)}
-	co, err := srv.ConnectCallout()
-	if err != nil {
-		srv.Shutdown()
-		return nil, fmt.Errorf("connect NATS callout user: %w", err)
+	var co *nats.Conn
+	if n.Enabled {
+		if co, err = srv.ConnectCallout(); err != nil {
+			srv.Shutdown()
+			return nil, fmt.Errorf("connect NATS callout user: %w", err)
+		}
+		r.conns = append(r.conns, co)
 	}
-	r.conns = append(r.conns, co)
 	nc, err := srv.ConnectCollector()
 	if err != nil {
-		co.Close()
+		r.closeConns()
 		srv.Shutdown()
 		return nil, fmt.Errorf("connect NATS collector user: %w", err)
 	}
 	r.conns = append(r.conns, nc)
-	js, err := jetstream.New(nc)
-	if err != nil {
+	if r.js, err = jetstream.New(nc); err != nil {
 		r.closeConns()
 		srv.Shutdown()
 		return nil, fmt.Errorf("JetStream context: %w", err)
@@ -230,6 +255,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 
 	// Each part has its own context, so shutdown can stop them in order.
 	base := context.WithoutCancel(ctx)
+	r.jobsCtx, r.stopJobs = context.WithCancel(base)
 	calloutCtx, stopCallout := context.WithCancel(base)
 	consumerCtx, stopConsumer := context.WithCancel(base)
 	watchCtx, stopWatch := context.WithCancel(base)
@@ -238,6 +264,13 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 	go func() {
 		select {
 		case msg := <-fatal:
+			if !n.Enabled {
+				// Job errors never stop the process: gRPC and HTTP keep running.
+				log.Error(nil, "NATS server failed; price jobs stop", "reason", msg)
+				r.stopJobs()
+				r.watchDone <- nil
+				return
+			}
 			log.Error(nil, "NATS server failed; stopping", "reason", msg)
 			stop()
 			r.watchDone <- fmt.Errorf("NATS server failed: %s", msg)
@@ -245,6 +278,11 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 			r.watchDone <- nil
 		}
 	}()
+	if !n.Enabled {
+		r.calloutDone <- nil
+		r.consumerDone <- nil
+		return r, nil
+	}
 	go func() {
 		err := natsserver.RunCallout(calloutCtx, co, issuer, v, log)
 		if err != nil {
@@ -253,7 +291,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 		r.calloutDone <- err
 	}()
 	go func() {
-		err := r.consume(consumerCtx, js, n.StreamReplicas, log)
+		err := r.consume(consumerCtx, r.js, n.StreamReplicas, log)
 		if err != nil && consumerCtx.Err() == nil {
 			stop()
 		} else {
@@ -262,6 +300,20 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 		r.consumerDone <- err
 	}()
 	return r, nil
+}
+
+// startJobs starts the job runner with the schedules. It runs until shutdown or a fatal error of a private server.
+// Its errors never stop the process.
+func (r *natsRuntime) startJobs(ctx context.Context, schedules []jobs.Schedule, cfg jobs.RunnerConfig) {
+	jobsCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopAfter := context.AfterFunc(r.jobsCtx, cancel)
+	r.runner = jobs.NewRunner(r.js, cfg, schedules, r.log)
+	go func() {
+		defer stopAfter()
+		defer cancel()
+		r.runner.Run(jobsCtx)
+		r.jobsDone <- nil
+	}()
 }
 
 // consume waits for the ingest stream and the consumer, marks the runtime ready and consumes the stream until ctx is done.
@@ -285,7 +337,8 @@ func (r *natsRuntime) closeConns() {
 	}
 }
 
-// shutdown stops the consumer, then the callout service, then the server. It returns when ctx is done.
+// shutdown stops the job runner, then the ingest consumer, then the callout service, then the server.
+// It returns when ctx is done.
 func (r *natsRuntime) shutdown(ctx context.Context) error {
 	var errs []error
 	wait := func(name string, done <-chan error) {
@@ -300,6 +353,10 @@ func (r *natsRuntime) shutdown(ctx context.Context) error {
 	}
 	r.stopWatch()
 	wait("server", r.watchDone)
+	r.stopJobs()
+	if r.runner != nil {
+		wait("job runner", r.jobsDone)
+	}
 	r.stopConsumer()
 	wait("consumer", r.consumerDone)
 	r.stopCallout()
@@ -311,21 +368,24 @@ func (r *natsRuntime) shutdown(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// serve runs the HTTP server, the gRPC listeners and the embedded NATS server until ctx is done
-// or one of them fails. The first error stops all. Then it shuts all down gracefully.
-func serve(ctx context.Context, o *Options) error {
-	log := o.Logger()
+// serve runs the HTTP server, the gRPC listeners, the embedded NATS server and the job runner until ctx is done
+// or one of them fails. The first error stops all; job runner errors and fatal errors of a private NATS server do not.
+// Then it shuts all down gracefully.
+func serve(ctx context.Context, o *Options, logOut io.Writer) error {
+	log := o.newLogger(logOut)
 	verifier := newVerifier(log, o)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
+	nr, err := startNATS(ctx, log, o.NATS, verifier, stop)
+	if err != nil {
+		return err
+	}
+	// The schedule list stays empty until the price jobs exist.
+	nr.startJobs(ctx, nil, jobs.RunnerConfig{Replicas: o.NATS.StreamReplicas})
+	// /readyz waits for the ingest consumer only when NATS is public. It never waits for the job runner.
 	ready := func() bool { return true }
-	var nr *natsRuntime
 	if o.NATS.Enabled {
-		var err error
-		if nr, err = startNATS(ctx, log, o.NATS, verifier, stop); err != nil {
-			return err
-		}
 		ready = nr.ready.Load
 	}
 
@@ -380,12 +440,6 @@ func serve(ctx context.Context, o *Options) error {
 		httpDone <- errors.Join(errs...)
 	}()
 	natsDone := make(chan error, 1)
-	go func() {
-		if nr == nil {
-			natsDone <- nil
-			return
-		}
-		natsDone <- nr.shutdown(sctx)
-	}()
+	go func() { natsDone <- nr.shutdown(sctx) }()
 	return errors.Join(<-httpDone, <-grpcErr, <-natsDone)
 }

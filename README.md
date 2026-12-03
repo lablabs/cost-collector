@@ -248,16 +248,16 @@ Env prefix: `COST_COLLECTOR_`.
 | `--listen-address` | `serve` | `:8080` | HTTP server address. |
 | `--shutdown-timeout` | `serve` | `15s` | Graceful shutdown timeout. See [Shutdown](#shutdown). |
 | `--grpc-listen` | `serve` | none | gRPC listener: `tcp://<host>:<port>` (auth `token` by default) or `unix://<absolute path>` (auth `none` by default). Add `?auth=token\|none` to change the auth mode. Repeat the flag for more listeners. No flag means no gRPC server. The env variable `COST_COLLECTOR_GRPC_LISTEN` takes one spec. |
-| `--nats-enabled` | `serve` | `false` | Start the embedded NATS server. |
-| `--nats-server-name` | `serve` | empty | Unique, stable name of this NATS server. Required when NATS is enabled. |
-| `--nats-client-listen` | `serve` | `:4222` | NATS client port. |
-| `--nats-websocket-listen` | `serve` | empty | NATS WebSocket port (plaintext). Empty disables it. |
+| `--nats-enabled` | `serve` | `false` | Open the embedded NATS server to the agents: client and WebSocket listeners, auth callout, ingest stream and consumer. The server always runs for the price jobs; without this flag it has no client port. |
+| `--nats-server-name` | `serve` | empty | Unique, stable name of this NATS server. Required with `--nats-enabled` or `--nats-cluster-listen`. Empty means `cost-collector`. |
+| `--nats-client-listen` | `serve` | `:4222` | NATS client port. Used only with `--nats-enabled`. |
+| `--nats-websocket-listen` | `serve` | empty | NATS WebSocket port (plaintext). Empty disables it. Used only with `--nats-enabled`. |
 | `--nats-cluster-name` | `serve` | `cost` | NATS cluster name. |
 | `--nats-cluster-listen` | `serve` | empty | NATS route port, for example `:6222`. Empty means a single node. Required with `--nats-routes`. |
 | `--nats-routes` | `serve` | none | Route URL `nats://<host>:<port>` without credentials. The collector adds the route credentials. Repeat the flag. List all nodes, including this one. |
-| `--nats-store-dir` | `serve` | `/data/nats` | JetStream store directory. |
-| `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream: 1, 3 or 5. Not larger than the node count. |
-| `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers. Required when NATS is enabled. |
+| `--nats-store-dir` | `serve` | `/data/nats` | JetStream store directory. The server always uses it, also without `--nats-enabled`. |
+| `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream and the job stream: 1, 3 or 5. Not larger than the node count. |
+| `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers and makes the route password. Required with `--nats-enabled` or `--nats-cluster-listen`. |
 | `--nats-monitor-listen` | `serve` | empty | NATS HTTP monitoring port, for example `:8222`. Empty disables it. |
 | `--tenant-id` | `dev-token` | | Tenant ID in the token. Required. |
 | `--ttl` | `dev-token` | `0` | Token lifetime. `0` means no `exp` claim. |
