@@ -64,18 +64,12 @@ On an `auth=none` listener, the tenant ID is `local`.
 
 The identity is `(tenant ID, cluster ID)`. The tenant ID comes from the token. The cluster ID comes from the metadata.
 
-### Development token
+### Token
 
-`cost-collector dev-token --tenant-id <tenant>` creates a JWT without a signature.
-The collector verifier for development reads the claim and does not check the signature.
-It rejects a token with an `exp` claim in the past or with a malformed `exp` claim. A token without `exp` does not expire.
-It logs this warning at start:
-
-```text
-token signatures are not verified. Use this only for development, not for production.
-```
-
-The collector logs this warning at error level, so `--log-level=warn` or `--log-level=error` does not hide it.
+The collector verifies the signature of each token against a public JWK set. It checks `exp`, the tenant claim and the role claim.
+A rejected token gets `Unauthenticated` with the message `invalid token`. The collector logs the real reason.
+See [auth.md](auth.md) for the token format, the flags, the key sources and key rotation.
+For development, `cost-collector jwks generate` and `cost-collector token sign` make a key and a token.
 The collector creates the verifier only when a listener uses `auth=token`.
 
 A `tcp://` listener with `auth=none` accepts calls without a token from the network. All calls get the tenant `local`.
@@ -93,7 +87,7 @@ grpcurl -plaintext -unix /run/cost/grpc.sock describe cost.v1.IngestService
 Use TLS through an ingress or gateway (token listener):
 
 ```bash
-export TOKEN="$(cost-collector dev-token --tenant-id acme)"
+export TOKEN="$(cost-collector token sign --jwks private.jwks.json --tenant-id acme)"
 grpcurl -cacert ca.crt \
   -H "authorization: Bearer ${TOKEN}" \
   -H 'cost-cluster-id: 7c1e0a52-3f64-4b0e-9a57-0d1f2a6b8c11' \

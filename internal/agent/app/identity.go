@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -31,7 +34,7 @@ func loadIdentity(ctx context.Context, reader client.Reader, o *Options) (identi
 			return identity.Identity{}, "", fmt.Errorf("read collector token file: %w", err)
 		}
 		token = strings.TrimSpace(string(b))
-		if id.TenantID, err = identity.TenantFromToken(token); err != nil {
+		if id.TenantID, err = tenantFromToken(token, o.TokenTenantClaim); err != nil {
 			return identity.Identity{}, "", fmt.Errorf("collector token file %q: %w", o.CollectorTokenFile, err)
 		}
 	}
@@ -46,4 +49,29 @@ func loadIdentity(ctx context.Context, reader client.Reader, o *Options) (identi
 	}
 	id.ClusterID = clusterID
 	return id, token, nil
+}
+
+// tenantFromToken returns the tenant ID in the claim of token without a signature check.
+// This is safe: the collector verifies the token and its permissions.
+func tenantFromToken(token, claim string) (string, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "", errors.New("token must have 3 segments")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", fmt.Errorf("decode token payload: %w", err)
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return "", fmt.Errorf("parse token payload: %w", err)
+	}
+	tenant, ok := claims[claim].(string)
+	if !ok {
+		return "", fmt.Errorf("token claim %s must be a string", claim)
+	}
+	if err := identity.ValidSubjectToken(claim, tenant); err != nil {
+		return "", err
+	}
+	return tenant, nil
 }

@@ -100,6 +100,7 @@ func TestValidateTransport(t *testing.T) {
 		{"grpc with nats url", func(o *Options) {
 			o.Transport, o.CollectorEndpoint, o.NATSURL = "grpc", "dns:///x:443", "nats://n:4222"
 		}, "--nats-url"},
+		{"empty token tenant claim", func(o *Options) { o.TokenTenantClaim = "" }, "--token-tenant-claim"},
 		{"cluster name with space", func(o *Options) { o.ClusterName = "a b" }, ""},
 	}
 	for _, tt := range tests {

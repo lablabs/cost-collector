@@ -26,3 +26,8 @@ var _ = BeforeSuite(func() {
 	_, err := utils.Run("kubectl", "config", "get-contexts", utils.KubeContext())
 	Expect(err).NotTo(HaveOccurred(), "the kubeconfig must have the e2e kind cluster context")
 })
+
+// Remove the JWK set files that authKeys created.
+var _ = AfterSuite(func() {
+	removeAuthKeys()
+})

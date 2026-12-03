@@ -4,6 +4,10 @@ mode: remote-grpc
 agent:
   enabled: false
 collector:
+  auth:
+    jwks:
+      # Secret with the public JWK set. The pod gets the JWK set volume and the ClickHouse volumes.
+      existingSecret: jwks
   extraEnv:
     - name: TZ
       value: UTC

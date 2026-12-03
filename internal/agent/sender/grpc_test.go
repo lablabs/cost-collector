@@ -257,12 +257,9 @@ func TestGRPCSendToCollector(t *testing.T) {
 	}
 	spec := "tcp://" + l.Addr().String() + "?auth=token"
 	var log logBuf
-	startServer(t, spec, l, identity.NewDevVerifier(logr.Discard()), log.logger())
+	startServer(t, spec, l, sharedIssuer(t).Verifier(t), log.logger())
 
-	token, err := identity.NewDevToken("acme", time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := devToken(t, "acme")
 	s, err := NewGRPCSender(GRPCConfig{
 		Endpoint: l.Addr().String(), Token: token, ClusterID: "c1", ClusterName: "prod",
 	})
@@ -287,7 +284,7 @@ func TestGRPCSendRejectedToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startServer(t, "tcp://"+l.Addr().String()+"?auth=token", l, identity.NewDevVerifier(logr.Discard()), logr.Discard())
+	startServer(t, "tcp://"+l.Addr().String()+"?auth=token", l, sharedIssuer(t).Verifier(t), logr.Discard())
 	s, err := NewGRPCSender(GRPCConfig{Endpoint: l.Addr().String(), Token: "not-a-token", ClusterID: "c1"})
 	if err != nil {
 		t.Fatal(err)

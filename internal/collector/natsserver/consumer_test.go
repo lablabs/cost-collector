@@ -20,7 +20,6 @@ import (
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/collector/store"
-	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/report"
 )
 
@@ -41,7 +40,7 @@ func streamInfo(t *testing.T, js jetstream.JetStream) *jetstream.StreamInfo {
 }
 
 func TestEnsureStreamIdempotent(t *testing.T) {
-	c := startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, signedVerifier)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for i := range 2 {
@@ -77,7 +76,7 @@ func TestEnsureStreamIdempotent(t *testing.T) {
 }
 
 func TestEnsureStreamUpdatesSubjects(t *testing.T) {
-	c := startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, signedVerifier)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := c.js.CreateStream(ctx, jetstream.StreamConfig{Name: StreamName, Subjects: []string{"cost.old.>"},
@@ -93,7 +92,7 @@ func TestEnsureStreamUpdatesSubjects(t *testing.T) {
 }
 
 func TestEnsureStreamRejectsRetentionChange(t *testing.T) {
-	c := startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, signedVerifier)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := c.js.CreateStream(ctx, jetstream.StreamConfig{Name: StreamName, Subjects: []string{"cost.agent.v1.>"}}); err != nil {
@@ -177,7 +176,7 @@ func (f *fakeWriter) got() []store.Batch {
 // startConsumeWith is startConsume with a given store writer.
 func startConsumeWith(t *testing.T, w store.Writer) *consumeEnv {
 	t.Helper()
-	c := startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, signedVerifier)
 	ctx, cancel := context.WithCancel(context.Background())
 	sctx, scancel := context.WithTimeout(ctx, 5*time.Second)
 	defer scancel()

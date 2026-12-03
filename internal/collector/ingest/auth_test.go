@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/lablabs/cost-collector/internal/auth/authtest"
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
@@ -24,22 +26,31 @@ func runAuth(t *testing.T, mode AuthMode, md map[string]string) (identity.Identi
 		got, _ = identity.FromContext(ctx)
 		return nil, nil
 	}
-	v := identity.NewDevVerifier(testLogger())
+	v := sharedIssuer(t).Verifier(t)
 	_, err := UnaryAuthInterceptor(mode, v)(ctx, nil, &grpc.UnaryServerInfo{FullMethod: ingestMethodPrefix + "Report"}, h)
 	return got, called, err
 }
 
-func devToken(t *testing.T, tenant string) string {
+var (
+	issuerOnce   sync.Once
+	issuerShared *authtest.Issuer
+)
+
+// sharedIssuer returns one test issuer for all tests of the package, so a token and a verifier from different helpers match.
+func sharedIssuer(t testing.TB) *authtest.Issuer {
 	t.Helper()
-	tok, err := identity.NewDevToken(tenant, time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return tok
+	issuerOnce.Do(func() { issuerShared = authtest.NewIssuer(t, "ES256") })
+	return issuerShared
+}
+
+// signedToken returns a signed agent token for the tenant "acme" that is valid for one hour.
+func signedToken(t *testing.T) string {
+	t.Helper()
+	return sharedIssuer(t).AgentToken(t, "acme", time.Now().Add(time.Hour))
 }
 
 func TestAuthInterceptorRejects(t *testing.T) {
-	tok := devToken(t, "acme")
+	tok := signedToken(t)
 	tests := []struct {
 		name string
 		mode AuthMode
@@ -68,7 +79,7 @@ func TestAuthInterceptorRejects(t *testing.T) {
 
 func TestAuthInterceptorToken(t *testing.T) {
 	got, called, err := runAuth(t, AuthToken, map[string]string{
-		"authorization": "Bearer " + devToken(t, "acme"), MDClusterID: "c1", MDClusterName: "prod"})
+		"authorization": "Bearer " + signedToken(t), MDClusterID: "c1", MDClusterName: "prod"})
 	if err != nil || !called {
 		t.Fatalf("called=%v err=%v", called, err)
 	}

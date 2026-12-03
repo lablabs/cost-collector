@@ -60,20 +60,27 @@ func handleAuthRequest(ctx context.Context, m *nats.Msg, issuer nkeys.KeyPair, v
 	resp.Audience = req.Server.ID
 
 	vctx, cancel := context.WithTimeout(ctx, verifyTimeout)
-	tenantID, err := v.Verify(vctx, req.ConnectOptions.Token)
+	p, err := v.Verify(vctx, req.ConnectOptions.Token)
 	cancel()
 	if err == nil {
 		// The tenant ID becomes part of the permission subjects. Do not trust the verifier for that.
-		err = identity.ValidSubjectToken("tenant_id", tenantID)
+		err = identity.ValidSubjectToken("tenant_id", p.TenantID)
 	}
 	if err == nil {
-		resp.Jwt, err = userJWT(req.UserNkey, tenantID, req.ConnectOptions.Token, issuer)
+		resp.Jwt, err = userJWT(req.UserNkey, p, issuer)
 	}
 	if err != nil {
 		log.Info("login rejected", "reason", err.Error())
 		resp.Error = "login rejected"
 	} else {
-		log.Info("login accepted", "tenantID", tenantID)
+		kv := []any{"tenantID", p.TenantID, "kid", p.KeyID}
+		if p.Subject != "" {
+			kv = append(kv, "sub", p.Subject)
+		}
+		if p.TokenID != "" {
+			kv = append(kv, "jti", p.TokenID)
+		}
+		log.Info("login accepted", kv...)
 	}
 
 	signed, err := resp.Encode(issuer)
@@ -86,17 +93,18 @@ func handleAuthRequest(ctx context.Context, m *nats.Msg, issuer nkeys.KeyPair, v
 	}
 }
 
-// userJWT returns a user JWT for tenantID in account COST, signed with issuer.
-// The JWT expires after userJWTMaxAge, or at the exp claim of token if that is earlier.
-func userJWT(userNkey, tenantID, token string, issuer nkeys.KeyPair) (string, error) {
+// userJWT returns a user JWT for the tenant of p in account COST, signed with issuer.
+// The JWT expires after userJWTMaxAge, or at p.ExpiresAt if that is set and earlier.
+func userJWT(userNkey string, p identity.Principal, issuer nkeys.KeyPair) (string, error) {
+	tenantID := p.TenantID
 	uc := jwt.NewUserClaims(userNkey)
 	uc.Name = tenantID
 	uc.Audience = AccountCost
 	uc.Pub.Allow.Add(dataSubjectPrefix + tenantID + ".>")
 	uc.Sub.Allow.Add(tenantInboxPrefix + tenantID + ".>")
 	expires := time.Now().Add(userJWTMaxAge)
-	if exp, ok := identity.ExpiryFromToken(token); ok && exp.Before(expires) {
-		expires = exp
+	if !p.ExpiresAt.IsZero() && p.ExpiresAt.Before(expires) {
+		expires = p.ExpiresAt
 	}
 	uc.Expires = expires.Unix()
 	signed, err := uc.Encode(issuer)

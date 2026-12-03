@@ -104,6 +104,7 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- if and .Values.collector.nats.websocket.ingress.enabled (not .Values.collector.nats.websocket.enabled) }}
 {{- fail "collector.nats.websocket.ingress needs collector.nats.websocket.enabled=true." }}
 {{- end }}
+{{- include "cost-collector.collector.validateAuth" . }}
 {{- end }}
 {{- if .Values.agent.enabled }}
 {{- $url := .Values.agent.transport.natsUrl }}
@@ -145,6 +146,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- fail "mode local-grpc runs both containers in one pod: collector.service.port, agent.health.port and agent.metrics.port must differ." }}
 {{- end }}
 {{- else if eq $mode "remote-grpc" }}
+{{- if .Values.collector.enabled }}
+{{- include "cost-collector.collector.validateAuth" . }}
+{{- end }}
 {{- if .Values.agent.enabled }}
 {{- if not .Values.agent.transport.collectorEndpoint }}
 {{- fail "mode remote-grpc with agent.enabled=true needs agent.transport.collectorEndpoint." }}
@@ -160,6 +164,140 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- fail (printf "mode %q is not valid: use local-grpc, remote-grpc or remote-nats." $mode) }}
 {{- end }}
 {{- $mode -}}
+{{- end }}
+
+{{/*
+Checks of the collector.auth values in remote-grpc and remote-nats. It prints nothing.
+Exactly one JWK set source must be set.
+*/}}
+{{- define "cost-collector.collector.validateAuth" -}}
+{{- $jwks := .Values.collector.auth.jwks }}
+{{- $sources := 0 }}
+{{- range $s := list $jwks.value $jwks.existingSecret $jwks.existingConfigMap $jwks.url }}
+{{- if $s }}{{ $sources = add1 $sources }}{{ end }}
+{{- end }}
+{{- if eq $sources 0 }}
+{{- fail (printf "mode %s with collector.enabled=true needs a public JWK set: set collector.auth.jwks.value, collector.auth.jwks.existingSecret, collector.auth.jwks.existingConfigMap or collector.auth.jwks.url (create a development key set with `cost-collector jwks generate`)." .Values.mode) }}
+{{- end }}
+{{- if gt $sources 1 }}
+{{- fail "set only one of collector.auth.jwks.value, collector.auth.jwks.existingSecret, collector.auth.jwks.existingConfigMap and collector.auth.jwks.url." }}
+{{- end }}
+{{- if and $jwks.url (not (hasPrefix "https://" $jwks.url)) }}
+{{- fail "collector.auth.jwks.url must use https://." }}
+{{- end }}
+{{- if and $jwks.caSecret (not $jwks.url) }}
+{{- fail "collector.auth.jwks.caSecret needs collector.auth.jwks.url." }}
+{{- end }}
+{{- end }}
+
+{{/* Name of the ConfigMap that the chart creates from collector.auth.jwks.value. */}}
+{{- define "cost-collector.collector.jwksConfigMapName" -}}
+{{- printf "%s-jwks" (include "cost-collector.collector.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Directory with the public JWK set file. */}}
+{{- define "cost-collector.collector.jwksDir" -}}
+/var/run/cost-collector/jwks
+{{- end }}
+
+{{/* Directory with the CA bundle for collector.auth.jwks.url. */}}
+{{- define "cost-collector.collector.jwksCADir" -}}
+/var/run/cost-collector/jwks-ca
+{{- end }}
+
+{{/*
+The collector --auth-* arguments in remote-grpc and remote-nats. The source flag is always set.
+The other flags are set only when the value differs from the flag default.
+*/}}
+{{- define "cost-collector.collector.authArgs" -}}
+{{- $a := .Values.collector.auth -}}
+{{- if $a.jwks.url }}
+- "--auth-jwks-url={{ $a.jwks.url }}"
+{{- if $a.jwks.caSecret }}
+- "--auth-jwks-ca-file={{ include "cost-collector.collector.jwksCADir" . }}/{{ $a.jwks.caKey }}"
+{{- end }}
+{{- else }}
+- "--auth-jwks-file={{ include "cost-collector.collector.jwksDir" . }}/{{ $a.jwks.key }}"
+{{- end }}
+{{- if ne (toString $a.jwks.refreshInterval) "15m" }}
+- "--auth-jwks-refresh-interval={{ $a.jwks.refreshInterval }}"
+{{- end }}
+{{- if ne (toString $a.jwks.minRefreshInterval) "1m" }}
+- "--auth-jwks-min-refresh-interval={{ $a.jwks.minRefreshInterval }}"
+{{- end }}
+{{- with $a.issuer }}
+- {{ printf "--auth-issuer=%s" . | quote }}
+{{- end }}
+{{- with $a.audience }}
+- {{ printf "--auth-audience=%s" . | quote }}
+{{- end }}
+{{- if ne $a.tenantClaim "tenant_id" }}
+- "--auth-tenant-claim={{ $a.tenantClaim }}"
+{{- end }}
+{{- if ne $a.roleClaim "role" }}
+- "--auth-role-claim={{ $a.roleClaim }}"
+{{- end }}
+{{- if ne $a.requiredRole "cost-agent" }}
+- "--auth-required-role={{ $a.requiredRole }}"
+{{- end }}
+{{- $algs := join "," $a.algorithms }}
+{{- if ne $algs "ES256,EdDSA,RS256" }}
+- "--auth-algorithms={{ $algs }}"
+{{- end }}
+{{- if ne (toString $a.clockSkew) "1m" }}
+- "--auth-clock-skew={{ $a.clockSkew }}"
+{{- end }}
+{{- end }}
+
+{{/* The collector volume mounts of the JWK set file and the CA bundle (remote-grpc and remote-nats). */}}
+{{- define "cost-collector.collector.authVolumeMounts" -}}
+{{- $jwks := .Values.collector.auth.jwks -}}
+{{- if $jwks.url }}
+{{- if $jwks.caSecret }}
+- name: jwks-ca
+  mountPath: {{ include "cost-collector.collector.jwksCADir" . }}
+  readOnly: true
+{{- end }}
+{{- else }}
+# The whole directory is mounted (no subPath), so the kubelet can update the file.
+- name: jwks
+  mountPath: {{ include "cost-collector.collector.jwksDir" . }}
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{/* The collector volumes of the JWK set file and the CA bundle (remote-grpc and remote-nats). */}}
+{{- define "cost-collector.collector.authVolumes" -}}
+{{- $jwks := .Values.collector.auth.jwks -}}
+{{- if $jwks.url }}
+{{- if $jwks.caSecret }}
+- name: jwks-ca
+  secret:
+    secretName: {{ $jwks.caSecret }}
+    items:
+      - key: {{ $jwks.caKey }}
+        path: {{ $jwks.caKey }}
+{{- end }}
+{{- else if $jwks.existingSecret }}
+- name: jwks
+  secret:
+    secretName: {{ $jwks.existingSecret }}
+    items:
+      - key: {{ $jwks.key }}
+        path: {{ $jwks.key }}
+{{- else }}
+- name: jwks
+  configMap:
+    name: {{ default (include "cost-collector.collector.jwksConfigMapName" .) $jwks.existingConfigMap }}
+    items:
+      - key: {{ $jwks.key }}
+        path: {{ $jwks.key }}
+{{- end }}
+{{- end }}
+
+{{/* Pod annotation that restarts the collector pods when collector.auth.jwks.value changes. */}}
+{{- define "cost-collector.collector.authPodAnnotations" -}}
+checksum/jwks: {{ .Values.collector.auth.jwks.value | sha256sum }}
 {{- end }}
 
 {{/* Replicas of the NATS ingest stream: the set value, or 3 when replicaCount >= 3, else 1. */}}
@@ -261,6 +399,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     {{- end }}
     - "--report-window={{ .Values.agent.report.window }}"
     - "--report-backfill-windows={{ .Values.agent.report.backfillWindows }}"
+    {{- if and (ne $mode "local-grpc") (ne .Values.agent.token.tenantClaim "tenant_id") }}
+    - "--token-tenant-claim={{ .Values.agent.token.tenantClaim }}"
+    {{- end }}
     {{- with .Values.agent.clusterName }}
     - "--cluster-name={{ . }}"
     {{- end }}
@@ -345,6 +486,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     - "--nats-callout-issuer-seed-file={{ include "cost-collector.collector.issuerDir" . }}/seed"
     - "--nats-monitor-listen=:{{ $nats.monitorPort }}"
     {{- end }}
+    {{- if ne $mode "local-grpc" }}
+    {{- include "cost-collector.collector.authArgs" . | trim | nindent 4 }}
+    {{- end }}
     {{- if .Values.collector.clickhouse.url }}
     {{- include "cost-collector.collector.clickhouseArgs" (dict "ctx" . "path" (include "cost-collector.collector.clickhouseDir" .) "username" .Values.collector.clickhouse.username "secret" .Values.collector.clickhouse.existingSecret) | nindent 4 }}
     {{- end }}
@@ -402,7 +546,11 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     {{- toYaml . | nindent 4 }}
     {{- end }}
   {{- $chSecret := and .Values.collector.clickhouse.url .Values.collector.clickhouse.existingSecret }}
-  {{- if or (eq $mode "local-grpc") (eq $mode "remote-nats") $chSecret }}
+  {{- $authMounts := "" }}
+  {{- if ne $mode "local-grpc" }}
+  {{- $authMounts = include "cost-collector.collector.authVolumeMounts" . | trim }}
+  {{- end }}
+  {{- if or (eq $mode "local-grpc") (eq $mode "remote-nats") $chSecret $authMounts }}
   volumeMounts:
     {{- if eq $mode "local-grpc" }}
     - name: socket
@@ -414,6 +562,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
     - name: issuer-seed
       mountPath: {{ include "cost-collector.collector.issuerDir" . }}
       readOnly: true
+    {{- end }}
+    {{- with $authMounts }}
+    {{- . | nindent 4 }}
     {{- end }}
     {{- if $chSecret }}
     - name: clickhouse

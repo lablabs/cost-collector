@@ -2,7 +2,6 @@ package natsserver
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"strings"
 	"sync"
@@ -11,9 +10,12 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
+	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nkeys"
 
+	"github.com/lablabs/cost-collector/internal/auth/authtest"
 	"github.com/lablabs/cost-collector/internal/identity"
 )
 
@@ -54,12 +56,13 @@ type calloutEnv struct {
 	e    *Embedded
 	logs *logLines
 	js   jetstream.JetStream // Collector JetStream context.
+	iss  *authtest.Issuer    // Issuer of the tokens that the callout accepts by default.
 }
 
-// startCallout starts a node, runs RunCallout with the dev verifier and creates the stream "DATA".
+// startCallout starts a node, runs RunCallout with a verifier of a test issuer and creates the stream "DATA".
 func startCallout(t *testing.T) *calloutEnv {
 	t.Helper()
-	c := startCalloutWith(t, identity.NewDevVerifier)
+	c := startCalloutWith(t, signedVerifier)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := c.js.CreateStream(ctx, jetstream.StreamConfig{Name: "DATA", Subjects: []string{"cost.agent.v1.data.>"}}); err != nil {
@@ -68,9 +71,16 @@ func startCallout(t *testing.T) *calloutEnv {
 	return c
 }
 
-// startCalloutWith starts a node and runs RunCallout with a verifier built by newVerifier. It creates no stream.
-func startCalloutWith(t *testing.T, newVerifier func(logr.Logger) identity.Verifier) *calloutEnv {
+// signedVerifier returns the JWT verifier of iss.
+func signedVerifier(t testing.TB, iss *authtest.Issuer, _ logr.Logger) identity.Verifier {
 	t.Helper()
+	return iss.Verifier(t)
+}
+
+// startCalloutWith starts a node and runs RunCallout with a verifier built by newVerifier from a new test issuer. It creates no stream.
+func startCalloutWith(t *testing.T, newVerifier func(testing.TB, *authtest.Issuer, logr.Logger) identity.Verifier) *calloutEnv {
+	t.Helper()
+	iss := authtest.NewIssuer(t, "ES256")
 	cfg := testConfig(t)
 	e, err := Start(cfg, logr.Discard())
 	if err != nil {
@@ -91,7 +101,7 @@ func startCalloutWith(t *testing.T, newVerifier func(logr.Logger) identity.Verif
 	t.Cleanup(co.Close)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- RunCallout(ctx, co, issuer, newVerifier(log), log) }()
+	go func() { done <- RunCallout(ctx, co, issuer, newVerifier(t, iss, log), log) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -108,7 +118,7 @@ func startCalloutWith(t *testing.T, newVerifier func(logr.Logger) identity.Verif
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &calloutEnv{e: e, logs: logs, js: js}
+	return &calloutEnv{e: e, logs: logs, js: js, iss: iss}
 }
 
 // connectToken connects over TCP with a token and closes the connection at the end of the test.
@@ -122,17 +132,14 @@ func (c *calloutEnv) connectToken(t *testing.T, token string, opts ...nats.Optio
 	return nc, err
 }
 
-// connectTenant connects like an agent: a dev token with no exp and the inbox prefix _INBOX.<tenantID>.
+// connectTenant connects like an agent: a signed token that is valid for one day and the inbox prefix _INBOX.<tenantID>.
 func (c *calloutEnv) connectTenant(t *testing.T, tenantID string, opts ...nats.Option) *nats.Conn {
 	t.Helper()
-	tok, err := identity.NewDevToken(tenantID, time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	tok := c.iss.AgentToken(t, tenantID, time.Now().Add(24*time.Hour))
 	opts = append([]nats.Option{nats.CustomInboxPrefix("_INBOX." + tenantID)}, opts...)
 	nc, err := c.connectToken(t, tok, opts...)
 	if err != nil {
-		t.Fatalf("connect with a dev token for %s: %v", tenantID, err)
+		t.Fatalf("connect with a signed token for %s: %v", tenantID, err)
 	}
 	return nc
 }
@@ -163,7 +170,7 @@ func (c *calloutEnv) streamMsgs(t *testing.T) uint64 {
 	return info.State.Msgs
 }
 
-func TestCalloutAcceptsDevToken(t *testing.T) {
+func TestCalloutAcceptsSignedToken(t *testing.T) {
 	c := startCallout(t)
 	js := c.agentJS(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -195,9 +202,7 @@ func TestCalloutDeniesOtherTenant(t *testing.T) {
 
 func TestCalloutRejectsBadToken(t *testing.T) {
 	c := startCallout(t)
-	enc := base64.RawURLEncoding
-	badTenant := enc.EncodeToString([]byte(`{"alg":"none"}`)) + "." +
-		enc.EncodeToString([]byte(`{"tenant_id":"a.b"}`)) + "."
+	badTenant := c.iss.AgentToken(t, "a.b", time.Now().Add(time.Hour))
 	for _, tok := range []string{"not-a-jwt", badTenant} {
 		_, err := c.connectToken(t, tok)
 		if err == nil {
@@ -218,10 +223,7 @@ func TestCalloutRejectsBadToken(t *testing.T) {
 
 func TestCalloutExpiry(t *testing.T) {
 	c := startCallout(t)
-	tok, err := identity.NewDevToken("acme", time.Now().Add(2*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tok := c.iss.AgentToken(t, "acme", time.Now().Add(2*time.Second))
 	closed := make(chan struct{})
 	if _, err := c.connectToken(t, tok, nats.ClosedHandler(func(*nats.Conn) { close(closed) })); err != nil {
 		t.Fatalf("connect: %v", err)
@@ -321,17 +323,17 @@ type blockingVerifier struct {
 }
 
 // Verify blocks for the token "slow" and delegates every other token.
-func (b blockingVerifier) Verify(ctx context.Context, token string) (string, error) {
+func (b blockingVerifier) Verify(ctx context.Context, token string) (identity.Principal, error) {
 	if token == "slow" {
 		<-ctx.Done()
-		return "", ctx.Err()
+		return identity.Principal{}, ctx.Err()
 	}
 	return b.next.Verify(ctx, token)
 }
 
 func TestCalloutVerifyTimeout(t *testing.T) {
-	c := startCalloutWith(t, func(log logr.Logger) identity.Verifier {
-		return blockingVerifier{next: identity.NewDevVerifier(log)}
+	c := startCalloutWith(t, func(t testing.TB, iss *authtest.Issuer, log logr.Logger) identity.Verifier {
+		return blockingVerifier{next: signedVerifier(t, iss, log)}
 	})
 	start := time.Now()
 	_, err := c.connectToken(t, "slow")
@@ -355,13 +357,13 @@ func TestCalloutVerifyTimeout(t *testing.T) {
 type stubVerifier map[string]string
 
 // Verify returns the tenant ID mapped to token.
-func (s stubVerifier) Verify(_ context.Context, token string) (string, error) {
-	return s[token], nil
+func (s stubVerifier) Verify(_ context.Context, token string) (identity.Principal, error) {
+	return identity.Principal{TenantID: s[token]}, nil
 }
 
 func TestCalloutRejectsUnsafeTenantFromVerifier(t *testing.T) {
 	stub := stubVerifier{"wild": "acme.>", "star": "*", "space": "a b", "ctrl": "a\x00b", "good": "acme"}
-	c := startCalloutWith(t, func(logr.Logger) identity.Verifier { return stub })
+	c := startCalloutWith(t, func(testing.TB, *authtest.Issuer, logr.Logger) identity.Verifier { return stub })
 	for _, tok := range []string{"wild", "star", "space", "ctrl"} {
 		_, err := c.connectToken(t, tok)
 		if err == nil {
@@ -377,5 +379,45 @@ func TestCalloutRejectsUnsafeTenantFromVerifier(t *testing.T) {
 	}
 	if _, err := c.connectToken(t, "good"); err != nil {
 		t.Fatalf("verifier tenant acme: %v", err)
+	}
+}
+
+func TestUserJWTExpiryFromPrincipal(t *testing.T) {
+	issuer, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := nkeys.CreateUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	userPub, err := user.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	cases := map[string]struct {
+		exp  time.Time
+		want time.Time
+	}{
+		"earlier exp": {exp: now.Add(10 * time.Minute), want: now.Add(10 * time.Minute)},
+		"zero exp":    {want: now.Add(time.Hour)},
+		"later exp":   {exp: now.Add(5 * time.Hour), want: now.Add(time.Hour)},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			signed, err := userJWT(userPub, identity.Principal{TenantID: "acme", ExpiresAt: tc.exp}, issuer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			uc, err := jwt.DecodeUserClaims(signed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := time.Unix(uc.Expires, 0)
+			if d := got.Sub(tc.want); d < -time.Second || d > time.Second {
+				t.Errorf("Expires = %s, want about %s", got, tc.want)
+			}
+		})
 	}
 }

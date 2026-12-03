@@ -21,7 +21,6 @@ import (
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/collector/store"
-	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/report"
 )
 
@@ -107,7 +106,7 @@ func reportServerWith(t *testing.T, auth AuthMode, w store.Writer) (*grpc.Client
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = ServeListeners(ctx, rec.logger(), []Listener{{Spec: spec, L: l}}, identity.NewDevVerifier(testLogger()), w, time.Second)
+		_ = ServeListeners(ctx, rec.logger(), []Listener{{Spec: spec, L: l}}, sharedIssuer(t).Verifier(t), w, time.Second)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return dial(t, target), rec
@@ -128,7 +127,7 @@ func validReport() *costv1.ReportRequest {
 
 func tokenCtx(t *testing.T, clusterID string) context.Context {
 	t.Helper()
-	return metadata.AppendToOutgoingContext(context.Background(), MDClusterID, clusterID, "authorization", "Bearer "+devToken(t, "acme"))
+	return metadata.AppendToOutgoingContext(context.Background(), MDClusterID, clusterID, "authorization", "Bearer "+signedToken(t))
 }
 
 func TestReportLogsReceived(t *testing.T) {

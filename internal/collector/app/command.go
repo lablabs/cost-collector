@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path"
-	"slices"
 	"sync/atomic"
 	"time"
 
@@ -19,8 +18,8 @@ import (
 	"github.com/nats-io/nkeys"
 	"github.com/pressly/goose/v3"
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
+	"github.com/lablabs/cost-collector/internal/auth"
 	"github.com/lablabs/cost-collector/internal/cliutil"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
@@ -60,64 +59,8 @@ func NewRootCommand() *cobra.Command {
 	}
 	o.AddServeFlags(serve.Flags())
 
-	root.AddCommand(serve, newMigrateCommand(o), newDevTokenCommand(), newDevIssuerSeedCommand(), cliutil.NewVersionCommand())
+	root.AddCommand(serve, newMigrateCommand(o), newJWKSCommand(), newTokenCommand(), newDevIssuerSeedCommand(), cliutil.NewVersionCommand())
 	return root
-}
-
-// DevTokenOptions holds the settings of the dev-token subcommand.
-type DevTokenOptions struct {
-	TenantID string
-	TTL      time.Duration
-}
-
-// AddFlags registers the flags of the dev-token subcommand.
-func (o *DevTokenOptions) AddFlags(fs *pflag.FlagSet) {
-	fs.StringVar(&o.TenantID, "tenant-id", o.TenantID, "Tenant ID to put in the token (required).")
-	fs.DurationVar(&o.TTL, "ttl", o.TTL, "Token lifetime. 0 means the token does not expire.")
-}
-
-// Validate returns all problems in DevTokenOptions as one joined error.
-func (o *DevTokenOptions) Validate() error {
-	var errs []error
-	if o.TenantID == "" {
-		errs = append(errs, errors.New("--tenant-id is required"))
-	} else if err := identity.ValidSubjectToken("tenant_id", o.TenantID); err != nil {
-		errs = append(errs, fmt.Errorf("invalid --tenant-id: %w", err))
-	}
-	if o.TTL < 0 {
-		errs = append(errs, errors.New("--ttl must not be negative"))
-	}
-	return errors.Join(errs...)
-}
-
-// newDevTokenCommand builds the dev-token subcommand, which prints an unsigned development token.
-func newDevTokenCommand() *cobra.Command {
-	o := &DevTokenOptions{}
-	cmd := &cobra.Command{
-		Use:   "dev-token",
-		Short: "Print an unsigned development token",
-		Long: "Print an unsigned JWT for a tenant. The token has no signature.\n" +
-			"Use it only for development. Do not use it in production.\n\n" +
-			cliutil.EnvUsage(EnvPrefix, "tenant-id"),
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := o.Validate(); err != nil {
-				return err
-			}
-			var exp time.Time
-			if o.TTL > 0 {
-				exp = time.Now().Add(o.TTL)
-			}
-			token, err := identity.NewDevToken(o.TenantID, exp)
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), token)
-			return err
-		},
-	}
-	o.AddFlags(cmd.Flags())
-	return cmd
 }
 
 // newDevIssuerSeedCommand builds the dev-issuer-seed subcommand, which prints a new NATS account seed.
@@ -143,16 +86,34 @@ func newDevIssuerSeedCommand() *cobra.Command {
 	}
 }
 
-// newVerifier returns the token verifier when a consumer needs one, else nil.
-// It creates the verifier once, so the start-up warning appears once.
-func newVerifier(log logr.Logger, o *Options) identity.Verifier {
-	needed := slices.ContainsFunc(o.GRPCListenSpecs(), func(s ingest.ListenSpec) bool { return s.Auth == ingest.AuthToken })
-	// Add each new consumer of the verifier here, for example: needed = needed || <condition>.
-	needed = needed || o.NATS.Enabled
-	if !needed {
-		return nil
+// newVerifier builds the key source and the token verifier, and starts the key source with ctx.
+// ready reports the key source state. It returns nil values when no consumer needs a verifier.
+// A file source that fails its first load is an error. A URL source that fails it only logs the error,
+// so an outage of the key server does not stop the collector; then ready stays false until a load works.
+func newVerifier(ctx context.Context, log logr.Logger, o *Options) (v identity.Verifier, ready func() bool, err error) {
+	if !o.verifierNeeded() {
+		return nil, nil, nil
 	}
-	return identity.NewDevVerifier(log)
+	a := o.Auth
+	opts := auth.SourceOptions{RefreshInterval: a.JWKSRefreshInterval, MinRefreshInterval: a.JWKSMinRefreshInterval}
+	var src *auth.ReloadingSource
+	if a.JWKSFile != "" {
+		src = auth.NewFileSource(a.JWKSFile, opts, log)
+		if err := src.Start(ctx); err != nil {
+			return nil, nil, fmt.Errorf("load JWK set file: %w", err)
+		}
+	} else {
+		if src, err = auth.NewURLSource(a.JWKSURL, a.JWKSCAFile, opts, log); err != nil {
+			return nil, nil, err
+		}
+		if err := src.Start(ctx); err != nil {
+			log.Error(err, "first load of the JWK set failed; /readyz stays unready until a load works")
+		}
+	}
+	if v, err = auth.NewJWTVerifier(a.config(), src, log); err != nil {
+		return nil, nil, err
+	}
+	return v, src.Ready, nil
 }
 
 // readyHandler answers 200 when ready returns true, else 503.
@@ -317,9 +278,12 @@ func (r *natsRuntime) shutdown(ctx context.Context) error {
 // or one of them fails. The first error stops all. Then it shuts all down gracefully.
 func serve(ctx context.Context, o *Options) error {
 	log := o.Logger()
-	verifier := newVerifier(log, o)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	verifier, authReady, err := newVerifier(ctx, log, o)
+	if err != nil {
+		return err
+	}
 
 	// serve never migrates. Run "cost-collector migrate up" before it.
 	var w store.Writer = store.Nop{}
@@ -340,11 +304,14 @@ func serve(ctx context.Context, o *Options) error {
 	ready := func() bool { return true }
 	var nr *natsRuntime
 	if o.NATS.Enabled {
-		var err error
 		if nr, err = startNATS(ctx, log, o.NATS, verifier, w, stop); err != nil {
 			return err
 		}
 		ready = nr.ready.Load
+	}
+	if authReady != nil {
+		natsReady := ready
+		ready = func() bool { return natsReady() && authReady() }
 	}
 
 	mux := http.NewServeMux()

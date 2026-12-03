@@ -54,11 +54,11 @@ func authenticate(ctx context.Context, mode AuthMode, v identity.Verifier) (iden
 		if !ok || token == "" {
 			return id, status.Error(codes.Unauthenticated, "authorization must be a Bearer token")
 		}
-		tenant, err := v.Verify(ctx, token)
+		p, err := v.Verify(ctx, token)
 		if err != nil {
 			return id, status.Error(codes.Unauthenticated, "invalid token")
 		}
-		id.TenantID = tenant
+		id.TenantID = p.TenantID
 	}
 
 	if vals := md.Get(MDClusterID); len(vals) > 0 {

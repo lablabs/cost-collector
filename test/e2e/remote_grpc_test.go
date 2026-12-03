@@ -28,7 +28,6 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 		clusterName = "kind-e2e"
 		// renovate: datasource=docker depName=fullstorydev/grpcurl
 		grpcurlImage  = "fullstorydev/grpcurl:v1.9.3"
-		grpcurlPod    = "grpcurl-unauthenticated"
 		traefikNS     = "traefik"
 		traefikSvc    = "traefik"
 		collectorPods = "app.kubernetes.io/component=collector"
@@ -60,10 +59,13 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		caSum := fmt.Sprintf("%x", sha256.Sum256(caPEM))
 
-		By("installing the collector with a gRPC Ingress")
+		By("installing the collector with a gRPC Ingress and the public JWK set")
+		_, publicJWKS, err := authKeys()
+		Expect(err).NotTo(HaveOccurred())
 		Expect(helmInstall(collectorRelease, collectorNS,
 			"--set", "mode=remote-grpc",
 			"--set", "agent.enabled=false",
+			"--set-file", "collector.auth.jwks.value="+publicJWKS,
 			// Traefik 3.7 ignores appProtocol kubernetes.io/h2c on Ingress backends; it needs this annotation.
 			"--set", `collector.service.annotations.traefik\.ingress\.kubernetes\.io/service\.serversscheme=h2c`,
 			"--set", "collector.grpc.ingress.enabled=true",
@@ -73,8 +75,8 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 			"--set", "collector.grpc.ingress.tls[0].hosts[0]="+host,
 		)).To(Succeed())
 
-		By("installing the agent with TLS and a dev token")
-		token, err := devToken(tenant)
+		By("installing the agent with TLS and a signed token")
+		token, err := signToken("--tenant-id", tenant)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(helmInstall(agentRelease, agentNS,
 			"--set", "mode=remote-grpc",
@@ -117,7 +119,8 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 		}, timeout, interval).Should(Succeed())
 	})
 
-	It("rejects a call without a valid token", func() {
+	// grpcurlReport runs one Report call with token in a grpcurl pod named pod and returns the grpcurl output.
+	grpcurlReport := func(pod, token string) string {
 		manifest := fmt.Sprintf(`apiVersion: v1
 kind: Pod
 metadata:
@@ -134,7 +137,7 @@ spec:
       args:
         - -cacert=/ca/ca.crt
         - -H
-        - "authorization: Bearer not-a-jwt"
+        - "authorization: Bearer %[7]s"
         - -d
         - "{}"
         - %[4]s:443
@@ -147,25 +150,43 @@ spec:
     - name: ca
       secret:
         secretName: %[6]s
-`, grpcurlPod, agentNS, traefikIP, host, grpcurlImage, caSecret)
-		By("deleting a grpcurl pod from an earlier run")
-		_, err := utils.Kubectl("-n", agentNS, "delete", "pod", grpcurlPod, "--ignore-not-found", "--wait=true")
+`, pod, agentNS, traefikIP, host, grpcurlImage, caSecret, token)
+		By("deleting the grpcurl pod " + pod + " from an earlier run")
+		_, err := utils.Kubectl("-n", agentNS, "delete", "pod", pod, "--ignore-not-found", "--wait=true")
 		Expect(err).NotTo(HaveOccurred())
 		_, err = utils.KubectlInput(manifest, "apply", "-f", "-")
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() {
-			_, _ = utils.Kubectl("-n", agentNS, "delete", "pod", grpcurlPod, "--wait=false")
+			_, _ = utils.Kubectl("-n", agentNS, "delete", "pod", pod, "--wait=false")
 		})
 
 		Eventually(func(g Gomega) {
-			phase, err := utils.Kubectl("-n", agentNS, "get", "pod", grpcurlPod, "-o", "jsonpath={.status.phase}")
+			phase, err := utils.Kubectl("-n", agentNS, "get", "pod", pod, "-o", "jsonpath={.status.phase}")
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(phase).To(BeElementOf("Succeeded", "Failed"))
 		}, timeout, interval).Should(Succeed())
 
-		out, err := utils.Kubectl("-n", agentNS, "logs", grpcurlPod)
+		out, err := utils.Kubectl("-n", agentNS, "logs", pod)
 		Expect(err).NotTo(HaveOccurred())
-		_, _ = fmt.Fprintf(GinkgoWriter, "grpcurl output:\n%s\n", out)
-		Expect(out).To(ContainSubstring("Unauthenticated"))
+		_, _ = fmt.Fprintf(GinkgoWriter, "grpcurl output of %s:\n%s\n", pod, out)
+		return out
+	}
+
+	It("rejects a call without a valid token", func() {
+		Expect(grpcurlReport("grpcurl-unauthenticated", "not-a-jwt")).To(ContainSubstring("Unauthenticated"))
+	})
+
+	It("rejects a token signed by another key", func() {
+		private, _, err := newKeySet(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		token, err := signTokenWith(private, "--tenant-id", tenant)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(grpcurlReport("grpcurl-other-key", token)).To(ContainSubstring("Unauthenticated"))
+	})
+
+	It("rejects a token with the wrong role", func() {
+		token, err := signToken("--tenant-id", tenant, "--role", "admin")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(grpcurlReport("grpcurl-wrong-role", token)).To(ContainSubstring("Unauthenticated"))
 	})
 })
