@@ -50,10 +50,12 @@ type fakeStore struct {
 	mu     sync.Mutex
 	latest map[string]time.Time
 	spot   map[spotKey]SpotPrice
+	odPub  map[string]string
+	od     []OnDemandPrice
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{latest: map[string]time.Time{}, spot: map[spotKey]SpotPrice{}}
+	return &fakeStore{latest: map[string]time.Time{}, spot: map[spotKey]SpotPrice{}, odPub: map[string]string{}}
 }
 
 func (s *fakeStore) LatestSpotTime(_ context.Context, region string) (time.Time, bool, error) {
@@ -70,8 +72,14 @@ func (s *fakeStore) InsertSpotPrices(_ context.Context, rows []SpotPrice) error 
 	return nil
 }
 
-func (s *fakeStore) OnDemandPublication(context.Context, string) (string, bool, error) {
-	return "", false, nil
+func (s *fakeStore) OnDemandPublication(_ context.Context, region string) (string, bool, error) {
+	p, ok := s.odPub[region]
+	return p, ok, nil
 }
 
-func (s *fakeStore) InsertOnDemandPrices(context.Context, []OnDemandPrice) error { return nil }
+func (s *fakeStore) InsertOnDemandPrices(_ context.Context, rows []OnDemandPrice) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.od = append(s.od, rows...)
+	return nil
+}
