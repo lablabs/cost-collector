@@ -166,6 +166,7 @@ func TestThreeNodeCluster(t *testing.T) {
 	nodes := make([]*clusterNode, clusterSize)
 	for i := range nodes {
 		nodes[i] = startClusterNode(t, Config{
+			Public:         true,
 			ServerName:     fmt.Sprintf("node-%d", i+1),
 			ClientListen:   "127.0.0.1:-1",
 			ClusterName:    "cost",

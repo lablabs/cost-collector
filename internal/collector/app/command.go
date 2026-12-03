@@ -191,6 +191,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 		return nil, err
 	}
 	srv, err := natsserver.Start(natsserver.Config{
+		Public:          true,
 		ServerName:      n.ServerName,
 		ClientListen:    n.ClientListen,
 		WebsocketListen: n.WebsocketListen,

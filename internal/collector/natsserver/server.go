@@ -54,6 +54,8 @@ const (
 
 // Config holds the settings of the embedded NATS server.
 type Config struct {
+	// Public enables the client port, the WebSocket port and the auth callout; false runs a private in-process server.
+	Public          bool
 	ServerName      string
 	ClientListen    string
 	WebsocketListen string
@@ -127,6 +129,9 @@ func Start(cfg Config, log logr.Logger) (*Embedded, error) {
 
 // ConnectCallout opens an in-process connection as the callout service user.
 func (e *Embedded) ConnectCallout() (*nats.Conn, error) {
+	if _, ok := e.passwords[userCallout]; !ok {
+		return nil, errors.New("no callout user in private mode")
+	}
 	return e.connect(userCallout)
 }
 
@@ -155,7 +160,7 @@ func (e *Embedded) ClientURL() string {
 	return e.srv.ClientURL()
 }
 
-// IssuerPublicKey returns the account public key that signs callout answers.
+// IssuerPublicKey returns the account public key that signs callout answers, or "" in private mode.
 func (e *Embedded) IssuerPublicKey() string {
 	return e.issuerPub
 }
@@ -170,13 +175,22 @@ func (e *Embedded) Shutdown() {
 
 // buildOptions converts cfg to server options and returns the passwords of the static users and the issuer public key.
 func buildOptions(cfg Config) (*server.Options, map[string]string, string, error) {
-	kp, err := ParseIssuerSeed(cfg.IssuerSeed)
-	if err != nil {
-		return nil, nil, "", err
+	// A private node needs the seed only to derive the route password.
+	var kp nkeys.KeyPair
+	var issuerPub string
+	var err error
+	if cfg.Public || cfg.ClusterListen != "" {
+		if len(bytes.TrimSpace(cfg.IssuerSeed)) == 0 {
+			return nil, nil, "", errors.New("issuer seed is required for a public or clustered server")
+		}
+		if kp, err = ParseIssuerSeed(cfg.IssuerSeed); err != nil {
+			return nil, nil, "", err
+		}
 	}
-	issuerPub, err := kp.PublicKey()
-	if err != nil {
-		return nil, nil, "", fmt.Errorf("issuer public key: %w", err)
+	if cfg.Public {
+		if issuerPub, err = kp.PublicKey(); err != nil {
+			return nil, nil, "", fmt.Errorf("issuer public key: %w", err)
+		}
 	}
 
 	opts := &server.Options{}
@@ -189,7 +203,11 @@ func buildOptions(cfg Config) (*server.Options, map[string]string, string, error
 	}
 
 	passwords := map[string]string{}
-	for _, u := range []string{userCallout, userCollector} {
+	users := []string{userCollector}
+	if cfg.Public {
+		users = append(users, userCallout)
+	}
+	for _, u := range users {
 		if passwords[u], err = randomPassword(); err != nil {
 			return nil, nil, "", err
 		}
@@ -206,26 +224,37 @@ func buildOptions(cfg Config) (*server.Options, map[string]string, string, error
 	// Both users accept only in-process connections, not TCP or WebSocket.
 	inProcess := map[string]struct{}{jwt.ConnectionTypeInProcess: {}}
 	opts.Users = []*server.User{
-		{Username: userCallout, Password: passwords[userCallout], Account: accounts[AccountAuth],
-			AllowedConnectionTypes: inProcess},
 		{Username: userCollector, Password: passwords[userCollector], Account: accounts[AccountCost],
 			AllowedConnectionTypes: inProcess},
 	}
-	opts.AuthCallout = &server.AuthCallout{
-		Issuer:    issuerPub,
-		Account:   AccountAuth,
-		AuthUsers: []string{userCallout, userCollector},
-	}
-
-	if opts.Host, opts.Port, err = splitListen(cfg.ClientListen); err != nil {
-		return nil, nil, "", fmt.Errorf("client listen: %w", err)
+	if cfg.Public {
+		opts.Users = append(opts.Users, &server.User{Username: userCallout, Password: passwords[userCallout],
+			Account: accounts[AccountAuth], AllowedConnectionTypes: inProcess})
+		opts.AuthCallout = &server.AuthCallout{
+			Issuer:    issuerPub,
+			Account:   AccountAuth,
+			AuthUsers: []string{userCallout, userCollector},
+		}
+		if opts.Host, opts.Port, err = splitListen(cfg.ClientListen); err != nil {
+			return nil, nil, "", fmt.Errorf("client listen: %w", err)
+		}
+	} else {
+		// A private server has no public client port: only in-process connections reach it.
+		if cfg.ClusterListen != "" {
+			// nats-server never starts routing when DontListen is set (the route goroutine
+			// waits for a client listener), so a clustered node binds a random loopback port.
+			// Both users accept in-process connections only, so the port serves nobody.
+			opts.Host, opts.Port = "127.0.0.1", -1
+		} else {
+			opts.DontListen = true
+		}
 	}
 	if cfg.MonitorListen != "" {
 		if opts.HTTPHost, opts.HTTPPort, err = splitListen(cfg.MonitorListen); err != nil {
 			return nil, nil, "", fmt.Errorf("monitor listen: %w", err)
 		}
 	}
-	if cfg.WebsocketListen != "" {
+	if cfg.Public && cfg.WebsocketListen != "" {
 		opts.Websocket.NoTLS = true
 		if opts.Websocket.Host, opts.Websocket.Port, err = splitListen(cfg.WebsocketListen); err != nil {
 			return nil, nil, "", fmt.Errorf("websocket listen: %w", err)
