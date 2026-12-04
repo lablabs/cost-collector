@@ -87,14 +87,18 @@ func (v *jwtVerifier) verify(ctx context.Context, token string) (identity.Princi
 	if !ok {
 		return identity.Principal{}, reject("exp claim is missing")
 	}
-	tenant, err := v.tenant(tok)
+	tenants, err := v.tenant(tok)
 	if err != nil {
 		return identity.Principal{}, reject("%v", err)
 	}
 	if err := v.role(tok); err != nil {
 		return identity.Principal{}, reject("%v", err)
 	}
-	return identity.Principal{TenantID: tenant, Subject: sub, TokenID: jti, KeyID: kid, ExpiresAt: exp}, nil
+	p := identity.Principal{TenantIDs: tenants, Subject: sub, TokenID: jti, KeyID: kid, ExpiresAt: exp}
+	if len(tenants) == 1 {
+		p.TenantID = tenants[0]
+	}
+	return p, nil
 }
 
 // header reads alg and kid from the unverified compact header and checks them.
@@ -183,20 +187,51 @@ func keyFits(alg string, key jwk.Key) bool {
 	return false
 }
 
-// tenant returns the tenant claim when it is a string that is safe as a subject token.
-func (v *jwtVerifier) tenant(tok jwt.Token) (string, error) {
+// tenant returns the tenant IDs of the tenant claim, each safe as a subject token.
+// The claim is a string. With MultiTenant it can also be a non-empty array of strings; duplicates are dropped.
+func (v *jwtVerifier) tenant(tok jwt.Token) ([]string, error) {
 	var raw any
 	if err := tok.Get(v.cfg.TenantClaim, &raw); err != nil {
-		return "", fmt.Errorf("tenant claim %q is missing", v.cfg.TenantClaim)
+		return nil, fmt.Errorf("tenant claim %q is missing", v.cfg.TenantClaim)
 	}
-	tenant, ok := raw.(string)
-	if !ok {
-		return "", fmt.Errorf("tenant claim %q is not a string", v.cfg.TenantClaim)
+	var list []string
+	switch r := raw.(type) {
+	case string:
+		list = []string{r}
+	case []string:
+		if !v.cfg.MultiTenant {
+			return nil, fmt.Errorf("tenant claim %q is not a string", v.cfg.TenantClaim)
+		}
+		list = r
+	case []any:
+		if !v.cfg.MultiTenant {
+			return nil, fmt.Errorf("tenant claim %q is not a string", v.cfg.TenantClaim)
+		}
+		for _, e := range r {
+			s, ok := e.(string)
+			if !ok {
+				return nil, fmt.Errorf("tenant claim %q is not a string or an array of strings", v.cfg.TenantClaim)
+			}
+			list = append(list, s)
+		}
+	default:
+		return nil, fmt.Errorf("tenant claim %q is not a string", v.cfg.TenantClaim)
 	}
-	if err := identity.ValidSubjectToken("tenant claim", tenant); err != nil {
-		return "", err
+	if len(list) == 0 {
+		return nil, fmt.Errorf("tenant claim %q must not be empty", v.cfg.TenantClaim)
 	}
-	return tenant, nil
+	out := make([]string, 0, len(list))
+	seen := map[string]bool{}
+	for _, s := range list {
+		if err := identity.ValidSubjectToken("tenant claim", s); err != nil {
+			return nil, err
+		}
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 // role returns an error unless the role claim is a string or an array of strings that contains the required role.

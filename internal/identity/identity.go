@@ -43,7 +43,8 @@ func FromContext(ctx context.Context) (Identity, bool) {
 
 // Principal is the verified identity of a token.
 type Principal struct {
-	TenantID  string
+	TenantID  string    // the tenant when TenantIDs has one entry, else empty
+	TenantIDs []string  // all tenants of the token; the JWT verifier always fills it
 	Subject   string    // sub, may be empty
 	TokenID   string    // jti, may be empty
 	KeyID     string    // kid of the verifying key
