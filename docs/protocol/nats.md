@@ -235,6 +235,11 @@ The Ingress routes path `/` to the WebSocket port and ends TLS.
 Set the agent URL to `wss://nats.example.com:443`.
 If the server certificate has a private CA, set `agent.transport.caSecret.name` to a Secret with the CA bundle.
 
+The collector does not send the pod addresses of the NATS cluster to the clients (`connect_urls`, NATS option `no_advertise`).
+The agent also ignores announced servers (`IgnoreDiscoveredServers`). It connects and reconnects only to its configured URL.
+An agent outside the cluster cannot reach the pod addresses.
+Plain HTTP requests to the WebSocket port (browsers, scanners) get `400`. The collector logs `websocket handshake error: invalid value for header 'Upgrade'` for each one. These lines do not show an agent problem.
+
 ### Monitor port
 
 The port `monitor` (8222) serves `/varz`, `/jsz` and other endpoints without authentication.

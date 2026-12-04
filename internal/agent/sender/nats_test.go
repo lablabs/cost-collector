@@ -547,3 +547,22 @@ func TestNATSPermanentError(t *testing.T) {
 		t.Error("natsError(nil) is not nil")
 	}
 }
+
+// TestNATSSenderIgnoresDiscoveredServers checks that the client uses only the configured URL. The servers
+// that the collector announces are pod addresses that an agent outside the cluster cannot reach.
+func TestNATSSenderIgnoresDiscoveredServers(t *testing.T) {
+	s, err := NewNATSSender(NATSConfig{URL: "nats://127.0.0.1:1", Token: "x", TenantID: "acme", ClusterID: "c1"}, logr.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	o := nats.GetDefaultOptions()
+	for _, opt := range s.(*natsSender).opts {
+		if err := opt(&o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !o.IgnoreDiscoveredServers {
+		t.Error("IgnoreDiscoveredServers = false, want true")
+	}
+}

@@ -218,6 +218,9 @@ func buildOptions(cfg Config) (*server.Options, map[string]string, string, error
 	opts.JetStream = true
 	opts.StoreDir = cfg.StoreDir
 	opts.SystemAccount = AccountSystem
+	// Do not send the pod addresses of the cluster (connect_urls) to the clients. Agents outside the
+	// cluster cannot reach them and must reconnect through the public URL (Ingress or Service).
+	opts.Cluster.NoAdvertise = true
 	// The server accepts a bypass user in another account than the callout account:
 	// it checks only the user name against AuthUsers. So collector lives in COST and
 	// needs no export/import (TestStartSingleNode connects it with no callout service).

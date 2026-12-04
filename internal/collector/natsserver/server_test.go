@@ -447,3 +447,24 @@ func TestStartPrivateClusterForms(t *testing.T) {
 		time.Sleep(clusterPoll)
 	}
 }
+
+// TestBuildOptionsNoAdvertise checks that the server does not send the pod addresses of the cluster to
+// the clients. Agents outside the cluster cannot reach them; they must reconnect to the public URL.
+func TestBuildOptionsNoAdvertise(t *testing.T) {
+	for _, clustered := range []bool{false, true} {
+		cfg := testConfig(t)
+		cfg.WebsocketListen = "127.0.0.1:-1"
+		if clustered {
+			cfg.ClusterName = "cost"
+			cfg.ClusterListen = "127.0.0.1:-1"
+			cfg.Routes = []string{"nats://127.0.0.1:6222"}
+		}
+		opts, _, _, err := buildOptions(cfg)
+		if err != nil {
+			t.Fatalf("clustered=%v: buildOptions() error = %v", clustered, err)
+		}
+		if !opts.Cluster.NoAdvertise {
+			t.Errorf("clustered=%v: Cluster.NoAdvertise = false, want true", clustered)
+		}
+	}
+}

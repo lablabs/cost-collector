@@ -112,6 +112,8 @@ func NewNATSSender(cfg NATSConfig, log logr.Logger) (Sender, error) {
 		// The callout allows the tenant to subscribe to _INBOX.<tenant_id>.> only. JetStream acks use the inbox.
 		nats.CustomInboxPrefix("_INBOX." + cfg.TenantID),
 		nats.MaxReconnects(-1),
+		// Use only cfg.URL. The collector pod addresses are not reachable from outside its cluster.
+		nats.IgnoreDiscoveredServers(),
 		nats.RetryOnFailedConnect(true),
 		// Without this option, two auth errors in a row close the connection for good.
 		nats.IgnoreAuthErrorAbort(),
