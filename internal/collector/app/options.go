@@ -29,6 +29,7 @@ type Options struct {
 	NATS            NATSOptions
 	ClickHouse      store.Options
 	Auth            AuthOptions
+	API             APIOptions
 	Pricing         PricingOptions
 
 	grpcSpecs []ingest.ListenSpec
@@ -60,6 +61,19 @@ type AuthOptions struct {
 	TenantClaim, RoleClaim, RequiredRole        string
 	Algorithms                                  []string
 	ClockSkew                                   time.Duration
+
+	prefix      string // flag prefix: "auth" or "api-auth"
+	neededBy    string // text in the errors that names the consumer of the verifier
+	multiTenant bool   // the tenant claim can hold many tenant IDs
+}
+
+// agentAuthNeededBy names the consumers of the agent verifier in error texts.
+const agentAuthNeededBy = "a gRPC listener with auth=token or --nats-enabled"
+
+// APIOptions holds the settings of the public HTTP API.
+type APIOptions struct {
+	Enabled bool
+	Auth    AuthOptions
 }
 
 // NewOptions returns Options with the default values.
@@ -70,7 +84,8 @@ func NewOptions() *Options {
 		ListenAddress:   ":8080",
 		ShutdownTimeout: 15 * time.Second,
 		ClickHouse:      store.NewOptions(),
-		Auth:            newAuthOptions(),
+		Auth:            newAuthOptions("auth", "cost-agent", agentAuthNeededBy, false),
+		API:             APIOptions{Auth: newAuthOptions("api-auth", "cost-reader", "--api-enabled", true)},
 		NATS: NATSOptions{
 			ClientListen:   ":4222",
 			ClusterName:    "cost",
@@ -106,39 +121,48 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 	o.addNATSFlags(fs)
 	o.ClickHouse.AddFlags(fs)
 	o.Auth.addFlags(fs)
+	fs.BoolVar(&o.API.Enabled, "api-enabled", o.API.Enabled, "Mount the public API under /api/. It needs the --api-auth-jwks-* flags.")
+	o.API.Auth.addFlags(fs)
 	o.addPricingFlags(fs)
 }
 
-// newAuthOptions returns AuthOptions with the default values.
-func newAuthOptions() AuthOptions {
+// newAuthOptions returns AuthOptions with the default values for the flags with the given prefix.
+func newAuthOptions(prefix, requiredRole, neededBy string, multiTenant bool) AuthOptions {
 	d := auth.DefaultConfig()
 	return AuthOptions{
+		prefix:                 prefix,
+		neededBy:               neededBy,
+		multiTenant:            multiTenant,
 		JWKSRefreshInterval:    auth.DefaultRefreshInterval,
 		JWKSMinRefreshInterval: auth.DefaultMinRefreshInterval,
 		TenantClaim:            d.TenantClaim,
 		RoleClaim:              d.RoleClaim,
-		RequiredRole:           d.RequiredRole,
+		RequiredRole:           requiredRole,
 		Algorithms:             d.Algorithms,
 		ClockSkew:              d.ClockSkew,
 	}
 }
 
+// flag returns the name of a flag of this verifier with the dashes, for example --api-auth-issuer.
+func (a *AuthOptions) flag(name string) string { return "--" + a.prefix + "-" + name }
+
 // addFlags registers the flags of the token verifier.
 func (a *AuthOptions) addFlags(fs *pflag.FlagSet) {
-	fs.StringVar(&a.JWKSFile, "auth-jwks-file", a.JWKSFile, "Path of the public JWK set file. Set this or --auth-jwks-url.")
-	fs.StringVar(&a.JWKSURL, "auth-jwks-url", a.JWKSURL, "HTTPS URL of the public JWK set. Set this or --auth-jwks-file.")
-	fs.StringVar(&a.JWKSCAFile, "auth-jwks-ca-file", a.JWKSCAFile, "PEM file with the CA certificates for --auth-jwks-url.")
-	fs.DurationVar(&a.JWKSRefreshInterval, "auth-jwks-refresh-interval", a.JWKSRefreshInterval,
+	n := func(name string) string { return a.prefix + "-" + name }
+	fs.StringVar(&a.JWKSFile, n("jwks-file"), a.JWKSFile, "Path of the public JWK set file. Set this or "+a.flag("jwks-url")+".")
+	fs.StringVar(&a.JWKSURL, n("jwks-url"), a.JWKSURL, "HTTPS URL of the public JWK set. Set this or "+a.flag("jwks-file")+".")
+	fs.StringVar(&a.JWKSCAFile, n("jwks-ca-file"), a.JWKSCAFile, "PEM file with the CA certificates for "+a.flag("jwks-url")+".")
+	fs.DurationVar(&a.JWKSRefreshInterval, n("jwks-refresh-interval"), a.JWKSRefreshInterval,
 		"Time between two loads of the JWK set. The minimum is 1m.")
-	fs.DurationVar(&a.JWKSMinRefreshInterval, "auth-jwks-min-refresh-interval", a.JWKSMinRefreshInterval,
+	fs.DurationVar(&a.JWKSMinRefreshInterval, n("jwks-min-refresh-interval"), a.JWKSMinRefreshInterval,
 		"Shortest time between two loads that an unknown kid causes.")
-	fs.StringVar(&a.Issuer, "auth-issuer", a.Issuer, "Required iss claim. Empty means no check.")
-	fs.StringVar(&a.Audience, "auth-audience", a.Audience, "Required aud value. Empty means no check.")
-	fs.StringVar(&a.TenantClaim, "auth-tenant-claim", a.TenantClaim, "Name of the claim with the tenant ID.")
-	fs.StringVar(&a.RoleClaim, "auth-role-claim", a.RoleClaim, "Name of the claim with the role.")
-	fs.StringVar(&a.RequiredRole, "auth-required-role", a.RequiredRole, "Role that the token must have.")
-	fs.StringSliceVar(&a.Algorithms, "auth-algorithms", a.Algorithms, "Allowed alg values: ES256, EdDSA or RS256.")
-	fs.DurationVar(&a.ClockSkew, "auth-clock-skew", a.ClockSkew, "Tolerance for exp, nbf and iat.")
+	fs.StringVar(&a.Issuer, n("issuer"), a.Issuer, "Required iss claim. Empty means no check.")
+	fs.StringVar(&a.Audience, n("audience"), a.Audience, "Required aud value. Empty means no check.")
+	fs.StringVar(&a.TenantClaim, n("tenant-claim"), a.TenantClaim, "Name of the claim with the tenant ID.")
+	fs.StringVar(&a.RoleClaim, n("role-claim"), a.RoleClaim, "Name of the claim with the role.")
+	fs.StringVar(&a.RequiredRole, n("required-role"), a.RequiredRole, "Role that the token must have.")
+	fs.StringSliceVar(&a.Algorithms, n("algorithms"), a.Algorithms, "Allowed alg values: ES256, EdDSA or RS256.")
+	fs.DurationVar(&a.ClockSkew, n("clock-skew"), a.ClockSkew, "Tolerance for exp, nbf and iat.")
 }
 
 // config returns the verifier rules.
@@ -146,35 +170,36 @@ func (a *AuthOptions) config() auth.Config {
 	return auth.Config{
 		Issuer: a.Issuer, Audience: a.Audience,
 		TenantClaim: a.TenantClaim, RoleClaim: a.RoleClaim, RequiredRole: a.RequiredRole,
-		Algorithms: a.Algorithms, ClockSkew: a.ClockSkew,
+		Algorithms: a.Algorithms, ClockSkew: a.ClockSkew, MultiTenant: a.multiTenant,
 	}
 }
 
 // validate returns all problems in the auth settings. needed tells that a consumer uses the verifier.
 func (a *AuthOptions) validate(needed bool) []error {
 	var errs []error
+	file, url := a.flag("jwks-file"), a.flag("jwks-url")
 	switch {
 	case needed && a.JWKSFile == "" && a.JWKSURL == "":
-		errs = append(errs, errors.New("set --auth-jwks-file or --auth-jwks-url: a gRPC listener with auth=token or --nats-enabled needs a JWK set"))
+		errs = append(errs, fmt.Errorf("set %s or %s: %s needs a JWK set", file, url, a.neededBy))
 	case a.JWKSFile != "" && a.JWKSURL != "":
-		errs = append(errs, errors.New("set only one of --auth-jwks-file and --auth-jwks-url"))
+		errs = append(errs, fmt.Errorf("set only one of %s and %s", file, url))
 	case !needed && (a.JWKSFile != "" || a.JWKSURL != "" || a.JWKSCAFile != ""):
-		errs = append(errs, errors.New("--auth-jwks-* flags need a gRPC listener with auth=token or --nats-enabled"))
+		errs = append(errs, fmt.Errorf("%s need %s", a.flag("jwks-*")+" flags", a.neededBy))
 	}
 	if a.JWKSCAFile != "" && a.JWKSURL == "" {
-		errs = append(errs, errors.New("--auth-jwks-ca-file needs --auth-jwks-url"))
+		errs = append(errs, fmt.Errorf("%s needs %s", a.flag("jwks-ca-file"), url))
 	}
 	if a.JWKSURL != "" && !strings.HasPrefix(a.JWKSURL, "https://") {
-		errs = append(errs, errors.New("--auth-jwks-url must use https"))
+		errs = append(errs, fmt.Errorf("%s must use https", url))
 	}
 	if a.JWKSRefreshInterval < time.Minute {
-		errs = append(errs, fmt.Errorf("--auth-jwks-refresh-interval %s is too short: the minimum is 1m", a.JWKSRefreshInterval))
+		errs = append(errs, fmt.Errorf("%s %s is too short: the minimum is 1m", a.flag("jwks-refresh-interval"), a.JWKSRefreshInterval))
 	}
 	if a.JWKSMinRefreshInterval <= 0 {
-		errs = append(errs, errors.New("--auth-jwks-min-refresh-interval must be positive"))
+		errs = append(errs, fmt.Errorf("%s must be positive", a.flag("jwks-min-refresh-interval")))
 	}
 	if err := a.config().Validate(); err != nil {
-		errs = append(errs, fmt.Errorf("invalid --auth-* settings: %w", err))
+		errs = append(errs, fmt.Errorf("invalid %s settings: %w", a.flag("*"), err))
 	}
 	return errs
 }
@@ -295,6 +320,10 @@ func (o *Options) Validate() error {
 	errs = append(errs, o.NATS.validate()...)
 	errs = append(errs, o.ClickHouse.Validate()...)
 	errs = append(errs, o.Auth.validate(o.verifierNeeded())...)
+	errs = append(errs, o.API.Auth.validate(o.API.Enabled)...)
+	if o.API.Enabled && o.verifierNeeded() && o.API.Auth.RequiredRole == o.Auth.RequiredRole {
+		errs = append(errs, errors.New("--api-auth-required-role must differ from --auth-required-role"))
+	}
 	errs = append(errs, o.Pricing.validate(o.ClickHouse)...)
 	return errors.Join(errs...)
 }
