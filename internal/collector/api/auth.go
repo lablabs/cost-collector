@@ -17,13 +17,14 @@ const subprotocolPrefix = "bearer."
 // The token comes from the Authorization header. On a WebSocket upgrade request it can also
 // come from a Sec-WebSocket-Protocol value with the prefix "bearer.". The query string is never read.
 // When ready is not nil and returns false, the middleware answers 503 and does not call the verifier.
-// A nil ready means always ready.
+// A nil ready means always ready. Every response gets the header "Cache-Control: no-store".
 // WebSocket rules for a future endpoint: the handler must echo only the non-token
 // subprotocol (for example "cost.v1"), never the "bearer." value. It must close the
 // connection at Principal.ExpiresAt, so a socket does not outlive its token.
 func Authenticate(v identity.Verifier, ready func() bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
 			token := bearerToken(r)
 			if token == "" {
 				w.Header().Set("WWW-Authenticate", "Bearer")

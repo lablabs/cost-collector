@@ -58,6 +58,15 @@ func TestAuthenticateRejects(t *testing.T) {
 		{"unknown", func(r *http.Request) { r.Header.Set("Authorization", "Bearer nope") }, 401, `Bearer error="invalid_token"`, `{"error":"invalid token"}`},
 		{"query token", func(r *http.Request) { r.URL.RawQuery = "access_token=good" }, 401, "Bearer", `{"error":"missing bearer token"}`},
 		{"subprotocol without upgrade", func(r *http.Request) { r.Header.Set("Sec-WebSocket-Protocol", "cost.v1, bearer.good") }, 401, "Bearer", `{"error":"missing bearer token"}`},
+		{"upgrade without connection", func(r *http.Request) {
+			r.Header.Set("Upgrade", "websocket")
+			r.Header.Set("Sec-WebSocket-Protocol", "bearer.good")
+		}, 401, "Bearer", `{"error":"missing bearer token"}`},
+		{"connection upgrade with h2c", func(r *http.Request) {
+			r.Header.Set("Connection", "upgrade")
+			r.Header.Set("Upgrade", "h2c")
+			r.Header.Set("Sec-WebSocket-Protocol", "bearer.good")
+		}, 401, "Bearer", `{"error":"missing bearer token"}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,6 +81,9 @@ func TestAuthenticateRejects(t *testing.T) {
 			}
 			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 				t.Fatalf("content type %q", ct)
+			}
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Fatalf("cache control %q", cc)
 			}
 		})
 	}
@@ -106,6 +118,9 @@ func TestAuthenticateAccepts(t *testing.T) {
 			if rec.Code != 200 || got.Subject != "alice" {
 				t.Fatalf("got %d %+v", rec.Code, got)
 			}
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Fatalf("cache control %q", cc)
+			}
 		})
 	}
 }
@@ -120,6 +135,23 @@ func TestAuthenticateNotReady(t *testing.T) {
 	}
 	if v.calls != 0 {
 		t.Fatal("verifier called")
+	}
+}
+
+func TestAuthenticateMissingTokenBeforeReady(t *testing.T) {
+	r := httptest.NewRequest("GET", "/x", nil)
+	rec := do(Authenticate(newFake(), func() bool { return false })(okHandler(nil)), r)
+	if rec.Code != 401 || strings.TrimSpace(rec.Body.String()) != `{"error":"missing bearer token"}` {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAuthenticateReadyAccepts(t *testing.T) {
+	r := httptest.NewRequest("GET", "/x", nil)
+	r.Header.Set("Authorization", "Bearer good")
+	rec := do(Authenticate(newFake(), func() bool { return true })(okHandler(nil)), r)
+	if rec.Code != 200 {
+		t.Fatalf("got %d", rec.Code)
 	}
 }
 
