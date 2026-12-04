@@ -11,6 +11,7 @@ buf = "1.75.0"
 protoc-gen-go = "1.36.12"
 protoc-gen-go-grpc = "1.6.2"
 "go:github.com/pseudomuto/protoc-gen-doc/cmd/protoc-gen-doc" = "1.5.1"
+"go:github.com/swaggo/swag/cmd/swag" = "1.16.6"
 
 [env]
 # Use the Go version that mise installs. This overrides a GOTOOLCHAIN value
@@ -220,17 +221,23 @@ echo "helm:check: all checks passed"
 """
 
 [tasks.generate]
-description = "Generate Go code and API docs from proto files with buf"
-run = "buf generate"
+description = "Generate Go code and API docs from proto files with buf, and the Swagger document with swag"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+buf generate
+swag fmt -d internal/collector/api
+swag init -g doc.go -d internal/collector/api -o internal/collector/api/docs --outputTypes go,json,yaml
+"""
 
 [tasks."generate:check"]
-description = "Fail when generated code or docs differ from the committed files"
+description = "Fail when generated code, API docs or the Swagger document differ from the committed files"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 mise run generate
-git diff --exit-code -- gen docs/protocol/api.md
-test -z "$(git status --porcelain -- gen docs/protocol/api.md)"
+git diff --exit-code -- gen docs/protocol/api.md internal/collector/api/docs
+test -z "$(git status --porcelain -- gen docs/protocol/api.md internal/collector/api/docs)"
 """
 
 [tasks."lint:breaking"]

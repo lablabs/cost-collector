@@ -1,0 +1,51 @@
+basePath: /api/v1
+definitions:
+  api.ErrorResponse:
+    properties:
+      error:
+        type: string
+    type: object
+  api.WhoamiResponse:
+    properties:
+      expires_at:
+        type: string
+      subject:
+        type: string
+      tenants:
+        items:
+          type: string
+        type: array
+    type: object
+info:
+  contact: {}
+  description: Public HTTP API of the cost collector.
+  title: Cost Collector API
+  version: "1"
+paths:
+  /whoami:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.WhoamiResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Show the identity of the caller
+securityDefinitions:
+  BearerAuth:
+    description: Bearer <JWT>
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
