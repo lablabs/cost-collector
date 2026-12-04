@@ -277,7 +277,7 @@ run = """
 set -euo pipefail
 buf generate
 swag fmt -d internal/collector/api
-swag init -g doc.go -d internal/collector/api -o internal/collector/api/docs --outputTypes go,json,yaml
+swag init -g doc.go -d internal/collector/api --parseInternal -o internal/collector/api/docs --outputTypes go,json,yaml
 """
 
 [tasks."generate:check"]
