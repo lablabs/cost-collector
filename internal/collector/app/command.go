@@ -107,6 +107,9 @@ func newVerifier(ctx context.Context, log logr.Logger, o *Options) (v identity.V
 // A file source that fails its first load is an error. A URL source that fails it only logs the error,
 // so an outage of the key server does not stop the collector; then ready stays false until a load works.
 func newVerifierFrom(ctx context.Context, log logr.Logger, a AuthOptions) (v identity.Verifier, ready func() bool, err error) {
+	if a.logName != "" {
+		log = log.WithName(a.logName)
+	}
 	opts := auth.SourceOptions{RefreshInterval: a.JWKSRefreshInterval, MinRefreshInterval: a.JWKSMinRefreshInterval}
 	var src *auth.ReloadingSource
 	if a.JWKSFile != "" {
@@ -119,11 +122,11 @@ func newVerifierFrom(ctx context.Context, log logr.Logger, a AuthOptions) (v ide
 			return nil, nil, err
 		}
 		if err := src.Start(ctx); err != nil {
-			if a.multiTenant {
-				log.Error(err, "first load of the JWK set failed; the API answers 503 until a load works")
-			} else {
-				log.Error(err, "first load of the JWK set failed; /readyz stays unready until a load works")
+			msg := a.firstLoadMsg
+			if msg == "" {
+				msg = firstLoadAgentMsg
 			}
+			log.Error(err, msg)
 		}
 	}
 	if v, err = auth.NewJWTVerifier(a.config(), src, log); err != nil {

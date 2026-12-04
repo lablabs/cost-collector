@@ -65,7 +65,16 @@ type AuthOptions struct {
 	prefix      string // flag prefix: "auth" or "api-auth"
 	neededBy    string // text in the errors that names the consumer of the verifier
 	multiTenant bool   // the tenant claim can hold many tenant IDs
+
+	firstLoadMsg string // log text when the first load of a JWK set URL fails
+	logName      string // logger name of the verifier; empty keeps the logger as it is
 }
+
+// firstLoadAgentMsg and firstLoadAPIMsg are the log texts for a failed first load of a JWK set URL.
+const (
+	firstLoadAgentMsg = "first load of the JWK set failed; /readyz stays unready until a load works"
+	firstLoadAPIMsg   = "first load of the JWK set failed; the API answers 503 until a load works"
+)
 
 // agentAuthNeededBy names the consumers of the agent verifier in error texts.
 const agentAuthNeededBy = "a gRPC listener with auth=token or --nats-enabled"
@@ -84,8 +93,8 @@ func NewOptions() *Options {
 		ListenAddress:   ":8080",
 		ShutdownTimeout: 15 * time.Second,
 		ClickHouse:      store.NewOptions(),
-		Auth:            newAuthOptions("auth", "cost-agent", agentAuthNeededBy, false),
-		API:             APIOptions{Auth: newAuthOptions("api-auth", "cost-reader", "--api-enabled", true)},
+		Auth:            newAuthOptions("auth", "cost-agent", agentAuthNeededBy, firstLoadAgentMsg, "", false),
+		API:             APIOptions{Auth: newAuthOptions("api-auth", "cost-reader", "--api-enabled", firstLoadAPIMsg, "api-auth", true)},
 		NATS: NATSOptions{
 			ClientListen:   ":4222",
 			ClusterName:    "cost",
@@ -127,12 +136,14 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 }
 
 // newAuthOptions returns AuthOptions with the default values for the flags with the given prefix.
-func newAuthOptions(prefix, requiredRole, neededBy string, multiTenant bool) AuthOptions {
+func newAuthOptions(prefix, requiredRole, neededBy, firstLoadMsg, logName string, multiTenant bool) AuthOptions {
 	d := auth.DefaultConfig()
 	return AuthOptions{
 		prefix:                 prefix,
 		neededBy:               neededBy,
 		multiTenant:            multiTenant,
+		firstLoadMsg:           firstLoadMsg,
+		logName:                logName,
 		JWKSRefreshInterval:    auth.DefaultRefreshInterval,
 		JWKSMinRefreshInterval: auth.DefaultMinRefreshInterval,
 		TenantClaim:            d.TenantClaim,
