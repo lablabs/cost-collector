@@ -22,6 +22,8 @@ type Config struct {
 	Audience string
 	// TenantClaim is the name of the top-level claim with the tenant ID.
 	TenantClaim string
+	// MultiTenant allows an array of tenant IDs in the tenant claim.
+	MultiTenant bool
 	// RoleClaim is the name of the top-level claim with the role or the roles.
 	RoleClaim string
 	// RequiredRole must be in the role claim.

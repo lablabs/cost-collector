@@ -31,6 +31,10 @@ spec:
         {{- end }}
         # Restart the pods when the inline JWK set changes.
         {{- include "cost-collector.collector.authPodAnnotations" . | nindent 8 }}
+        {{- with include "cost-collector.collector.apiPodAnnotations" . }}
+        # Restart the pods when the inline API JWK set changes.
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with .Values.collector.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -56,7 +60,13 @@ spec:
       {{- end }}
       containers:
         {{- include "cost-collector.collector.container" . | nindent 8 }}
-      {{- $vols := printf "%s\n%s" (include "cost-collector.collector.authVolumes" . | trim) (include "cost-collector.collector.clickhouseVolumes" . | trim) | trim }}
+      {{- $vols := list }}
+      {{- range $h := list "authVolumes" "apiVolumes" "clickhouseVolumes" }}
+      {{- with include (printf "cost-collector.collector.%s" $h) $ | trim }}
+      {{- $vols = append $vols . }}
+      {{- end }}
+      {{- end }}
+      {{- $vols = join "\n" $vols }}
       {{- if or $seed $vols }}
       volumes:
         {{- if $seed }}

@@ -292,3 +292,38 @@ func TestWriteSetFileReplacesWiderMode(t *testing.T) {
 		t.Errorf("leftover files: %v", entries)
 	}
 }
+
+func TestTokenSignOneTenantIsString(t *testing.T) {
+	priv, _ := generate(t, t.TempDir(), "--kid", "k1")
+	out, err := execute(context.Background(), t, "token", "sign", "--jwks", priv, "--tenant-id", "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decodePayload(t, strings.TrimSpace(out))["tenant_id"]; got != "acme" {
+		t.Errorf("tenant_id = %#v, want the string acme", got)
+	}
+}
+
+func TestTokenSignManyTenantsIsArray(t *testing.T) {
+	priv, _ := generate(t, t.TempDir(), "--kid", "k1")
+	out, err := execute(context.Background(), t, "token", "sign", "--jwks", priv,
+		"--tenant-id", "acme", "--tenant-id", "globex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := decodePayload(t, strings.TrimSpace(out))["tenant_id"].([]any)
+	if !ok || len(got) != 2 || got[0] != "acme" || got[1] != "globex" {
+		t.Errorf("tenant_id = %#v, want [acme globex]", got)
+	}
+}
+
+func TestTokenSignValidateTenants(t *testing.T) {
+	o := &TokenSignOptions{JWKS: "x", Role: "r", TTL: time.Hour, TenantClaim: "t", RoleClaim: "r2"}
+	if err := o.Validate(); err == nil || !strings.Contains(err.Error(), "--tenant-id is required") {
+		t.Errorf("no tenants: err = %v", err)
+	}
+	o.TenantIDs = []string{"acme", "a.b"}
+	if err := o.Validate(); err == nil || !strings.Contains(err.Error(), "invalid --tenant-id") {
+		t.Errorf("bad tenant: err = %v", err)
+	}
+}

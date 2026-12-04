@@ -9,6 +9,8 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -361,5 +363,56 @@ func TestConfigValidate(t *testing.T) {
 				t.Fatal("expected an error")
 			}
 		})
+	}
+}
+
+func tenantPrincipal(t *testing.T, multi bool, claim any) (identity.Principal, error) {
+	t.Helper()
+	iss := authtest.NewIssuer(t, "ES256")
+	v := newVerifier(t, iss.Public, func(c *auth.Config) { c.MultiTenant = multi }, logr.Discard())
+	claims := with(agentClaims(time.Now().Add(time.Hour)), "tenant_id", claim)
+	return v.Verify(context.Background(), iss.Token(t, claims))
+}
+
+func TestVerifyTenantString(t *testing.T) {
+	for _, multi := range []bool{false, true} {
+		p, err := tenantPrincipal(t, multi, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.TenantID != "acme" || !reflect.DeepEqual(p.TenantIDs, []string{"acme"}) {
+			t.Fatalf("multi=%v principal = %+v", multi, p)
+		}
+	}
+}
+
+func TestVerifyTenantArrayMulti(t *testing.T) {
+	p, err := tenantPrincipal(t, true, []string{"acme", "globex", "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.TenantID != "" || !reflect.DeepEqual(p.TenantIDs, []string{"acme", "globex"}) {
+		t.Fatalf("principal = %+v", p)
+	}
+	p, err = tenantPrincipal(t, true, []string{"acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.TenantID != "acme" || !reflect.DeepEqual(p.TenantIDs, []string{"acme"}) {
+		t.Fatalf("principal = %+v", p)
+	}
+}
+
+func TestVerifyTenantArrayRejectedSingle(t *testing.T) {
+	if _, err := tenantPrincipal(t, false, []string{"acme"}); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("err = %v, want ErrInvalidToken", err)
+	}
+}
+
+func TestVerifyTenantArrayInvalid(t *testing.T) {
+	for _, claim := range []any{[]any{}, []any{"acme", 1}, []string{"a.b"}, []string{""}} {
+		if _, err := tenantPrincipal(t, true, claim); !errors.Is(err, auth.ErrInvalidToken) {
+			t.Errorf("claim %v: err = %v, want ErrInvalidToken", claim, err)
+		}
 	}
 }

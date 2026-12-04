@@ -777,3 +777,99 @@ func TestServeReadyWaitsForJWKSURL(t *testing.T) {
 	cancel()
 	waitStopped(t, errc, 5*time.Second)
 }
+
+// apiGet sends GET path with an optional bearer token and returns the status and the body.
+func apiGet(t *testing.T, addr, path, token string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, "http://"+addr+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := probeClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var b bytes.Buffer
+	_, _ = b.ReadFrom(resp.Body)
+	return resp.StatusCode, b.String()
+}
+
+// apiToken signs a token for the API with the given role and tenants.
+func apiToken(t *testing.T, iss *authtest.Issuer, role string, tenants []string) string {
+	t.Helper()
+	return iss.Token(t, map[string]any{
+		"tenant_id": tenants, "role": role, "sub": "alice",
+		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
+	})
+}
+
+func TestServeAPI(t *testing.T) {
+	iss := authtest.NewIssuer(t, "ES256")
+	b, err := json.Marshal(iss.Public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(t.TempDir(), "api-jwks.json")
+	if err := os.WriteFile(keyFile, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
+		"--api-enabled", "--api-auth-jwks-file", keyFile)
+	waitReady(t, addr, errc)
+
+	code, body := apiGet(t, addr, "/api/v1/whoami", apiToken(t, iss, "cost-reader", []string{"t1", "t2"}))
+	if code != http.StatusOK || !strings.Contains(body, "t1") || !strings.Contains(body, "t2") {
+		t.Fatalf("whoami with reader token = %d %s, want 200 with both tenants", code, body)
+	}
+	if code, body = apiGet(t, addr, "/api/v1/whoami", apiToken(t, iss, "cost-agent", []string{"t1"})); code != http.StatusUnauthorized {
+		t.Fatalf("whoami with agent token = %d %s, want 401", code, body)
+	}
+	if code, _ = apiGet(t, addr, "/healthz", "x"); code != http.StatusOK {
+		t.Fatalf("/healthz with a bearer header = %d, want 200", code)
+	}
+	cancel()
+	waitStopped(t, errc, 5*time.Second)
+}
+
+func TestServeAPIDisabledAnswers404(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir())
+	waitReady(t, addr, errc)
+	if code, _ := apiGet(t, addr, "/api/v1/whoami", ""); code != http.StatusNotFound {
+		t.Fatalf("whoami without --api-enabled = %d, want 404", code)
+	}
+	cancel()
+	waitStopped(t, errc, 5*time.Second)
+}
+
+func TestServeAPIKeySourceDownKeepsReadyz(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ts.Close()
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
+		"--api-enabled", "--api-auth-jwks-url", ts.URL, "--api-auth-jwks-ca-file", caFile)
+	waitReady(t, addr, errc)
+	if code, body := apiGet(t, addr, "/api/v1/whoami", "x"); code != http.StatusServiceUnavailable {
+		t.Fatalf("whoami with a failing key source = %d %s, want 503", code, body)
+	}
+	cancel()
+	waitStopped(t, errc, 5*time.Second)
+}

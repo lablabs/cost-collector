@@ -12,6 +12,7 @@ buf = "1.75.0"
 protoc-gen-go = "1.36.12"
 protoc-gen-go-grpc = "1.6.2"
 "go:github.com/pseudomuto/protoc-gen-doc/cmd/protoc-gen-doc" = "1.5.1"
+"go:github.com/swaggo/swag/cmd/swag" = "1.16.6"
 
 [env]
 # Use the Go version that mise installs. This overrides a GOTOOLCHAIN value
@@ -232,6 +233,56 @@ hasnot "--auth-"
 hasnot "kind: ConfigMap"
 hasnot "--token-tenant-claim"
 
+case="local-grpc with the API and no JWK set source"
+rejects "collector.api.auth.jwks" --set collector.api.enabled=true
+case="API with two JWK set sources"
+rejects "collector.api.auth.jwks" --set collector.api.enabled=true --set-file collector.api.auth.jwks.value="$jwksfile" --set collector.api.auth.jwks.url=https://idp.example.com/jwks.json
+case="API caSecret without url"
+rejects "collector.api.auth.jwks.caSecret" --set collector.api.enabled=true --set-file collector.api.auth.jwks.value="$jwksfile" --set collector.api.auth.jwks.caSecret=ca
+case="API http url"
+rejects "collector.api.auth.jwks.url" --set collector.api.enabled=true --set collector.api.auth.jwks.url=http://idp.example.com/jwks.json
+case="API role equal to the agent role"
+rejects "collector.api.auth.requiredRole" "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.api.enabled=true --set-file collector.api.auth.jwks.value="$jwksfile" --set collector.api.auth.requiredRole=cost-agent
+
+case="local-grpc with the API and jwks.value"
+render --set collector.api.enabled=true --set-file collector.api.auth.jwks.value="$jwksfile"
+has "--api-enabled=true"
+has "--api-auth-jwks-file=/var/run/cost-collector/api-jwks/jwks.json"
+has "name: t-cost-collector-collector-api-jwks"
+has "checksum/api-jwks:"
+has "mountPath: /var/run/cost-collector/api-jwks"
+hasnot "--auth-"
+hasnot "--api-auth-required-role"
+hasnot "--api-auth-tenant-claim"
+hasnot "checksum/jwks:"
+
+case="remote-nats with the API and jwks.url and caSecret"
+render "${nats[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.api.enabled=true \
+  --set collector.api.auth.jwks.url=https://idp.example.com/jwks.json --set collector.api.auth.jwks.caSecret=idp-ca
+has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
+has "--api-auth-jwks-url=https://idp.example.com/jwks.json"
+has "--api-auth-jwks-ca-file=/var/run/cost-collector/api-jwks-ca/ca.crt"
+has "mountPath: /var/run/cost-collector/api-jwks-ca"
+hasnot "--api-auth-jwks-file"
+
+case="remote-grpc with changed API auth values"
+render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.api.enabled=true \
+  --set collector.api.auth.jwks.existingSecret=api-jwks --set collector.api.auth.jwks.refreshInterval=5m \
+  --set collector.api.auth.jwks.minRefreshInterval=2m --set collector.api.auth.issuer=https://platform.example.com \
+  --set collector.api.auth.audience=cost-api --set collector.api.auth.tenantClaim=org --set collector.api.auth.roleClaim=roles \
+  --set collector.api.auth.requiredRole=reader --set 'collector.api.auth.algorithms={ES256}' --set collector.api.auth.clockSkew=30s
+has "secretName: api-jwks"
+has "--api-auth-jwks-refresh-interval=5m"
+has "--api-auth-jwks-min-refresh-interval=2m"
+has "--api-auth-issuer=https://platform.example.com"
+has "--api-auth-audience=cost-api"
+has "--api-auth-tenant-claim=org"
+has "--api-auth-role-claim=roles"
+has "--api-auth-required-role=reader"
+has "--api-auth-algorithms=ES256"
+has "--api-auth-clock-skew=30s"
+hasnot "--auth-required-role"
+
 case="agent with the default tenant claim"
 render --set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:443 --set agent.token.value=x
 hasnot "--token-tenant-claim"
@@ -318,17 +369,23 @@ echo "helm:check: all checks passed"
 """
 
 [tasks.generate]
-description = "Generate Go code and API docs from proto files with buf"
-run = "buf generate"
+description = "Generate Go code and API docs from proto files with buf, and the Swagger document with swag"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+buf generate
+swag fmt -d internal/collector/api
+swag init -g doc.go -d internal/collector/api --parseInternal -o internal/collector/api/docs --outputTypes go,json,yaml
+"""
 
 [tasks."generate:check"]
-description = "Fail when generated code or docs differ from the committed files"
+description = "Fail when generated code, API docs or the Swagger document differ from the committed files"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 mise run generate
-git diff --exit-code -- gen docs/protocol/api.md
-test -z "$(git status --porcelain -- gen docs/protocol/api.md)"
+git diff --exit-code -- gen docs/protocol/api.md internal/collector/api/docs
+test -z "$(git status --porcelain -- gen docs/protocol/api.md internal/collector/api/docs)"
 """
 
 [tasks."lint:breaking"]

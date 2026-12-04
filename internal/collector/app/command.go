@@ -22,6 +22,7 @@ import (
 
 	"github.com/lablabs/cost-collector/internal/auth"
 	"github.com/lablabs/cost-collector/internal/cliutil"
+	"github.com/lablabs/cost-collector/internal/collector/api"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
 	"github.com/lablabs/cost-collector/internal/collector/jobs"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
@@ -52,7 +53,9 @@ func NewRootCommand() *cobra.Command {
 			"Always start the embedded NATS server and the job runner. Job errors do not stop the process.\n" +
 			"Without --nats-enabled, the server has no client port and no auth callout.\n" +
 			"With --nats-enabled, open the client and WebSocket listeners, the auth callout and the ingest stream.\n" +
-			"Then /readyz returns 503 until the ingest stream exists. /readyz never waits for the job runner.\n\n" +
+			"Then /readyz returns 503 until the ingest stream exists. /readyz never waits for the job runner.\n" +
+			"With --api-enabled, serve the public API under /api/v1 and its documents under /api/docs/.\n" +
+			"/readyz never waits for the API key source.\n\n" +
 			cliutil.EnvUsage(EnvPrefix, "listen-address"),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -91,15 +94,22 @@ func newDevIssuerSeedCommand() *cobra.Command {
 	}
 }
 
-// newVerifier builds the key source and the token verifier, and starts the key source with ctx.
+// newVerifier builds the agent key source and token verifier, and starts the key source with ctx.
 // ready reports the key source state. It returns nil values when no consumer needs a verifier.
-// A file source that fails its first load is an error. A URL source that fails it only logs the error,
-// so an outage of the key server does not stop the collector; then ready stays false until a load works.
 func newVerifier(ctx context.Context, log logr.Logger, o *Options) (v identity.Verifier, ready func() bool, err error) {
 	if !o.verifierNeeded() {
 		return nil, nil, nil
 	}
-	a := o.Auth
+	return newVerifierFrom(ctx, log, o.Auth)
+}
+
+// newVerifierFrom builds the key source and the token verifier for a, and starts the key source with ctx.
+// A file source that fails its first load is an error. A URL source that fails it only logs the error,
+// so an outage of the key server does not stop the collector; then ready stays false until a load works.
+func newVerifierFrom(ctx context.Context, log logr.Logger, a AuthOptions) (v identity.Verifier, ready func() bool, err error) {
+	if a.logName != "" {
+		log = log.WithName(a.logName)
+	}
 	opts := auth.SourceOptions{RefreshInterval: a.JWKSRefreshInterval, MinRefreshInterval: a.JWKSMinRefreshInterval}
 	var src *auth.ReloadingSource
 	if a.JWKSFile != "" {
@@ -112,7 +122,11 @@ func newVerifier(ctx context.Context, log logr.Logger, o *Options) (v identity.V
 			return nil, nil, err
 		}
 		if err := src.Start(ctx); err != nil {
-			log.Error(err, "first load of the JWK set failed; /readyz stays unready until a load works")
+			msg := a.firstLoadMsg
+			if msg == "" {
+				msg = firstLoadAgentMsg
+			}
+			log.Error(err, msg)
 		}
 	}
 	if v, err = auth.NewJWTVerifier(a.config(), src, log); err != nil {
@@ -345,6 +359,14 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		return err
 	}
 
+	var apiVerifier identity.Verifier
+	var apiReady func() bool
+	if o.API.Enabled {
+		if apiVerifier, apiReady, err = newVerifierFrom(ctx, log, o.API.Auth); err != nil {
+			return err
+		}
+	}
+
 	// serve never migrates. Run "cost-collector migrate up" before it.
 	// The report writer and the price jobs share one ClickHouse setting set.
 	var w store.Writer = store.Nop{}
@@ -385,6 +407,11 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", readyHandler(ready))
+	// The API key source is not part of /readyz: an outage of its key server must not stop the agent traffic.
+	if apiVerifier != nil {
+		mux.Handle("/api/", api.NewHandler(api.HandlerConfig{Verifier: apiVerifier, Ready: apiReady}))
+		log.Info("public API enabled", "basePath", "/api/v1")
+	}
 
 	srv := &http.Server{
 		Addr:              o.ListenAddress,

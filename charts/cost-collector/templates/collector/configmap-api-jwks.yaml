@@ -1,0 +1,11 @@
+{{- if and .Values.collector.enabled .Values.collector.api.enabled .Values.collector.api.auth.jwks.value }}
+# Public JWK set that verifies the API tokens. It holds public keys only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cost-collector.collector.apiJwksConfigMapName" . }}
+  labels:
+    {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
+data:
+  {{ .Values.collector.api.auth.jwks.key }}: {{ .Values.collector.api.auth.jwks.value | quote }}
+{{- end }}

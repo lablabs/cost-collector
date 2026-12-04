@@ -168,6 +168,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- fail (printf "collector.nats.streamReplicas=%d is larger than collector.replicaCount=%d." $replicas (int .Values.collector.replicaCount)) }}
 {{- end }}
 {{- end }}
+{{- if and .Values.collector.enabled .Values.collector.api.enabled }}
+{{- include "cost-collector.collector.validateApi" . }}
+{{- end }}
 {{- if and .Values.collector.enabled .Values.collector.pricing.enabled }}
 {{- if not .Values.collector.pricing.regions }}
 {{- fail "collector.pricing.enabled=true needs collector.pricing.regions." }}
@@ -195,111 +198,118 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- end }}
 
 {{/*
-Checks of the collector.auth values in remote-grpc and remote-nats. It prints nothing.
-Exactly one JWK set source must be set.
+Shared helpers of the two JWT verifiers: the agent tokens (collector.auth, flags --auth-*)
+and the API tokens (collector.api.auth, flags --api-auth-*). Call them with
+(dict "ctx" . "auth" <values> "path" "collector.auth" "flagPrefix" "auth" "name" "jwks" "defaultRole" "cost-agent" "need" <text>).
+"name" gives the volume names, the mount dirs, the ConfigMap name suffix and the checksum annotation.
+"need" starts the error message when no JWK set source is set.
 */}}
-{{- define "cost-collector.collector.validateAuth" -}}
-{{- $jwks := .Values.collector.auth.jwks }}
+
+{{/* Checks of one auth values block. It prints nothing. Exactly one JWK set source must be set. */}}
+{{- define "cost-collector.collector.jwtValidate" -}}
+{{- $jwks := .auth.jwks }}
+{{- $p := .path }}
 {{- $sources := 0 }}
 {{- range $s := list $jwks.value $jwks.existingSecret $jwks.existingConfigMap $jwks.url }}
 {{- if $s }}{{ $sources = add1 $sources }}{{ end }}
 {{- end }}
 {{- if eq $sources 0 }}
-{{- fail (printf "mode %s with collector.enabled=true needs a public JWK set: set collector.auth.jwks.value, collector.auth.jwks.existingSecret, collector.auth.jwks.existingConfigMap or collector.auth.jwks.url (create a development key set with `cost-collector jwks generate`)." .Values.mode) }}
+{{- fail (printf "%s needs a public JWK set: set %s.jwks.value, %s.jwks.existingSecret, %s.jwks.existingConfigMap or %s.jwks.url (create a development key set with `cost-collector jwks generate`)." .need $p $p $p $p) }}
 {{- end }}
 {{- if gt $sources 1 }}
-{{- fail "set only one of collector.auth.jwks.value, collector.auth.jwks.existingSecret, collector.auth.jwks.existingConfigMap and collector.auth.jwks.url." }}
+{{- fail (printf "set only one of %s.jwks.value, %s.jwks.existingSecret, %s.jwks.existingConfigMap and %s.jwks.url." $p $p $p $p) }}
 {{- end }}
 {{- if and $jwks.url (not (hasPrefix "https://" $jwks.url)) }}
-{{- fail "collector.auth.jwks.url must use https://." }}
+{{- fail (printf "%s.jwks.url must use https://." $p) }}
 {{- end }}
 {{- if and $jwks.caSecret (not $jwks.url) }}
-{{- fail "collector.auth.jwks.caSecret needs collector.auth.jwks.url." }}
+{{- fail (printf "%s.jwks.caSecret needs %s.jwks.url." $p $p) }}
 {{- end }}
 {{- end }}
 
-{{/* Name of the ConfigMap that the chart creates from collector.auth.jwks.value. */}}
-{{- define "cost-collector.collector.jwksConfigMapName" -}}
-{{- printf "%s-jwks" (include "cost-collector.collector.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{/* Name of the ConfigMap that the chart creates from <auth>.jwks.value. Call it with (dict "ctx" . "name" "jwks"). */}}
+{{- define "cost-collector.collector.jwtConfigMapName" -}}
+{{- printf "%s-%s" (include "cost-collector.collector.fullname" .ctx) .name | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{/* Directory with the public JWK set file. */}}
-{{- define "cost-collector.collector.jwksDir" -}}
-/var/run/cost-collector/jwks
+{{/* Directory with the public JWK set file. Call it with (dict "name" "jwks"). */}}
+{{- define "cost-collector.collector.jwtDir" -}}
+/var/run/cost-collector/{{ .name }}
 {{- end }}
 
-{{/* Directory with the CA bundle for collector.auth.jwks.url. */}}
-{{- define "cost-collector.collector.jwksCADir" -}}
-/var/run/cost-collector/jwks-ca
+{{/* Directory with the CA bundle for <auth>.jwks.url. Call it with (dict "name" "jwks"). */}}
+{{- define "cost-collector.collector.jwtCADir" -}}
+/var/run/cost-collector/{{ .name }}-ca
 {{- end }}
 
 {{/*
-The collector --auth-* arguments in remote-grpc and remote-nats. The source flag is always set.
+The --<flagPrefix>-* arguments of one verifier. The source flag is always set.
 The other flags are set only when the value differs from the flag default.
 */}}
-{{- define "cost-collector.collector.authArgs" -}}
-{{- $a := .Values.collector.auth -}}
+{{- define "cost-collector.collector.jwtArgs" -}}
+{{- $a := .auth -}}
+{{- $f := .flagPrefix -}}
 {{- if $a.jwks.url }}
-- "--auth-jwks-url={{ $a.jwks.url }}"
+- "--{{ $f }}-jwks-url={{ $a.jwks.url }}"
 {{- if $a.jwks.caSecret }}
-- "--auth-jwks-ca-file={{ include "cost-collector.collector.jwksCADir" . }}/{{ $a.jwks.caKey }}"
+- "--{{ $f }}-jwks-ca-file={{ include "cost-collector.collector.jwtCADir" . }}/{{ $a.jwks.caKey }}"
 {{- end }}
 {{- else }}
-- "--auth-jwks-file={{ include "cost-collector.collector.jwksDir" . }}/{{ $a.jwks.key }}"
+- "--{{ $f }}-jwks-file={{ include "cost-collector.collector.jwtDir" . }}/{{ $a.jwks.key }}"
 {{- end }}
 {{- if ne (toString $a.jwks.refreshInterval) "15m" }}
-- "--auth-jwks-refresh-interval={{ $a.jwks.refreshInterval }}"
+- "--{{ $f }}-jwks-refresh-interval={{ $a.jwks.refreshInterval }}"
 {{- end }}
 {{- if ne (toString $a.jwks.minRefreshInterval) "1m" }}
-- "--auth-jwks-min-refresh-interval={{ $a.jwks.minRefreshInterval }}"
+- "--{{ $f }}-jwks-min-refresh-interval={{ $a.jwks.minRefreshInterval }}"
 {{- end }}
 {{- with $a.issuer }}
-- {{ printf "--auth-issuer=%s" . | quote }}
+- {{ printf "--%s-issuer=%s" $f . | quote }}
 {{- end }}
 {{- with $a.audience }}
-- {{ printf "--auth-audience=%s" . | quote }}
+- {{ printf "--%s-audience=%s" $f . | quote }}
 {{- end }}
 {{- if ne $a.tenantClaim "tenant_id" }}
-- "--auth-tenant-claim={{ $a.tenantClaim }}"
+- "--{{ $f }}-tenant-claim={{ $a.tenantClaim }}"
 {{- end }}
 {{- if ne $a.roleClaim "role" }}
-- "--auth-role-claim={{ $a.roleClaim }}"
+- "--{{ $f }}-role-claim={{ $a.roleClaim }}"
 {{- end }}
-{{- if ne $a.requiredRole "cost-agent" }}
-- "--auth-required-role={{ $a.requiredRole }}"
+{{- if ne $a.requiredRole .defaultRole }}
+- "--{{ $f }}-required-role={{ $a.requiredRole }}"
 {{- end }}
 {{- $algs := join "," $a.algorithms }}
 {{- if ne $algs "ES256,EdDSA,RS256" }}
-- "--auth-algorithms={{ $algs }}"
+- "--{{ $f }}-algorithms={{ $algs }}"
 {{- end }}
 {{- if ne (toString $a.clockSkew) "1m" }}
-- "--auth-clock-skew={{ $a.clockSkew }}"
+- "--{{ $f }}-clock-skew={{ $a.clockSkew }}"
 {{- end }}
 {{- end }}
 
-{{/* The collector volume mounts of the JWK set file and the CA bundle (remote-grpc and remote-nats). */}}
-{{- define "cost-collector.collector.authVolumeMounts" -}}
-{{- $jwks := .Values.collector.auth.jwks -}}
+{{/* The volume mounts of the JWK set file and the CA bundle of one verifier. */}}
+{{- define "cost-collector.collector.jwtVolumeMounts" -}}
+{{- $jwks := .auth.jwks -}}
 {{- if $jwks.url }}
 {{- if $jwks.caSecret }}
-- name: jwks-ca
-  mountPath: {{ include "cost-collector.collector.jwksCADir" . }}
+- name: {{ .name }}-ca
+  mountPath: {{ include "cost-collector.collector.jwtCADir" . }}
   readOnly: true
 {{- end }}
 {{- else }}
 # The whole directory is mounted (no subPath), so the kubelet can update the file.
-- name: jwks
-  mountPath: {{ include "cost-collector.collector.jwksDir" . }}
+- name: {{ .name }}
+  mountPath: {{ include "cost-collector.collector.jwtDir" . }}
   readOnly: true
 {{- end }}
 {{- end }}
 
-{{/* The collector volumes of the JWK set file and the CA bundle (remote-grpc and remote-nats). */}}
-{{- define "cost-collector.collector.authVolumes" -}}
-{{- $jwks := .Values.collector.auth.jwks -}}
+{{/* The volumes of the JWK set file and the CA bundle of one verifier. */}}
+{{- define "cost-collector.collector.jwtVolumes" -}}
+{{- $jwks := .auth.jwks -}}
 {{- if $jwks.url }}
 {{- if $jwks.caSecret }}
-- name: jwks-ca
+- name: {{ .name }}-ca
   secret:
     secretName: {{ $jwks.caSecret }}
     items:
@@ -307,25 +317,122 @@ The other flags are set only when the value differs from the flag default.
         path: {{ $jwks.caKey }}
 {{- end }}
 {{- else if $jwks.existingSecret }}
-- name: jwks
+- name: {{ .name }}
   secret:
     secretName: {{ $jwks.existingSecret }}
     items:
       - key: {{ $jwks.key }}
         path: {{ $jwks.key }}
 {{- else }}
-- name: jwks
+- name: {{ .name }}
   configMap:
-    name: {{ default (include "cost-collector.collector.jwksConfigMapName" .) $jwks.existingConfigMap }}
+    name: {{ default (include "cost-collector.collector.jwtConfigMapName" .) $jwks.existingConfigMap }}
     items:
       - key: {{ $jwks.key }}
         path: {{ $jwks.key }}
 {{- end }}
 {{- end }}
 
+{{/* Pod annotation that restarts the collector pods when <auth>.jwks.value changes. */}}
+{{- define "cost-collector.collector.jwtPodAnnotation" -}}
+checksum/{{ .name }}: {{ .auth.jwks.value | sha256sum }}
+{{- end }}
+
+{{/* Parameters of the agent token verifier (collector.auth) for the jwt* helpers. It returns YAML; ctx is not in it. */}}
+{{- define "cost-collector.collector.authParams" -}}
+{{- $p := dict "auth" .Values.collector.auth "path" "collector.auth" "flagPrefix" "auth" "name" "jwks" "defaultRole" "cost-agent" "need" (printf "mode %s with collector.enabled=true" .Values.mode) }}
+{{- toYaml $p }}
+{{- end }}
+
+{{/* Parameters of the API token verifier (collector.api.auth) for the jwt* helpers. It returns YAML; ctx is not in it. */}}
+{{- define "cost-collector.collector.apiParams" -}}
+{{- $p := dict "auth" .Values.collector.api.auth "path" "collector.api.auth" "flagPrefix" "api-auth" "name" "api-jwks" "defaultRole" "cost-reader" "need" "collector.api.enabled=true" }}
+{{- toYaml $p }}
+{{- end }}
+
+{{/*
+Runs one jwt* helper for the agent verifier or the API verifier.
+Call it with (dict "ctx" . "verifier" "auth"|"api" "helper" "jwtArgs").
+*/}}
+{{- define "cost-collector.collector.jwt" -}}
+{{- $p := include (printf "cost-collector.collector.%sParams" .verifier) .ctx | fromYaml }}
+{{- $_ := set $p "ctx" .ctx }}
+{{- include (printf "cost-collector.collector.%s" .helper) $p }}
+{{- end }}
+
+{{/*
+Checks of the collector.api values in all modes. It prints nothing.
+The API role must differ from the agent role when both verifiers run, so agent tokens cannot read the API.
+*/}}
+{{- define "cost-collector.collector.validateApi" -}}
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtValidate") }}
+{{- if and (ne .Values.mode "local-grpc") (eq .Values.collector.api.auth.requiredRole .Values.collector.auth.requiredRole) }}
+{{- fail "collector.api.auth.requiredRole must differ from collector.auth.requiredRole: an agent token must not read the API." }}
+{{- end }}
+{{- end }}
+
+{{/* Checks of the collector.auth values in remote-grpc and remote-nats. It prints nothing. */}}
+{{- define "cost-collector.collector.validateAuth" -}}
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "auth" "helper" "jwtValidate") }}
+{{- end }}
+
+{{/* The collector --auth-* arguments in remote-grpc and remote-nats. */}}
+{{- define "cost-collector.collector.authArgs" -}}
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "auth" "helper" "jwtArgs") }}
+{{- end }}
+
+{{/* The collector volume mounts of the agent JWK set (remote-grpc and remote-nats). */}}
+{{- define "cost-collector.collector.authVolumeMounts" -}}
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "auth" "helper" "jwtVolumeMounts") }}
+{{- end }}
+
+{{/* The collector volumes of the agent JWK set (remote-grpc and remote-nats). */}}
+{{- define "cost-collector.collector.authVolumes" -}}
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "auth" "helper" "jwtVolumes") }}
+{{- end }}
+
 {{/* Pod annotation that restarts the collector pods when collector.auth.jwks.value changes. */}}
 {{- define "cost-collector.collector.authPodAnnotations" -}}
-checksum/jwks: {{ .Values.collector.auth.jwks.value | sha256sum }}
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "auth" "helper" "jwtPodAnnotation") }}
+{{- end }}
+
+{{/* The collector --api-enabled and --api-auth-* arguments (all modes). Empty when collector.api.enabled is false. */}}
+{{- define "cost-collector.collector.apiArgs" -}}
+{{- if .Values.collector.api.enabled }}
+- "--api-enabled=true"
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtArgs") }}
+{{- end }}
+{{- end }}
+
+{{/* The collector volume mounts of the API JWK set. Empty when collector.api.enabled is false. */}}
+{{- define "cost-collector.collector.apiVolumeMounts" -}}
+{{- if .Values.collector.api.enabled }}
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtVolumeMounts") }}
+{{- end }}
+{{- end }}
+
+{{/* The collector volumes of the API JWK set. Empty when collector.api.enabled is false. */}}
+{{- define "cost-collector.collector.apiVolumes" -}}
+{{- if .Values.collector.api.enabled }}
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtVolumes") }}
+{{- end }}
+{{- end }}
+
+{{/* Pod annotation that restarts the collector pods when collector.api.auth.jwks.value changes. Empty when the API is off. */}}
+{{- define "cost-collector.collector.apiPodAnnotations" -}}
+{{- if .Values.collector.api.enabled }}
+{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtPodAnnotation") }}
+{{- end }}
+{{- end }}
+
+{{/* Name of the ConfigMap that the chart creates from collector.auth.jwks.value. */}}
+{{- define "cost-collector.collector.jwksConfigMapName" -}}
+{{- include "cost-collector.collector.jwtConfigMapName" (dict "ctx" . "name" "jwks") }}
+{{- end }}
+
+{{/* Name of the ConfigMap that the chart creates from collector.api.auth.jwks.value. */}}
+{{- define "cost-collector.collector.apiJwksConfigMapName" -}}
+{{- include "cost-collector.collector.jwtConfigMapName" (dict "ctx" . "name" "api-jwks") }}
 {{- end }}
 
 {{/* "true" when the collector needs the NATS issuer seed: in remote-nats, or in remote-grpc with more than one pod (route password). */}}
@@ -543,6 +650,9 @@ checksum/jwks: {{ .Values.collector.auth.jwks.value | sha256sum }}
     {{- if ne $mode "local-grpc" }}
     {{- include "cost-collector.collector.authArgs" . | trim | nindent 4 }}
     {{- end }}
+    {{- with include "cost-collector.collector.apiArgs" . | trim }}
+    {{- . | nindent 4 }}
+    {{- end }}
     {{- if .Values.collector.clickhouse.url }}
     {{- include "cost-collector.collector.clickhouseArgs" (dict "ctx" . "path" (include "cost-collector.collector.clickhouseDir" .) "username" .Values.collector.clickhouse.username "secret" (include "cost-collector.collector.clickhouseSecret" .)) | nindent 4 }}
     {{- end }}
@@ -643,6 +753,9 @@ checksum/jwks: {{ .Values.collector.auth.jwks.value | sha256sum }}
     {{- with include "cost-collector.collector.authVolumeMounts" . | trim }}
     {{- . | nindent 4 }}
     {{- end }}
+    {{- end }}
+    {{- with include "cost-collector.collector.apiVolumeMounts" . | trim }}
+    {{- . | nindent 4 }}
     {{- end }}
     {{- if $chSecret }}
     - name: clickhouse

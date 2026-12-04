@@ -11,6 +11,7 @@ This folder defines what `cost-agent` sends to `cost-collector`, and how it send
 | [cost-agent-data.md](cost-agent-data.md) | The data model v1: which kinds and which fields the agent sends, and why. Each step is explained. | Draft, decided |
 | [grpc.md](grpc.md) | The gRPC ingest API: listeners, metadata, identity, `grpcurl` examples, exposure | Decided |
 | [auth.md](auth.md) | Agent token authentication: JWT format, JWK set sources, key rotation, the development CLI | Implemented |
+| [public-api.md](public-api.md) | The public HTTP API: token rules, tenant path rule, error format, Swagger UI, how to add an endpoint | Base implemented |
 | [nats.md](nats.md) | The NATS transport: subject, stream, consumer, accounts, callout, cluster sizing, exposure | Decided |
 | [api.md](api.md) | The generated reference of the protobuf messages | Generated |
 | [v1-message-format.md](v1-message-format.md) | Protocol v1: windowed report, unary gRPC `Report`, NATS message ID, agent and collector behaviour | Implemented |

@@ -309,6 +309,49 @@ collector:
     # Tolerance for exp, nbf and iat.
     clockSkew: 1m
 
+  # Public API under /api/ on the HTTP port (all modes, also local-grpc).
+  # The API always checks the token of each request. It has no mode without auth.
+  api:
+    # Mount the public API under /api/. Needs exactly one source in auth.jwks.
+    enabled: false
+    # Verification of the API tokens. Set exactly one source: jwks.value,
+    # jwks.existingSecret, jwks.existingConfigMap or jwks.url.
+    auth:
+      jwks:
+        # Public JWK set (JSON) inline, for example with --set-file collector.api.auth.jwks.value=public.jwks.json.
+        # The chart creates the ConfigMap <collector fullname>-api-jwks from it. Never put a private key here.
+        value: ""
+        # Name of an existing Secret with the public JWK set.
+        existingSecret: ""
+        # Name of an existing ConfigMap with the public JWK set.
+        existingConfigMap: ""
+        # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/api-jwks/<key>.
+        key: jwks.json
+        # HTTPS URL of the public JWK set, for example the JWKS endpoint of the platform.
+        url: ""
+        # Secret with a PEM CA bundle that verifies the url certificate. Empty means the system CAs.
+        caSecret: ""
+        # Key of the CA bundle in caSecret.
+        caKey: ca.crt
+        # Time between two loads of the JWK set. The minimum is 1m.
+        refreshInterval: 15m
+        # Shortest time between two loads that an unknown kid causes.
+        minRefreshInterval: 1m
+      # Required iss claim. Empty means no check.
+      issuer: ""
+      # Required aud value. Empty means no check.
+      audience: ""
+      # Name of the claim with the tenant IDs. Its value is a string or an array of strings.
+      tenantClaim: tenant_id
+      # Name of the claim with the role.
+      roleClaim: role
+      # Role that the token must have. It must differ from collector.auth.requiredRole.
+      requiredRole: cost-reader
+      # Allowed alg values: ES256, EdDSA and RS256.
+      algorithms: [ES256, EdDSA, RS256]
+      # Tolerance for exp, nbf and iat.
+      clockSkew: 1m
+
   # EC2 price jobs (all modes). They load spot and on-demand prices into ClickHouse.
   # The spot job uses the AWS identity of the pod: put the IRSA role annotation
   # (eks.amazonaws.com/role-arn) in agent.serviceAccount.annotations in local-grpc,
