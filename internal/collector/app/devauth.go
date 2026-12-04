@@ -125,7 +125,7 @@ func (o *JWKSGenerateOptions) run() error {
 type TokenSignOptions struct {
 	JWKS        string
 	Kid         string
-	TenantID    string
+	TenantIDs   []string
 	Role        string
 	TTL         time.Duration
 	Issuer      string
@@ -140,7 +140,7 @@ type TokenSignOptions struct {
 func (o *TokenSignOptions) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.JWKS, "jwks", o.JWKS, "Path of the private JWK set file (required).")
 	fs.StringVar(&o.Kid, "kid", o.Kid, "Key ID to sign with. Default: the first key of the set.")
-	fs.StringVar(&o.TenantID, "tenant-id", o.TenantID, "Tenant ID to put in the token (required).")
+	fs.StringArrayVar(&o.TenantIDs, "tenant-id", o.TenantIDs, "Tenant ID to put in the token (required). Repeat the flag for a token with many tenants.")
 	fs.StringVar(&o.Role, "role", o.Role, "Value of the role claim.")
 	fs.DurationVar(&o.TTL, "ttl", o.TTL, "Token lifetime. It must be more than 0.")
 	fs.StringVar(&o.Issuer, "issuer", o.Issuer, "iss claim. Empty means no claim.")
@@ -157,10 +157,13 @@ func (o *TokenSignOptions) Validate() error {
 	if o.JWKS == "" {
 		errs = append(errs, errors.New("--jwks is required"))
 	}
-	if o.TenantID == "" {
+	if len(o.TenantIDs) == 0 {
 		errs = append(errs, errors.New("--tenant-id is required"))
-	} else if err := identity.ValidSubjectToken("tenant_id", o.TenantID); err != nil {
-		errs = append(errs, fmt.Errorf("invalid --tenant-id: %w", err))
+	}
+	for _, id := range o.TenantIDs {
+		if err := identity.ValidSubjectToken("tenant_id", id); err != nil {
+			errs = append(errs, fmt.Errorf("invalid --tenant-id: %w", err))
+		}
 	}
 	if o.TTL <= 0 {
 		errs = append(errs, errors.New("--ttl must be more than 0"))
@@ -235,7 +238,11 @@ func (o *TokenSignOptions) run() (string, error) {
 	claims["iat"] = now.Unix()
 	claims["exp"] = now.Add(o.TTL).Unix()
 	claims["jti"] = jti
-	claims[o.TenantClaim] = o.TenantID
+	if len(o.TenantIDs) == 1 {
+		claims[o.TenantClaim] = o.TenantIDs[0]
+	} else {
+		claims[o.TenantClaim] = o.TenantIDs
+	}
 	claims[o.RoleClaim] = o.Role
 	for name, v := range map[string]string{"iss": o.Issuer, "aud": o.Audience, "sub": o.Subject} {
 		if v != "" {
