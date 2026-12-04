@@ -56,7 +56,7 @@ The `Authorization` header has priority.
 
 No WebSocket endpoint exists yet. A future endpoint must follow these rules:
 
-- Echo only the subprotocol that is not a token (for example `cost.v1`). Never echo the `bearer.` value.
+- Echo only a subprotocol that is not a token (for example `cost.v1`). Never echo the `bearer.` value.
 - Close the connection at `Principal.ExpiresAt`. A socket must not live longer than its token.
 - Use `PrincipalFrom` and `RequireTenant` as for any other endpoint.
 
@@ -76,10 +76,15 @@ Each error answer has the content type `application/json` and this body:
 | `404` | `not found` | The path is not an API route. |
 | `503` | `auth keys not loaded` | The API has no JWK set yet. |
 
-The API source of the JWK set can fail at start. The collector then still starts.
+A request without a token gets `401`, also when no keys are loaded. The `503` check runs after the check for a token.
+The answer for `invalid token` also has the header `WWW-Authenticate: Bearer error="invalid_token"`.
+
+A URL source (`--api-auth-jwks-url`) can fail at start. The collector then still starts.
 The API answers `503` until the first load works.
-This failure does not change `/readyz`. The same pod serves the ingest API, so the pod must stay in the gRPC and NATS Services.
-The collector logs `JWK set load failed`.
+The collector logs `first load of the JWK set failed; the API answers 503 until a load works`.
+A later failed reload logs `JWK set load failed, the last good set stays in use`. The API keeps the last good set.
+A file source (`--api-auth-jwks-file`) must load at start. If the first read fails, the collector does not start.
+A key source failure does not change `/readyz`. The same pod serves the ingest API, so the pod must stay in the gRPC and NATS Services.
 
 ## Swagger UI
 
@@ -122,7 +127,13 @@ curl -H "Authorization: Bearer $(cat api-token)" \
   http://127.0.0.1:8080/api/v1/whoami
 ```
 
-The answer has the subject, the tenants (`a` and `b`) and the expiry time of the token.
+The answer has this shape:
+
+```json
+{"subject":"...","tenants":["a","b"],"expires_at":"2026-12-04T12:00:00Z"}
+```
+
+`subject` is the `sub` claim, `tenants` has the tenants of the token and `expires_at` is the `exp` time.
 The default `--listen-address` port is the one in the [README](../../README.md#cost-collector). Change the URL when you use another port.
 
 ## Testing in a cluster
