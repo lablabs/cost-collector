@@ -241,6 +241,23 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.auth.requiredRole` | `cost-agent` | Role that the token must have (`--auth-required-role`). |
 | `collector.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-algorithms`). |
 | `collector.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-clock-skew`). |
+| `collector.api.enabled` | `false` | Mount the public API under `/api/` on the HTTP port (`--api-enabled`), in all modes. Needs exactly one `collector.api.auth.jwks.*` source. |
+| `collector.api.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the API tokens. The chart creates the ConfigMap `<fullname>-collector-api-jwks` from it and sets `--api-auth-jwks-file`. The `checksum/api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
+| `collector.api.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the API tokens. |
+| `collector.api.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the API tokens. |
+| `collector.api.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/api-jwks/<key>`. |
+| `collector.api.auth.jwks.url` | `""` | HTTPS URL of the public JWK set for the API tokens (`--api-auth-jwks-url`). |
+| `collector.api.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.api.auth.jwks.url` (`--api-auth-jwks-ca-file`). Needs `collector.api.auth.jwks.url`. Empty means the system CAs. |
+| `collector.api.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.api.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/api-jwks-ca/<caKey>`. |
+| `collector.api.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--api-auth-jwks-refresh-interval`). The minimum is `1m`. |
+| `collector.api.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--api-auth-jwks-min-refresh-interval`). |
+| `collector.api.auth.issuer` | `""` | Required `iss` claim (`--api-auth-issuer`). Empty means no check. |
+| `collector.api.auth.audience` | `""` | Required `aud` value (`--api-auth-audience`). Empty means no check. |
+| `collector.api.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant IDs (`--api-auth-tenant-claim`). String or array of strings. |
+| `collector.api.auth.roleClaim` | `role` | Name of the claim with the role (`--api-auth-role-claim`). |
+| `collector.api.auth.requiredRole` | `cost-reader` | Role that the API token must have (`--api-auth-required-role`). In `remote-grpc` and `remote-nats` it must differ from `collector.auth.requiredRole`. |
+| `collector.api.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--api-auth-algorithms`). |
+| `collector.api.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--api-auth-clock-skew`). |
 | `collector.pricing.enabled` | `false` | Turn on the EC2 price jobs (all modes). Needs `collector.pricing.regions` and `collector.clickhouse.url`. See [EC2 price jobs](#ec2-price-jobs). |
 | `collector.pricing.regions` | `[]` | AWS regions to load prices for, for example `[eu-west-1]`. |
 | `collector.pricing.spot.schedule` | `0 5 * * * *` | Cron schedule of the spot price job: 6 fields with seconds first. |
@@ -360,6 +377,19 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-required-role` | `serve` | `cost-agent` | Role that the token must have. |
 | `--auth-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
 | `--auth-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
+| `--api-enabled` | `serve` | `false` | Mount the public API under `/api/` on the `--listen-address` port. It needs exactly one of `--api-auth-jwks-file` and `--api-auth-jwks-url`. The API has no mode without auth. |
+| `--api-auth-jwks-file` | `serve` | empty | Path of the public JWK set file for the API tokens. Allowed only with `--api-enabled`. |
+| `--api-auth-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the API tokens. Allowed only with `--api-enabled`. |
+| `--api-auth-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--api-auth-jwks-url`. Needs `--api-auth-jwks-url`. |
+| `--api-auth-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the API JWK set. The minimum is `1m`. |
+| `--api-auth-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
+| `--api-auth-issuer` | `serve` | empty | Required `iss` claim of the API tokens. Empty means no check. |
+| `--api-auth-audience` | `serve` | empty | Required `aud` value of the API tokens. Empty means no check. |
+| `--api-auth-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant IDs. Its value is a string or an array of strings. |
+| `--api-auth-role-claim` | `serve` | `role` | Name of the claim with the role. |
+| `--api-auth-required-role` | `serve` | `cost-reader` | Role that the API token must have. It must differ from `--auth-required-role` when the agent verifier is in use. |
+| `--api-auth-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
+| `--api-auth-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
 | `--alg` | `jwks generate` | `ES256` | Key algorithm: `ES256`, `EdDSA` or `RS256`. |
 | `--kid` | `jwks generate` | random 16 hex characters | Key ID of the new key. |
 | `--private-out` | `jwks generate` | | Path of the private JWK set file, mode `0600`. Required. |
@@ -367,7 +397,7 @@ Env prefix: `COST_COLLECTOR_`.
 | `--append` | `jwks generate` | `false` | Add the key to the existing files instead of replacing them. |
 | `--jwks` | `token sign` | | Path of the private JWK set file. Required. |
 | `--kid` | `token sign` | first key | Key ID to sign with. |
-| `--tenant-id` | `token sign` | | Tenant ID in the token. Required. |
+| `--tenant-id` | `token sign` | | Tenant ID in the token. Required. Repeat the flag for many tenants: one value writes a string claim, two or more values write an array claim. |
 | `--role` | `token sign` | `cost-agent` | Value of the role claim. |
 | `--ttl` | `token sign` | `8760h` | Token lifetime. It must be more than `0`. |
 | `--issuer`, `--audience`, `--subject` | `token sign` | empty | `iss`, `aud` and `sub` claims. Empty means no claim. |

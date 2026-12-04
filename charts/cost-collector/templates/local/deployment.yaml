@@ -15,9 +15,17 @@ spec:
       {{- include "cost-collector.selectorLabels" (dict "ctx" . "component" "local") | nindent 6 }}
   template:
     metadata:
-      {{- with (merge (dict) .Values.collector.podAnnotations .Values.agent.podAnnotations) }}
+      {{- $podAnnotations := merge (dict) .Values.collector.podAnnotations .Values.agent.podAnnotations }}
+      {{- $apiAnnotation := include "cost-collector.collector.apiPodAnnotations" . }}
+      {{- if or $podAnnotations $apiAnnotation }}
       annotations:
+        {{- with $apiAnnotation }}
+        # Restart the pod when the inline API JWK set changes.
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with $podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       labels:
         {{- include "cost-collector.labels" (dict "ctx" . "component" "local") | nindent 8 }}
@@ -58,6 +66,9 @@ spec:
         # Writable JetStream store of the embedded NATS server. A pod restart removes it.
         - name: nats-store
           emptyDir: {}
+        {{- with (include "cost-collector.collector.apiVolumes" .) }}
+        {{- trim . | nindent 8 }}
+        {{- end }}
         {{- with (include "cost-collector.collector.clickhouseVolumes" .) }}
         {{- trim . | nindent 8 }}
         {{- end }}
