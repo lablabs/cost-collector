@@ -390,6 +390,24 @@ collector:
       existingSecret: ""
       # Plain user name of the DDL user. When set, the init container gets --clickhouse-username.
       username: ""
+    # Load the users from AWS Secrets Manager with External Secrets (external-secrets.io/v1).
+    # The chart creates a ServiceAccount, a SecretStore and one ExternalSecret for each user.
+    # Each AWS secret is JSON with username and password. The target Secret is existingSecret
+    # (migrate.existingSecret), else <collector fullname>-clickhouse (-clickhouse-migrate).
+    externalSecret:
+      enabled: false
+      # AWS region of the secrets.
+      region: ""
+      # Secrets Manager secret (name or ARN) of the serve user (INSERT, SELECT).
+      secret: ""
+      # Secrets Manager secret of the DDL user of the init container migrate. Empty: migrate uses the serve user.
+      migrateSecret: ""
+      refreshInterval: 1h
+      serviceAccount:
+        # ServiceAccount of the SecretStore. Empty: <collector ServiceAccount>-esm.
+        name: ""
+        # Put the IRSA role (eks.amazonaws.com/role-arn) here. It must be able to read both secrets.
+        annotations: {}
   # Extra probe settings (timing only). The chart sets httpGet itself.
   livenessProbe:
     periodSeconds: 10

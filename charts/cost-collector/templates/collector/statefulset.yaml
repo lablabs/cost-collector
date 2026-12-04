@@ -11,6 +11,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: {{ include "cost-collector.collector.fullname" . }}
+  namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
 spec:

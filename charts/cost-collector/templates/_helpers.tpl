@@ -179,6 +179,18 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- fail "collector.clickhouse.url must not contain user info: use collector.clickhouse.existingSecret or collector.clickhouse.username." }}
 {{- end }}
 {{- end }}
+{{- $es := .Values.collector.clickhouse.externalSecret }}
+{{- if and .Values.collector.enabled $es.enabled }}
+{{- if not .Values.collector.clickhouse.url }}
+{{- fail "collector.clickhouse.externalSecret needs collector.clickhouse.url." }}
+{{- end }}
+{{- if not $es.secret }}
+{{- fail "collector.clickhouse.externalSecret.secret must name the AWS Secrets Manager secret of the serve user." }}
+{{- end }}
+{{- if not $es.region }}
+{{- fail "collector.clickhouse.externalSecret.region must name the AWS region of the secrets." }}
+{{- end }}
+{{- end }}
 {{- $mode -}}
 {{- end }}
 
@@ -532,7 +544,7 @@ checksum/jwks: {{ .Values.collector.auth.jwks.value | sha256sum }}
     {{- include "cost-collector.collector.authArgs" . | trim | nindent 4 }}
     {{- end }}
     {{- if .Values.collector.clickhouse.url }}
-    {{- include "cost-collector.collector.clickhouseArgs" (dict "ctx" . "path" (include "cost-collector.collector.clickhouseDir" .) "username" .Values.collector.clickhouse.username "secret" .Values.collector.clickhouse.existingSecret) | nindent 4 }}
+    {{- include "cost-collector.collector.clickhouseArgs" (dict "ctx" . "path" (include "cost-collector.collector.clickhouseDir" .) "username" .Values.collector.clickhouse.username "secret" (include "cost-collector.collector.clickhouseSecret" .)) | nindent 4 }}
     {{- end }}
     {{- with .Values.collector.pricing }}
     {{- if .enabled }}
@@ -611,7 +623,7 @@ checksum/jwks: {{ .Values.collector.auth.jwks.value | sha256sum }}
     {{- with .Values.collector.readinessProbe }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
-  {{- $chSecret := and .Values.collector.clickhouse.url .Values.collector.clickhouse.existingSecret }}
+  {{- $chSecret := and .Values.collector.clickhouse.url (include "cost-collector.collector.clickhouseSecret" .) }}
   volumeMounts:
     {{- if eq $mode "local-grpc" }}
     - name: socket
@@ -657,9 +669,38 @@ checksum/jwks: {{ .Values.collector.auth.jwks.value | sha256sum }}
 /etc/cost-collector/clickhouse-migrate
 {{- end }}
 
-{{/* Secret of the ClickHouse DDL user: migrate.existingSecret, else existingSecret. */}}
+{{/*
+Secret of the ClickHouse serve user: existingSecret. With externalSecret and no existingSecret,
+the ExternalSecret target <collector fullname>-clickhouse.
+*/}}
+{{- define "cost-collector.collector.clickhouseSecret" -}}
+{{- $ch := .Values.collector.clickhouse -}}
+{{- if $ch.existingSecret -}}
+{{- $ch.existingSecret -}}
+{{- else if $ch.externalSecret.enabled -}}
+{{- printf "%s-clickhouse" (include "cost-collector.collector.fullname" .) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Secret of the ClickHouse DDL user: migrate.existingSecret. With externalSecret.migrateSecret and no
+migrate.existingSecret, the ExternalSecret target <collector fullname>-clickhouse-migrate.
+Else the Secret of the serve user.
+*/}}
 {{- define "cost-collector.collector.clickhouseMigrateSecret" -}}
-{{- default .Values.collector.clickhouse.existingSecret .Values.collector.clickhouse.migrate.existingSecret }}
+{{- $ch := .Values.collector.clickhouse -}}
+{{- if $ch.migrate.existingSecret -}}
+{{- $ch.migrate.existingSecret -}}
+{{- else if and $ch.externalSecret.enabled $ch.externalSecret.migrateSecret -}}
+{{- printf "%s-clickhouse-migrate" (include "cost-collector.collector.fullname" .) -}}
+{{- else -}}
+{{- include "cost-collector.collector.clickhouseSecret" . -}}
+{{- end -}}
+{{- end }}
+
+{{/* ServiceAccount of the External Secrets SecretStore: externalSecret.serviceAccount.name, else <collector ServiceAccount>-esm. */}}
+{{- define "cost-collector.collector.esmServiceAccountName" -}}
+{{- default (printf "%s-esm" (include "cost-collector.collector.serviceAccountName" .)) .Values.collector.clickhouse.externalSecret.serviceAccount.name }}
 {{- end }}
 
 {{/* True (non-empty) when the pod gets the init container migrate. */}}
@@ -692,10 +733,11 @@ Secret volumes for ClickHouse. It adds the serve volume with the Secret and the 
 */}}
 {{- define "cost-collector.collector.clickhouseVolumes" -}}
 {{- $ch := .Values.collector.clickhouse -}}
-{{- if and $ch.url $ch.existingSecret }}
+{{- $secret := include "cost-collector.collector.clickhouseSecret" . }}
+{{- if and $ch.url $secret }}
 - name: clickhouse
   secret:
-    secretName: {{ $ch.existingSecret }}
+    secretName: {{ $secret }}
     defaultMode: 0440
 {{- end }}
 {{- if and (include "cost-collector.collector.clickhouseMigrate" .) (include "cost-collector.collector.clickhouseMigrateSecret" .) }}
@@ -750,6 +792,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ .name }}
+  namespace: {{ .ctx.Release.Namespace }}
   labels:
     {{- include "cost-collector.labels" (dict "ctx" .ctx "component" "collector") | nindent 4 }}
   {{- with .ingress.annotations }}

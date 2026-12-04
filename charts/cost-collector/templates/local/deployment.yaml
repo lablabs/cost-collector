@@ -6,6 +6,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "cost-collector.fullname" . }}
+  namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "cost-collector.labels" (dict "ctx" . "component" "local") | nindent 4 }}
 spec:

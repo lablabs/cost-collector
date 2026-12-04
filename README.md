@@ -204,6 +204,13 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.clickhouse.migrate.enabled` | `true` | Add the init container `migrate`. |
 | `collector.clickhouse.migrate.existingSecret` | `""` | Secret of the DDL user. Empty means `collector.clickhouse.existingSecret`. Mounted only in the init container, at `/etc/cost-collector/clickhouse-migrate`. |
 | `collector.clickhouse.migrate.username` | `""` | Plain user name of the DDL user. |
+| `collector.clickhouse.externalSecret.enabled` | `false` | Load the users from AWS Secrets Manager with External Secrets. The chart creates a ServiceAccount, a SecretStore and one ExternalSecret for each user. The target Secrets are `existingSecret` and `migrate.existingSecret`, else `<collector>-clickhouse` and `<collector>-clickhouse-migrate`. |
+| `collector.clickhouse.externalSecret.region` | `""` | AWS region of the secrets. Required. |
+| `collector.clickhouse.externalSecret.secret` | `""` | Secrets Manager secret (name or ARN, JSON with `username` and `password`) of the serve user. Required. |
+| `collector.clickhouse.externalSecret.migrateSecret` | `""` | Secrets Manager secret of the DDL user. Empty: the init container uses the serve user. |
+| `collector.clickhouse.externalSecret.refreshInterval` | `1h` | Refresh interval of the ExternalSecrets. |
+| `collector.clickhouse.externalSecret.serviceAccount.name` | `""` | ServiceAccount of the SecretStore. Empty: `<collector ServiceAccount>-esm`. |
+| `collector.clickhouse.externalSecret.serviceAccount.annotations` | `{}` | Put the IRSA role (`eks.amazonaws.com/role-arn`) here. The role must read both secrets. |
 | `collector.http.ingress.*` | disabled | Optional Ingress for the HTTP server: `enabled`, `className`, `annotations`, `hosts`, `tls`. |
 | `collector.grpc.port` | `9090` | Port of the gRPC listener with token auth (`remote-grpc`). |
 | `collector.grpc.ingress.*` | disabled | Optional Ingress for the gRPC port (`remote-grpc`). Same keys as `collector.http.ingress`. Most controllers need an annotation for gRPC backends. For Traefik, set the Service annotation `traefik.ingress.kubernetes.io/service.serversscheme: h2c` in `collector.service.annotations`. This annotation applies to all ports of the collector Service, so an HTTP Ingress through Traefik on the same Service does not work. |

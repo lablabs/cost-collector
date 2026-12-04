@@ -5,6 +5,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: {{ include "cost-collector.collector.fullname" . }}
+  namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
 spec:

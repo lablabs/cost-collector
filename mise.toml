@@ -6,6 +6,7 @@ kubectl = "1.37.3"
 kind = "0.33.0"
 k9s = "0.51.0"
 awscli = "2.42.4"
+jq = "1.8.1"
 pre-commit = "4.7.0"
 buf = "1.75.0"
 protoc-gen-go = "1.36.12"
@@ -33,6 +34,29 @@ EKS_HTTP_HOST = "{{ get_env(name='EKS_HTTP_HOST', default='') }}"
 EKS_NATS_HOST = "{{ get_env(name='EKS_NATS_HOST', default='') }}"
 # Optional agent NATS URL in remote-nats, for example wss://<EKS_NATS_HOST>:443. Empty: the in-cluster nats:// URL.
 EKS_AGENT_NATS_URL = "{{ get_env(name='EKS_AGENT_NATS_URL', default='') }}"
+# Optional ClickHouse of eks:install:* (deploy/README.md, "Store the reports in ClickHouse"). Empty: no ClickHouse.
+# The platform ClickHouse in the cluster: clickhouse://clickhouse-clickhouse.clickhouse.svc.cluster.local:9000
+EKS_CLICKHOUSE_URL = "{{ get_env(name='EKS_CLICKHOUSE_URL', default='') }}"
+# Secrets Manager secrets (JSON with username and password) of the serve user and the DDL user, and their region.
+EKS_CLICKHOUSE_SECRET = "{{ get_env(name='EKS_CLICKHOUSE_SECRET', default='platform-clickhouse/prod/cost-collector') }}"
+EKS_CLICKHOUSE_MIGRATE_SECRET = "{{ get_env(name='EKS_CLICKHOUSE_MIGRATE_SECRET', default='platform-clickhouse/prod/cost-collector-migrate') }}"
+EKS_CLICKHOUSE_SECRET_REGION = "{{ get_env(name='EKS_CLICKHOUSE_SECRET_REGION', default='eu-west-1') }}"
+# Optional IRSA role of the ServiceAccount cost-collector-esm in the remote modes. Set: the chart loads the
+# ClickHouse users with External Secrets. Empty: deploy/eks.sh copies them into Kubernetes Secrets.
+EKS_CLICKHOUSE_ESM_ROLE_ARN = "{{ get_env(name='EKS_CLICKHOUSE_ESM_ROLE_ARN', default='') }}"
+# Optional IRSA role of the collector ServiceAccount cost-collector in the remote modes. Empty: no AWS identity.
+# With EKS_CLICKHOUSE_URL it also turns on the EC2 price jobs for EKS_PRICING_REGIONS (comma-separated).
+EKS_COLLECTOR_ROLE_ARN = "{{ get_env(name='EKS_COLLECTOR_ROLE_ARN', default='') }}"
+EKS_PRICING_REGIONS = "{{ get_env(name='EKS_PRICING_REGIONS', default='eu-west-1') }}"
+# Platform collector of eks:platform:* (deploy/eks.sh install platform). It verifies the agent tokens of the platform.
+# The platform publishes its JWK set at /external/k8s-cost/jwks.json and signs with iss and aud below.
+EKS_PLATFORM_NAMESPACE = "{{ get_env(name='EKS_PLATFORM_NAMESPACE', default='cost-collector') }}"
+EKS_AUTH_JWKS_URL = "{{ get_env(name='EKS_AUTH_JWKS_URL', default='') }}"
+EKS_AUTH_ISSUER = "{{ get_env(name='EKS_AUTH_ISSUER', default='example-platform-k8s-cost') }}"
+EKS_AUTH_AUDIENCE = "{{ get_env(name='EKS_AUTH_AUDIENCE', default='cost-collector') }}"
+# Test agent of eks:platform:install:agent: token file from the platform page "Agent tokens", and its cluster name.
+EKS_PLATFORM_TOKEN_FILE = "{{ get_env(name='EKS_PLATFORM_TOKEN_FILE', default='') }}"
+EKS_PLATFORM_CLUSTER_NAME = "{{ get_env(name='EKS_PLATFORM_CLUSTER_NAME', default='example') }}"
 KIND_CLUSTER = "cost-collector-e2e"
 # ClickHouse version of the integration and e2e tests. It is the 25.8 line of the platform ClickHouse.
 # renovate: datasource=docker depName=clickhouse/clickhouse-server
@@ -211,6 +235,77 @@ hasnot "--token-tenant-claim"
 case="agent with a custom tenant claim"
 render --set mode=remote-nats --set collector.enabled=false --set agent.transport.natsUrl=nats://c:4222 --set agent.token.value=x --set agent.token.tenantClaim=org
 has "--token-tenant-claim=org"
+
+# ClickHouse users from AWS Secrets Manager through External Secrets (collector.clickhouse.externalSecret).
+chgrpc=("${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.clickhouse.url=clickhouse://ch:9000)
+es=(--set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.region=eu-west-1)
+case="externalSecret without url"
+rejects "collector.clickhouse.externalSecret needs collector.clickhouse.url" "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s
+case="externalSecret without secret"
+rejects "collector.clickhouse.externalSecret.secret" "${chgrpc[@]}" "${es[@]}"
+case="externalSecret without region"
+rejects "collector.clickhouse.externalSecret.region" "${chgrpc[@]}" --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.secret=s
+case="externalSecret with serve and migrate secrets"
+render "${chgrpc[@]}" "${es[@]}" --set collector.serviceAccount.name=cost-collector \
+  --set collector.clickhouse.externalSecret.secret=platform-clickhouse/prod/cost-collector \
+  --set collector.clickhouse.externalSecret.migrateSecret=platform-clickhouse/prod/cost-collector-migrate \
+  --set 'collector.clickhouse.externalSecret.serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::1:role/esm'
+has "kind: SecretStore"
+has "name: cost-collector-esm"
+has "eks.amazonaws.com/role-arn: arn:aws:iam::1:role/esm"
+has 'region: "eu-west-1"'
+has 'key: "platform-clickhouse/prod/cost-collector"'
+has 'key: "platform-clickhouse/prod/cost-collector-migrate"'
+has "secretName: t-cost-collector-collector-clickhouse"
+has "secretName: t-cost-collector-collector-clickhouse-migrate"
+has "--clickhouse-password-file=/etc/cost-collector/clickhouse/password"
+has "--clickhouse-password-file=/etc/cost-collector/clickhouse-migrate/password"
+case="externalSecret with the serve secret only: migrate uses the serve user"
+render "${chgrpc[@]}" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s
+has "name: t-cost-collector-collector-esm"
+has "secretName: t-cost-collector-collector-clickhouse"
+hasnot "t-cost-collector-collector-clickhouse-migrate"
+has "name: t-cost-collector-collector-aws-secrets"
+case="externalSecret writes into existingSecret"
+render "${chgrpc[@]}" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s --set collector.clickhouse.existingSecret=mine
+has "secretName: mine"
+has "  name: mine"
+hasnot "secretName: t-cost-collector-collector-clickhouse"
+case="no externalSecret"
+render "${chgrpc[@]}" --set collector.clickhouse.existingSecret=mine
+hasnot "kind: SecretStore"
+hasnot "kind: ExternalSecret"
+
+# allns fails the check when a namespaced object of the last output has no metadata.namespace ns-check.
+# A `helm template -n` render then goes to the correct namespace also with `kubectl apply`.
+allns() {
+  local missing
+  missing="$(awk '
+    /^---/ { if (kind != "" && kind !~ /^Cluster/ && !ns) print kind "/" name; kind=""; name=""; ns=0 }
+    /^kind: / { kind=$2 }
+    /^  name: / && name == "" { name=$2 }
+    /^  namespace: ns-check$/ { ns=1 }
+    END { if (kind != "" && kind !~ /^Cluster/ && !ns) print kind "/" name }' <<<"$out")"
+  [ -z "$missing" ] || { echo "FAIL: objects without namespace ns-check ($case): $missing"; fails=$((fails + 1)); }
+}
+case="namespace local-grpc"
+render -n ns-check --set collector.clickhouse.url=clickhouse://ch:9000
+allns
+case="namespace remote-grpc agent"
+render -n ns-check --set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:9090 --set agent.token.value=tok
+allns
+case="namespace remote-grpc collector, all extras"
+render -n ns-check "${chgrpc[@]}" --set collector.replicaCount=3 --set collector.nats.issuerSeed.value=SEED \
+  --set collector.networkPolicy.enabled=true --set collector.grpc.ingress.enabled=true --set 'collector.grpc.ingress.hosts={g.example.com}' \
+  --set collector.grpc.grpcRoute.enabled=true --set 'collector.grpc.grpcRoute.parentRefs[0].name=gw' \
+  --set collector.http.ingress.enabled=true --set 'collector.http.ingress.hosts={h.example.com}' \
+  --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.region=eu-west-1 \
+  --set collector.clickhouse.externalSecret.secret=a --set collector.clickhouse.externalSecret.migrateSecret=b
+allns
+case="namespace remote-nats collector"
+render -n ns-check "${nats[@]}" --set-file collector.auth.jwks.value="$jwksfile" \
+  --set collector.nats.websocket.ingress.enabled=true --set 'collector.nats.websocket.ingress.hosts={n.example.com}'
+allns
 
 if [ "$fails" -gt 0 ]; then
   echo "helm:check: $fails check(s) failed" >&2
@@ -422,6 +517,29 @@ run = "deploy/eks.sh install remote-grpc"
 description = "Install mode remote-nats in $EKS_CONTEXT: 3 NATS nodes with a JWK set and agent with a signed token"
 depends = ["build"]
 run = "deploy/eks.sh install remote-nats"
+
+[tasks."eks:platform:template"]
+description = "Render the platform collector (remote-nats, platform JWK set, public NATS) to stdout and build/eks/platform.yaml"
+depends = ["build"]
+run = "deploy/eks.sh template platform"
+
+[tasks."eks:platform:install"]
+description = "Install the platform collector in $EKS_PLATFORM_NAMESPACE of $EKS_CONTEXT with the images that are in ECR now"
+depends = ["build"]
+run = "deploy/eks.sh install platform"
+
+[tasks."eks:platform:deploy"]
+description = "Build and push both images to ECR, then install the platform collector in $EKS_PLATFORM_NAMESPACE"
+depends = ["build", "image:push:ecr"]
+run = "deploy/eks.sh install platform"
+
+[tasks."eks:platform:install:agent"]
+description = "Install a test agent in $EKS_CONTEXT with the platform token $EKS_PLATFORM_TOKEN_FILE, through wss://$EKS_NATS_HOST"
+run = "deploy/eks.sh install platform-agent"
+
+[tasks."eks:platform:uninstall"]
+description = "Remove the platform collector, the test agent and their namespaces from $EKS_CONTEXT"
+run = "deploy/eks.sh uninstall platform"
 
 [tasks."eks:uninstall"]
 description = "Remove all EKS test releases and their namespaces from $EKS_CONTEXT"
