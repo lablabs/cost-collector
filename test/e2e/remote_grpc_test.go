@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -18,6 +19,7 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 	const (
 		collectorRelease = "cost-collector"
 		collectorNS      = "cost-collector-central"
+		collectorSvc     = collectorRelease + "-collector"
 		agentRelease     = "cost-agent"
 		agentNS          = "cost-agent-e2e"
 
@@ -70,6 +72,8 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 			"--set", "mode=remote-grpc",
 			"--set", "agent.enabled=false",
 			"--set-file", "collector.auth.jwks.value="+publicJWKS,
+			"--set", "collector.api.enabled=true",
+			"--set-file", "collector.api.auth.jwks.value="+publicJWKS,
 			"--set", fmt.Sprintf("collector.replicaCount=%d", replicas),
 			"--set", "collector.nats.issuerSeed.value="+seed,
 			// Traefik 3.7 ignores appProtocol kubernetes.io/h2c on Ingress backends; it needs this annotation.
@@ -208,5 +212,56 @@ spec:
 		token, err := signToken("--tenant-id", tenant, "--role", "admin")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(grpcurlReport("grpcurl-wrong-role", token)).To(ContainSubstring("Unauthenticated"))
+	})
+
+	// apiGet calls GET path of the public API from a curl pod and returns the status code and the body.
+	apiGet := func(path, token string) (int, string) {
+		args := []string{"-w", "\nHTTP_STATUS:%{http_code}", "http://" + collectorSvc + "." + collectorNS + ":8080" + path}
+		if token != "" {
+			args = append([]string{"-H", "Authorization: Bearer " + token}, args...)
+		}
+		out, err := curlInCluster(collectorNS, args...)
+		Expect(err).NotTo(HaveOccurred(), out)
+		i := strings.LastIndex(out, "\nHTTP_STATUS:")
+		Expect(i).To(BeNumerically(">=", 0), out)
+		var code int
+		_, err = fmt.Sscanf(out[i:], "\nHTTP_STATUS:%d", &code)
+		Expect(err).NotTo(HaveOccurred(), out)
+		return code, out[:i]
+	}
+
+	It("returns the tenants of a reader token from the API", func() {
+		token, err := signToken("--tenant-id", "e2e", "--tenant-id", "other", "--role", "cost-reader")
+		Expect(err).NotTo(HaveOccurred())
+		code, body := apiGet("/api/v1/whoami", token)
+		Expect(code).To(Equal(200), body)
+		var who struct {
+			Tenants []string `json:"tenants"`
+		}
+		Expect(json.Unmarshal([]byte(body), &who)).To(Succeed(), body)
+		Expect(who.Tenants).To(Equal([]string{"e2e", "other"}))
+	})
+
+	It("rejects an API call without a token", func() {
+		code, body := apiGet("/api/v1/whoami", "")
+		Expect(code).To(Equal(401), body)
+	})
+
+	It("rejects an agent token on the API", func() {
+		token, err := signToken("--tenant-id", tenant, "--role", "cost-agent")
+		Expect(err).NotTo(HaveOccurred())
+		code, body := apiGet("/api/v1/whoami", token)
+		Expect(code).To(Equal(401), body)
+	})
+
+	It("serves the Swagger document without a token", func() {
+		raw := fmt.Sprintf("/api/v1/namespaces/%s/services/http:%s:http/proxy/api/docs/swagger.json", collectorNS, collectorSvc)
+		out, err := utils.Kubectl("get", "--raw", raw)
+		Expect(err).NotTo(HaveOccurred())
+		var doc struct {
+			BasePath string `json:"basePath"`
+		}
+		Expect(json.Unmarshal([]byte(out), &doc)).To(Succeed(), out)
+		Expect(doc.BasePath).To(Equal("/api/v1"))
 	})
 })

@@ -35,6 +35,9 @@ const (
 
 	// reportWindow keeps the agent reports frequent, so the suite stays fast.
 	reportWindow = "10s"
+
+	// renovate: datasource=docker depName=curlimages/curl
+	curlImage = "curlimages/curl:8.23.0"
 )
 
 // receivedLine is one `msg="received"` JSON log line of the cost-collector.
@@ -295,4 +298,12 @@ func clickhouseQuery(sql string) (string, error) {
 		"&user=cost&password=" + url.QueryEscape("e2e-p@ss")
 	out, err := utils.Kubectl("get", "--raw", path)
 	return strings.TrimSpace(out), err
+}
+
+// curlInCluster runs curl with args in a short-lived pod in ns and returns its output.
+func curlInCluster(ns string, args ...string) (string, error) {
+	pod := fmt.Sprintf("curl-%d", time.Now().UnixNano()%1_000_000_000)
+	cmd := append([]string{"-n", ns, "run", pod, "--rm", "-i", "--restart=Never",
+		"--image=" + curlImage, "--", "curl", "-sS"}, args...)
+	return utils.Kubectl(cmd...)
 }
