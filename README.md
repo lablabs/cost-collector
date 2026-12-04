@@ -404,6 +404,8 @@ Env prefix: `COST_COLLECTOR_`.
 | `--tenant-claim`, `--role-claim` | `token sign` | `tenant_id`, `role` | Names of the tenant and role claims. |
 | `--claim` | `token sign` | | Extra claim as `key=value`. The value is a string. Repeat the flag for more claims. |
 
+The public API rules (token, tenant path, errors, Swagger UI at `/api/docs/`) are in [docs/protocol/public-api.md](docs/protocol/public-api.md).
+
 ### ClickHouse
 
 When `--clickhouse-url` is set, `serve` stores each report in the tables `pod_usage`, `node_usage`, `namespace_info` and `report_log`. The EC2 price jobs use the same settings and write to `ec2_spot_prices` and `ec2_ondemand_prices` (see [EC2 price jobs](#ec2-price-jobs)). The migrations create all six tables. The design is in [`docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md`](docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md).
