@@ -354,7 +354,8 @@ render -n ns-check "${chgrpc[@]}" --set collector.replicaCount=3 --set collector
   --set collector.grpc.grpcRoute.enabled=true --set 'collector.grpc.grpcRoute.parentRefs[0].name=gw' \
   --set collector.http.ingress.enabled=true --set 'collector.http.ingress.hosts={h.example.com}' \
   --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.region=eu-west-1 \
-  --set collector.clickhouse.externalSecret.secret=a --set collector.clickhouse.externalSecret.migrateSecret=b
+  --set collector.clickhouse.externalSecret.secret=a --set collector.clickhouse.externalSecret.migrateSecret=b \
+  --set collector.api.enabled=true --set-file collector.api.auth.jwks.value="$jwksfile"
 allns
 case="namespace remote-nats collector"
 render -n ns-check "${nats[@]}" --set-file collector.auth.jwks.value="$jwksfile" \

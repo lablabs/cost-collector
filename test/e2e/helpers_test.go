@@ -301,9 +301,30 @@ func clickhouseQuery(sql string) (string, error) {
 }
 
 // curlInCluster runs curl with args in a short-lived pod in ns and returns its output.
+// It reads the pod log after the pod ends. `kubectl run -i` is not used: when curl ends before the attach,
+// kubectl prints its banner and the output twice.
 func curlInCluster(ns string, args ...string) (string, error) {
 	pod := fmt.Sprintf("curl-%d", time.Now().UnixNano()%1_000_000_000)
-	cmd := append([]string{"-n", ns, "run", pod, "--rm", "-i", "--restart=Never",
-		"--image=" + curlImage, "--", "curl", "-sS"}, args...)
-	return utils.Kubectl(cmd...)
+	defer func() { _, _ = utils.Kubectl("-n", ns, "delete", "pod", pod, "--wait=false", "--ignore-not-found") }()
+	cmd := append([]string{"-n", ns, "run", pod, "--restart=Never", "--image=" + curlImage, "--", "curl", "-sS"}, args...)
+	if out, err := utils.Kubectl(cmd...); err != nil {
+		return out, err
+	}
+	var phase string
+	deadline := time.Now().Add(2 * time.Minute)
+	for time.Now().Before(deadline) {
+		phase, _ = utils.Kubectl("-n", ns, "get", "pod", pod, "-o", "jsonpath={.status.phase}")
+		if phase == "Succeeded" || phase == "Failed" {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	out, err := utils.Kubectl("-n", ns, "logs", pod)
+	if err != nil {
+		return out, err
+	}
+	if phase != "Succeeded" {
+		return out, fmt.Errorf("curl pod %s/%s ended with phase %q", ns, pod, phase)
+	}
+	return out, nil
 }
