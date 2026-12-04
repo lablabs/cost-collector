@@ -54,9 +54,12 @@ EKS_PLATFORM_NAMESPACE = "{{ get_env(name='EKS_PLATFORM_NAMESPACE', default='cos
 EKS_AUTH_JWKS_URL = "{{ get_env(name='EKS_AUTH_JWKS_URL', default='') }}"
 EKS_AUTH_ISSUER = "{{ get_env(name='EKS_AUTH_ISSUER', default='example-platform-k8s-cost') }}"
 EKS_AUTH_AUDIENCE = "{{ get_env(name='EKS_AUTH_AUDIENCE', default='cost-collector') }}"
-# Test agent of eks:platform:install:agent: token file from the platform page "Agent tokens", and its cluster name.
+# Platform agent of eks:platform:*:agent. EKS_PLATFORM_TOKEN (the JWT from the platform page "Agent tokens") comes
+# from .envrc only; EKS_PLATFORM_TOKEN_FILE is used when it is empty. Empty window: chart default 15m.
 EKS_PLATFORM_TOKEN_FILE = "{{ get_env(name='EKS_PLATFORM_TOKEN_FILE', default='') }}"
+EKS_PLATFORM_AGENT_NAMESPACE = "{{ get_env(name='EKS_PLATFORM_AGENT_NAMESPACE', default='cost-agent') }}"
 EKS_PLATFORM_CLUSTER_NAME = "{{ get_env(name='EKS_PLATFORM_CLUSTER_NAME', default='example') }}"
+EKS_PLATFORM_REPORT_WINDOW = "{{ get_env(name='EKS_PLATFORM_REPORT_WINDOW', default='') }}"
 KIND_CLUSTER = "cost-collector-e2e"
 # ClickHouse version of the integration and e2e tests. It is the 25.8 line of the platform ClickHouse.
 # renovate: datasource=docker depName=clickhouse/clickhouse-server
@@ -533,9 +536,17 @@ description = "Build and push both images to ECR, then install the platform coll
 depends = ["build", "image:push:ecr"]
 run = "deploy/eks.sh install platform"
 
+[tasks."eks:platform:template:agent"]
+description = "Check the platform token and render the agent (public NATS, platform token Secret) to stdout"
+run = "deploy/eks.sh template platform-agent"
+
 [tasks."eks:platform:install:agent"]
-description = "Install a test agent in $EKS_CONTEXT with the platform token $EKS_PLATFORM_TOKEN_FILE, through wss://$EKS_NATS_HOST"
+description = "Install cost-agent in $EKS_PLATFORM_AGENT_NAMESPACE with the platform token (EKS_PLATFORM_TOKEN), sending to wss://$EKS_NATS_HOST"
 run = "deploy/eks.sh install platform-agent"
+
+[tasks."eks:platform:uninstall:agent"]
+description = "Remove only the platform agent and its namespace $EKS_PLATFORM_AGENT_NAMESPACE"
+run = "deploy/eks.sh uninstall platform-agent"
 
 [tasks."eks:platform:uninstall"]
 description = "Remove the platform collector, the test agent and their namespaces from $EKS_CONTEXT"
