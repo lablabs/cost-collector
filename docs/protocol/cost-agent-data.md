@@ -31,7 +31,16 @@ The collector must know **what runs where, and when**.
 
 The collector joins Pod and Node with `pod.node_name = node.name`. From this join the collector can later calculate cost.
 
-Version 1 does not measure resource use. It does not send requests, limits or usage. It does not trace workloads.
+Version 1 does not measure resource use. It does not send usage.
+
+> **Update, 2026-12-07.** This document is the first design. The code has moved on:
+> the agent now sends the Pod `requests` and `limits` (effective values from `resource.PodRequests` and `PodLimits`), the Pod `workload` (controller owner), and the Node `capacity` and `allocatable` (`internal/agent/ledger`, `proto/cost/v1`).
+> The cost model v1 does not use requests or capacity. It splits the node price by pod run time ([cost-model.md](cost-model.md)).
+> The rows below that say "not in v1 (deferred)" for these fields are out of date.
+>
+> **Open mismatch: the label drop list.** The agent code has no drop list. The agent sends all Pod labels, so `pod-template-hash` and `controller-revision-hash` are in `pod_usage.labels`.
+> The decision is open: add the drop list to the agent, or remove it from this document.
+> Until then, the label tables of the collector hold these hash labels. Do not use them to group the cost.
 
 ## Step 1: Select the kinds
 
@@ -74,14 +83,14 @@ Time fields come from the Kubernetes object, not from the time when the collecto
 | `metadata.ownerReferences` | Not in v1 (deferred) |
 | `metadata.managedFields` | Large (about 1.4 KB per Pod), no value |
 | `spec.containers`, `spec.initContainers` (images, env, args, probes, volume mounts) | No value for v1. Env and args can contain secrets. |
-| Container `resources` (requests and limits) | Not in v1 (deferred) |
+| Container `resources` (requests and limits) | The agent now sends the effective Pod requests and limits (see the update at the top) |
 | `spec.volumes` | No value for v1 |
 | `status.conditions`, `status.containerStatuses` | They change often (probes, restarts). No value for v1. |
 | `status.podIP`, `status.hostIP` | No value for v1 |
 
 ## Step 3: Filter the Pod labels
 
-The agent sends all Pod labels, except a fixed drop list. The labels in the drop list are hashes and IDs that controllers add. They have no value for allocation, and they add size and cardinality.
+The design: the agent sends all Pod labels, except a fixed drop list. The code does not implement the drop list yet (see the update at the top). The labels in the drop list are hashes and IDs that controllers add. They have no value for allocation, and they add size and cardinality.
 
 **Drop list**
 
@@ -193,7 +202,7 @@ The labels and `spec.providerID` contain all the price information. The agent se
 |---|---|
 | `metadata.annotations` | See [Step 6](#step-6-do-not-send-node-annotations) |
 | `metadata.managedFields` | Large, no value |
-| `status.capacity`, `status.allocatable` | Not in v1 (deferred) |
+| `status.capacity`, `status.allocatable` | The agent now sends them (see the update at the top) |
 | `status.conditions` | The kubelet updates them often (heartbeat). They would cause a send each time. |
 | `status.images` | Large (a list of all images on the node), no value |
 | `status.nodeInfo`, `status.addresses` | Not in v1 |
@@ -395,9 +404,9 @@ These items are not in v1. Each can come in a later version.
 |---|---|---|
 | Pod `owners` (owner references) | Link from Pod to workload | Not necessary for "what runs where" |
 | Pod `finished_at` | End time of Job Pods before deletion | Not necessary for v1 |
-| Container requests and limits | Cost split by reserved resources | v1 does not measure resource use |
+| Container requests and limits | Cost split by reserved resources | Sent now. Used from cost model v2. |
 | Resource usage (metrics) | Cost split by real use | Needs a second data source |
-| Node `capacity` and `allocatable` | Size of the machine, to split the node cost | Not necessary for v1 |
+| Node `capacity` and `allocatable` | Size of the machine, to split the node cost | Sent now. Used from cost model v2. |
 | Annotation allow-list (Pod and Node) | Customer selects annotations | v1 sends no annotations |
 | Namespace labels and annotations | Teams often set ownership on the Namespace | New kind |
 | Deployment, Service, PersistentVolumeClaim, PersistentVolume | Workload, load balancer and storage cost | Not in v1 |

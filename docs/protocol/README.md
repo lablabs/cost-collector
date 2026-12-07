@@ -11,7 +11,8 @@ This folder defines what `cost-agent` sends to `cost-collector`, and how it send
 | [cost-agent-data.md](cost-agent-data.md) | The data model v1: which kinds and which fields the agent sends, and why. Each step is explained. | Draft, decided |
 | [grpc.md](grpc.md) | The gRPC ingest API: listeners, metadata, identity, `grpcurl` examples, exposure | Decided |
 | [auth.md](auth.md) | Agent token authentication: JWT format, JWK set sources, key rotation, the development CLI | Implemented |
-| [public-api.md](public-api.md) | The public HTTP API: token rules, tenant path rule, error format, Swagger UI, how to add an endpoint | Base implemented |
+| [public-api.md](public-api.md) | The HTTP APIs: token rules, tenant path rule, error format, Swagger UI, the cost endpoints, how to add an endpoint | Implemented |
+| [cost-model.md](cost-model.md) | The cost model v1: node price lookup, split by pod run time, DaemonSet setting, node cost job, limits, path to v2 and v3 | Implemented |
 | [nats.md](nats.md) | The NATS transport: subject, stream, consumer, accounts, callout, cluster sizing, exposure | Decided |
 | [api.md](api.md) | The generated reference of the protobuf messages | Generated |
 | [v1-message-format.md](v1-message-format.md) | Protocol v1: windowed report, unary gRPC `Report`, NATS message ID, agent and collector behaviour | Implemented |
@@ -23,7 +24,7 @@ Background research: [agent-collector-transport.md](../research/agent-collector-
 | # | Decision | Reason |
 |---|---|---|
 | 1 | v1 sends only Pod and Node. | Pod and Node tell what runs where, and when. |
-| 2 | v1 sends no requests, limits or usage. | v1 does not measure resource use yet. |
+| 2 | v1 sends requests, limits, capacity and allocatable. It sends no usage. | The agent measures no resource use yet. The cost model v1 does not use the requests ([cost-model.md](cost-model.md)). |
 | 3 | Pod record: `uid`, `namespace`, `name`, `labels`, `node_name`, `phase`, `created_at`, `started_at`, `deleted_at`. | The minimum to know what runs where, and when |
 | 4 | Node record: `uid`, `name`, `labels`, `provider_id`, `created_at`, `deleted_at`. | Labels and `providerID` contain the instance type, region, zone, spot flag, node pool and instance ID. |
 | 5 | Pod labels: all, except a drop list of controller hashes and IDs. | The drop list has no allocation value. |

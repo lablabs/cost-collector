@@ -399,7 +399,7 @@ Env prefix: `COST_COLLECTOR_`.
 | `--pricing-ondemand-operating-systems` | `serve` | `Linux` | Operating systems of the on-demand prices. Repeat the flag or separate the values with commas. |
 | `--pricing-ondemand-base-url` | `serve` | `https://pricing.us-east-1.amazonaws.com` | Base URL of the AWS Price List bulk files (`http` or `https`). Tests set a fake server. |
 | `--pricing-ec2-endpoint` | `serve` | empty | EC2 API endpoint URL (`http` or `https`). Empty means the AWS endpoint of each region. Tests set a fake server. |
-| `--pricing-job-timeout` | `serve` | `30m` | Maximum run time of one price job. |
+| `--pricing-job-timeout` | `serve` | `30m` | Maximum run time of one job. The price jobs and the node cost job use it. |
 | `--cost-schedule` | `serve` | `0 5,20,35,50 * * * *` | Cron schedule of the node cost job: 6 fields with seconds first, or `@every <duration>`. The job runs when `--clickhouse-url` is set. |
 | `--cost-recompute-period` | `serve` | `2h` | How far back each node cost run computes the 15-minute windows. Min `15m`. |
 | `--auth-jwks-file` | `serve` | empty | Path of the public JWK set file. Set this or `--auth-jwks-url` when a gRPC listener has `auth=token` or `--nats-enabled` is set. The collector reads the file again on each refresh interval. If the first read fails, the collector does not start. |
@@ -455,6 +455,8 @@ Env prefix: `COST_COLLECTOR_`.
 | `--claim` | `token sign` | | Extra claim as `key=value`. The value is a string. Repeat the flag for more claims. |
 
 The public API rules (token, tenant path, errors, Swagger UI at `/api/docs/`) are in [docs/protocol/public-api.md](docs/protocol/public-api.md).
+
+The cost allocation endpoints (`/api/v1/external/allocation`) are on the external API. The cost model is in [docs/protocol/cost-model.md](docs/protocol/cost-model.md). The Grafana dashboard and its setup are in [deploy/grafana](deploy/grafana/README.md).
 
 ### ClickHouse
 

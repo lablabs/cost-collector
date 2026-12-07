@@ -10,8 +10,8 @@ Status: base implemented, 2026-12-04. Split into two APIs, 2026-12-07.
 | Public API | `/api/v1/public/` | the platform UI, browsers | `--public-api-enabled` | `--auth-public-api-*` | `collector.publicApi.*` | `cost-user` |
 
 The base has authentication, tenant checks, the error format and a Swagger UI.
-The only endpoints today are `GET /api/v1/external/whoami` and `GET /api/v1/public/whoami`.
-Cost endpoints come later. The designs are in [the public API design](../superpowers/specs/2026-12-04-public-api-design.md) and [the token design](../superpowers/specs/2026-12-07-token-types-design.md).
+The endpoints are `GET /api/v1/external/whoami`, `GET /api/v1/public/whoami` and the two [cost endpoints](#cost-endpoints) of the external API.
+The designs are in [the public API design](../superpowers/specs/2026-12-04-public-api-design.md) and [the token design](../superpowers/specs/2026-12-07-token-types-design.md).
 
 Both APIs are off by default. Each API always checks the token of each request. It has no mode without auth.
 The collector does not issue tokens, rotate keys or revoke tokens. It loads the public JWK sets and verifies the tokens.
@@ -54,10 +54,11 @@ The chart runs the same check at render time.
 
 ## Tenant path rule
 
-Each endpoint with tenant data uses the path `/api/v1/external/tenants/{tenant}/...` or `/api/v1/public/tenants/{tenant}/...`.
+An endpoint with one tenant uses the path `/api/v1/external/tenants/{tenant}/...` or `/api/v1/public/tenants/{tenant}/...`.
 The `RequireTenant` middleware compares `{tenant}` with the tenants of the token.
 If `{tenant}` is not in the token, the API answers `403` with `tenant not allowed`.
 The handler never reads a tenant from the query string or the body.
+The cost endpoints work over all tenants of the token and have no `{tenant}` (see [Cost endpoints](#tenant-rule-of-the-cost-endpoints)).
 
 ## Token places
 
@@ -111,6 +112,103 @@ The collector serves the API reference without a token:
 - `/api/docs/swagger.json` is the OpenAPI document.
 
 The Swagger UI sends the token in the `Authorization` header. Use the Authorize button and enter `Bearer <jwt>`.
+
+## Cost endpoints
+
+The external API serves the cost allocation of [the cost model](cost-model.md). The role is `cost-reader`.
+The routes are in `externalRoutes`. They need the external API (`--external-api-enabled`) and ClickHouse (`--clickhouse-url`).
+Without ClickHouse, both endpoints answer `503` with `storage not configured`.
+
+### Tenant rule of the cost endpoints
+
+The cost paths have no `{tenant}`. The endpoints work over many tenants.
+The tenants come only from the token. The claim can be a string or an array. The endpoint uses all tenants of the token.
+No parameter selects a tenant. A request with the parameter `tenant` gets `400`.
+A token without tenants gets `403` with `no tenant in token`.
+Each row has the field `tenant`.
+
+### `GET /api/v1/external/allocation`
+
+| Parameter | Values | Default |
+|---|---|---|
+| `from`, `to` | Epoch milliseconds (Grafana `${__from}`, `${__to}`) or RFC3339. `from` must be before `to`. | required |
+| `step` | Go duration or Grafana interval (`15m`, `1h`, `1d`, `1w`). The API rounds it up to a multiple of 15m, and to at least the largest report window of the range. | none: one total for each group |
+| `aggregate` | Comma list of `cluster`, `namespace`, `workload`, `label:<key>`, `namespace_label:<key>`. A key must not repeat. | `cluster` |
+| `cluster`, `namespace` | Filters. Repeat the parameter or use a comma list. | all |
+| `exclude_daemonsets` | `all`, `none` or a comma list of namespaces | `all` |
+| `format` | `long` or `wide`. `wide` needs `step`. | `long` |
+| `metric` | `cost_per_hour` or `cost`. Used by `wide` only. | `cost_per_hour` |
+
+Rules:
+
+- Buckets start at UTC multiples of `step`. The API rounds `from` down and `to` up to the bucket edge.
+- Each group has a value in each bucket. An empty bucket is `0`.
+- `cost` is the cost in USD in the bucket. `cost_per_hour` is `cost` divided by the hours of the step. For totals it is `cost` divided by the hours of the range.
+- `complete` is set for each row. It is `false` when the bucket ends after the last window that has `node_cost` rows for the cluster of that row.
+- `data_until` is the latest such window end over the clusters in the answer, in epoch milliseconds. It is `null` when there is no data. Use it for display.
+- `gaps.unpriced_nodes` counts the nodes with no price. `gaps.pods_without_node` counts the pods that no `node_cost` row can charge.
+
+Long format:
+
+```json
+{
+  "model": {"version": "v1", "basis": "pod_run_time", "exclude_daemonsets": "all", "idle": "not_provided", "currency": "USD"},
+  "data_until": 1733569200000,
+  "gaps": {"unpriced_nodes": 0, "pods_without_node": 0},
+  "data": [
+    {"time": 1733565600000, "step": "1h", "kind": "allocation", "tenant": "t1", "cluster": "c1",
+     "namespace": "payments", "cost": 0.70, "cost_per_hour": 0.70, "pod_hours": 2.0, "complete": true,
+     "cpu_cost": null, "ram_cost": null, "idle_cost": null, "efficiency": null}
+  ]
+}
+```
+
+- A group field has the name of its aggregate key: `namespace`, `workload`, `label:app`, `namespace_label:team`. The `cluster` field is always present.
+- `kind` is `allocation` or `unallocated`. An `unallocated` row has no pod. Its group fields are `null`.
+- A total (no `step`) has no `time` and no `step`. It has `start` and `end`.
+- `exclude_daemonsets` in `model` is `"all"`, `"none"` or the list of namespaces.
+- `cpu_cost`, `ram_cost`, `idle_cost` and `efficiency` are `null` in v1.
+
+Wide format (`format=wide`): `data` has one object for each bucket.
+The object has `time` (epoch milliseconds) and one field for each series. The value is the `metric`.
+
+```json
+{"data": [{"time": 1733565600000, "payments": 0.70, "web": 0.70, "__unallocated__": 0}]}
+```
+
+- The series name is the group value. With more than one aggregate key, the name joins the values with `/`.
+- Series with the same name add up (for example one namespace in two clusters).
+- A group value that is `null` has the name `__none__`. The unallocated cost has the name `__unallocated__`.
+- With more than one tenant in the answer, each name starts with `<tenant>/`.
+- Each object has all series. A missing value is `0`.
+
+### `GET /api/v1/external/allocation/values`
+
+This endpoint gives the values of a group field, for Grafana variables.
+
+| Parameter | Values |
+|---|---|
+| `field` | Required. `cluster`, `namespace`, `workload`, `label:<key>` or `namespace_label:<key>`. `label` or `namespace_label` without a key lists the label keys. |
+| `from`, `to` | Required. Same format as above. |
+| `cluster` | Optional filter. Repeat the parameter or use a comma list. |
+
+The answer is `{"data": [{"value": "..."}]}`, sorted.
+
+### Errors of the cost endpoints
+
+All errors use the format `{"error":"..."}`.
+
+| Status | Cause |
+|---|---|
+| `400` | A parameter is wrong. The message names it. Examples: `from must be before to`, `format=wide needs step`, `tenant is not a parameter; the token selects the tenants`, `unknown key "x"; use cluster, namespace, workload, label:<key> or namespace_label:<key>`, `step 15m gives 12000 buckets per group; the limit is 11000; use a step of at least 20m`. |
+| `401` | No token or an invalid token. |
+| `403` | `no tenant in token`. |
+| `500` | `internal error`. The collector logs the cause. |
+| `503` | `storage not configured`, or `auth keys not loaded`. |
+
+### Grafana
+
+The dashboard and the Infinity data source setup are in [deploy/grafana](../../deploy/grafana/README.md).
 
 ## Add an endpoint
 
