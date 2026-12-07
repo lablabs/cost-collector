@@ -121,6 +121,7 @@ Each pod handles logins one at a time. A slow verifier can delay other logins on
 - The agent uses the inbox prefix `_INBOX.<tenant_id>`. The JetStream publish acks come back on this inbox.
 - The in-process collector connections use the inbox prefix `_INBOX_COLLECTOR`. No tenant inbox overlaps it.
 - The user JWT expires at `min(1 h, token exp)`. The `exp` comes from the verified token. The agent then logs in again.
+  The server closes the connection with `authentication expired`. The agent logs this at `info` (`NATS login expired, logging in again`), not as an error.
 
 ### Isolation limits
 

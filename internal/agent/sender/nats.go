@@ -130,9 +130,7 @@ func NewNATSSender(cfg NATSConfig, log logr.Logger) (Sender, error) {
 		nats.ReconnectErrHandler(func(_ *nats.Conn, err error) {
 			log.Info("NATS connect attempt failed", "reason", errString(err))
 		}),
-		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
-			log.Error(err, "NATS error")
-		}),
+		nats.ErrorHandler(n.onError),
 		nats.ClosedHandler(n.onClosed),
 	}
 	if cfg.CAFile != "" {
@@ -143,6 +141,16 @@ func NewNATSSender(cfg NATSConfig, log logr.Logger) (Sender, error) {
 		n.opts = append(n.opts, nats.Secure(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}))
 	}
 	return n, nil
+}
+
+// onError logs an asynchronous NATS error. The user JWT from the collector expires each hour (or at token exp).
+// The server then closes the connection and the agent logs in again, so that event is an info log.
+func (n *natsSender) onError(_ *nats.Conn, _ *nats.Subscription, err error) {
+	if errors.Is(err, nats.ErrAuthExpired) {
+		n.log.Info("NATS login expired, logging in again", "reason", errString(err))
+		return
+	}
+	n.log.Error(err, "NATS error")
 }
 
 // reconnectDelay returns the wait before the next connect attempt: it doubles from ReconnectWait up to

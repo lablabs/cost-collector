@@ -566,3 +566,21 @@ func TestNATSSenderIgnoresDiscoveredServers(t *testing.T) {
 		t.Error("IgnoreDiscoveredServers = false, want true")
 	}
 }
+
+// TestNATSSenderLogsLoginExpiryAsInfo checks that the hourly user JWT expiry is an info log and other NATS errors stay errors.
+func TestNATSSenderLogsLoginExpiryAsInfo(t *testing.T) {
+	slogs := &logBuf{}
+	s, err := NewNATSSender(NATSConfig{URL: "nats://127.0.0.1:1", Token: "x", TenantID: "acme", ClusterID: "c1"}, slogs.logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns := s.(*natsSender)
+	ns.onError(nil, nil, nats.ErrAuthExpired)
+	if slogs.count("NATS login expired, logging in again") != 1 || slogs.count(`"error"=`) != 0 {
+		t.Fatalf("auth expiry log = %v, want one info line", slogs.lines)
+	}
+	ns.onError(nil, nil, nats.ErrSlowConsumer)
+	if slogs.count(`"msg"="NATS error"`) != 1 || slogs.count(`"error"=`) != 1 {
+		t.Fatalf("other error log = %v, want one error line", slogs.lines)
+	}
+}
