@@ -169,6 +169,7 @@ rejects "collector.auth.jwks.url" "${grpc[@]}" --set collector.auth.jwks.url=htt
 
 case="remote-grpc with jwks.value"
 render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile"
+has "--cost-schedule=0 5,20,35,50 * * * *"
 has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
 has "name: t-cost-collector-collector-jwks"
 has "checksum/jwks:"
@@ -182,8 +183,15 @@ hasnot "--auth-jwks-refresh-interval"
 hasnot "--auth-issuer"
 hasnot "--auth-audience"
 
+case="local-grpc cost flags"
+render --set collector.cost.schedule="@every 20m" --set collector.cost.recomputePeriod=3h
+has "--cost-schedule=@every 20m"
+has "--cost-recompute-period=3h"
+
 case="remote-nats with jwks.value"
 render "${nats[@]}" --set-file collector.auth.jwks.value="$jwksfile"
+has "--cost-schedule=0 5,20,35,50 * * * *"
+has "--cost-recompute-period=2h"
 has "kind: StatefulSet"
 has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
 has "checksum/jwks:"

@@ -301,6 +301,8 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.pricing.onDemand.baseUrl` | `https://pricing.us-east-1.amazonaws.com` | Base URL of the AWS Price List bulk files. |
 | `collector.pricing.ec2Endpoint` | `""` | EC2 API endpoint URL. Empty means the AWS endpoint of each region. |
 | `collector.pricing.jobTimeout` | `30m` | Maximum run time of one price job. |
+| `collector.cost.schedule` | `0 5,20,35,50 * * * *` | Cron schedule of the node cost job: 6 fields with seconds first. The job runs when `collector.clickhouse.url` is set. |
+| `collector.cost.recomputePeriod` | `2h` | How far back each node cost run computes the 15-minute windows. Min `15m`. |
 | `collector.pdb.enabled` | `true` | Create a PodDisruptionBudget (`maxUnavailable: 1`) for the collector StatefulSet (`remote-grpc`, `remote-nats`). It is useful only with more than one pod. |
 | `collector.podSecurityContext` | non-root, `RuntimeDefault` seccomp | Pod security context of the collector. In `remote-grpc` and `remote-nats` the chart adds `fsGroup: 65532` when it is not set, so the pod can write to `/data`. |
 | `image.registry` | `ghcr.io` | Registry of both images. |
@@ -398,6 +400,8 @@ Env prefix: `COST_COLLECTOR_`.
 | `--pricing-ondemand-base-url` | `serve` | `https://pricing.us-east-1.amazonaws.com` | Base URL of the AWS Price List bulk files (`http` or `https`). Tests set a fake server. |
 | `--pricing-ec2-endpoint` | `serve` | empty | EC2 API endpoint URL (`http` or `https`). Empty means the AWS endpoint of each region. Tests set a fake server. |
 | `--pricing-job-timeout` | `serve` | `30m` | Maximum run time of one price job. |
+| `--cost-schedule` | `serve` | `0 5,20,35,50 * * * *` | Cron schedule of the node cost job: 6 fields with seconds first, or `@every <duration>`. The job runs when `--clickhouse-url` is set. |
+| `--cost-recompute-period` | `serve` | `2h` | How far back each node cost run computes the 15-minute windows. Min `15m`. |
 | `--auth-jwks-file` | `serve` | empty | Path of the public JWK set file. Set this or `--auth-jwks-url` when a gRPC listener has `auth=token` or `--nats-enabled` is set. The collector reads the file again on each refresh interval. If the first read fails, the collector does not start. |
 | `--auth-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set. If the first fetch fails, the collector starts, but `/readyz` returns 503 until a fetch works. |
 | `--auth-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-jwks-url`. Needs `--auth-jwks-url`. |

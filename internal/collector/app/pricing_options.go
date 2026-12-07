@@ -13,6 +13,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/spf13/pflag"
 
+	"github.com/lablabs/cost-collector/internal/collector/costs"
 	"github.com/lablabs/cost-collector/internal/collector/jobs"
 	"github.com/lablabs/cost-collector/internal/collector/pricing"
 	"github.com/lablabs/cost-collector/internal/collector/pricing/clickhouse"
@@ -128,13 +129,19 @@ func validateHTTPURL(flag, raw string) error {
 	return nil
 }
 
-// schedules returns the schedules of the price jobs and a function that closes their store.
+// schedules returns the schedules of the jobs and a function that closes the price store.
 // ch is the parsed --clickhouse-* setting; the price store uses the same server, database and credentials as the report writer.
-// It returns no schedules and a no-op close function when the price jobs are off. Call it after Validate.
-func (o *Options) schedules(ctx context.Context, log logr.Logger, ch store.Config) ([]jobs.Schedule, func() error, error) {
+// The node cost job runs when cs is not nil; the caller owns cs. The price jobs run when --pricing-enabled is set.
+// Call it after Validate.
+func (o *Options) schedules(ctx context.Context, log logr.Logger, ch store.Config, cs *costs.Store) ([]jobs.Schedule, func() error, error) {
+	var out []jobs.Schedule
+	if cs != nil {
+		job := costs.NewNodeCostJob(costs.JobConfig{RecomputePeriod: o.Cost.RecomputePeriod}, cs, time.Now, log.WithName("node-cost"))
+		out = append(out, jobs.Schedule{Job: job, Cron: o.Cost.Schedule})
+	}
 	p := o.Pricing
 	if !p.Enabled {
-		return nil, func() error { return nil }, nil
+		return out, func() error { return nil }, nil
 	}
 	ec2Clients, err := pricing.NewEC2Clients(ctx, p.EC2Endpoint)
 	if err != nil {
@@ -153,8 +160,8 @@ func (o *Options) schedules(ctx context.Context, log logr.Logger, ch store.Confi
 		OperatingSystems: p.OnDemandOperatingSystems,
 		BaseURL:          p.OnDemandBaseURL,
 	}, &http.Client{}, prices, time.Now, log.WithName("ondemand-prices"))
-	return []jobs.Schedule{
-		{Job: spot, Cron: p.SpotSchedule},
-		{Job: onDemand, Cron: p.OnDemandSchedule},
-	}, prices.Close, nil
+	out = append(out,
+		jobs.Schedule{Job: spot, Cron: p.SpotSchedule},
+		jobs.Schedule{Job: onDemand, Cron: p.OnDemandSchedule})
+	return out, prices.Close, nil
 }

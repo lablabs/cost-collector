@@ -428,6 +428,13 @@ collector:
     # Maximum run time of one price job.
     jobTimeout: 30m
 
+  # Node cost job (all modes). It runs when collector.clickhouse.url is set, and it fills the node_cost table.
+  cost:
+    # Cron schedule of the node cost job: 6 fields with seconds first.
+    schedule: "0 5,20,35,50 * * * *"
+    # How far back each run computes the 15-minute windows. Min 15m.
+    recomputePeriod: 2h
+
   # PodDisruptionBudget for the collector StatefulSet (remote-grpc and remote-nats), maxUnavailable 1.
   # It is useful only with replicaCount > 1.
   pdb:

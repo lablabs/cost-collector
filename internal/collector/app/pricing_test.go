@@ -205,7 +205,7 @@ func TestServeWithPricingSchedulesJobs(t *testing.T) {
 
 func TestSchedulesEmptyWhenPricingDisabled(t *testing.T) {
 	o := NewOptions()
-	s, closeStore, err := o.schedules(context.Background(), o.newLogger(&syncBuffer{}), store.Config{})
+	s, closeStore, err := o.schedules(context.Background(), o.newLogger(&syncBuffer{}), store.Config{}, nil)
 	if err != nil || len(s) != 0 {
 		t.Fatalf("schedules() = %v, %v, want none", s, err)
 	}

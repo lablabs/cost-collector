@@ -32,6 +32,7 @@ type Options struct {
 	ExternalAPI     APIOptions
 	PublicAPI       APIOptions
 	Pricing         PricingOptions
+	Cost            CostOptions
 
 	grpcSpecs []ingest.ListenSpec
 }
@@ -105,6 +106,10 @@ func NewOptions() *Options {
 			StoreDir:       "/data/nats",
 			StreamReplicas: 1,
 		},
+		Cost: CostOptions{
+			Schedule:        "0 5,20,35,50 * * * *",
+			RecomputePeriod: 2 * time.Hour,
+		},
 		Pricing: PricingOptions{
 			SpotSchedule:             "0 5 * * * *",
 			SpotInitialLookback:      24 * time.Hour,
@@ -141,6 +146,7 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 		"Mount the public API (UI) under /api/v1/public/. It needs the --auth-public-api-jwks-* flags.")
 	o.PublicAPI.Auth.addFlags(fs)
 	o.addPricingFlags(fs)
+	o.addCostFlags(fs)
 }
 
 // newAuthOptions returns AuthOptions with the default values for the flags with the given prefix.
@@ -373,6 +379,7 @@ func (o *Options) Validate() error {
 	errs = append(errs, o.PublicAPI.Auth.validate(o.PublicAPI.Enabled)...)
 	errs = append(errs, o.validateTokenSeparation()...)
 	errs = append(errs, o.Pricing.validate(o.ClickHouse)...)
+	errs = append(errs, o.Cost.validate()...)
 	return errors.Join(errs...)
 }
 

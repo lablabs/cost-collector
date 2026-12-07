@@ -716,6 +716,10 @@ only in remote-grpc and remote-nats.
     - "--pricing-job-timeout={{ .jobTimeout }}"
     {{- end }}
     {{- end }}
+    {{- with .Values.collector.cost }}
+    - "--cost-schedule={{ .schedule }}"
+    - "--cost-recompute-period={{ .recomputePeriod }}"
+    {{- end }}
     {{- range .Values.collector.extraArgs }}
     - {{ . | quote }}
     {{- end }}

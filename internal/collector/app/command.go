@@ -23,6 +23,7 @@ import (
 	"github.com/lablabs/cost-collector/internal/auth"
 	"github.com/lablabs/cost-collector/internal/cliutil"
 	"github.com/lablabs/cost-collector/internal/collector/api"
+	"github.com/lablabs/cost-collector/internal/collector/costs"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
 	"github.com/lablabs/cost-collector/internal/collector/jobs"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
@@ -385,6 +386,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	// The report writer and the price jobs share one ClickHouse setting set.
 	var w store.Writer = store.Nop{}
 	var cfg store.Config
+	var cs *costs.Store
 	if o.ClickHouse.Enabled() {
 		if cfg, err = o.ClickHouse.Config(); err != nil {
 			return err
@@ -396,11 +398,27 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		defer func() { _ = ch.Close() }()
 		w = ch
 		log.Info("clickhouse enabled", "host", cfg.Host(), "database", cfg.Database)
+		// The node cost job and the cost API share one store. The shutdown closes it after the job runner stopped.
+		cs = costs.New(cfg, log.WithName("costs"))
+		apiCfg.Costs = costReader(cs)
+		if apiCfg.External != nil {
+			log.Info("cost endpoints enabled", "basePath", api.ExternalBasePath)
+		}
 	}
 
-	schedules, closeStore, err := o.schedules(ctx, log, cfg)
+	schedules, closePrices, err := o.schedules(ctx, log, cfg, cs)
 	if err != nil {
+		if cs != nil {
+			err = errors.Join(err, cs.Close())
+		}
 		return err
+	}
+	closeStore := func() error {
+		var errs []error
+		if cs != nil {
+			errs = append(errs, cs.Close())
+		}
+		return errors.Join(append(errs, closePrices())...)
 	}
 	nr, err := startNATS(ctx, log, o.NATS, verifier, w, stop)
 	if err != nil {
@@ -483,7 +501,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		// The store closes after the job runner stopped, so no running job loses its connection.
 		err := nr.shutdown(sctx)
 		if cerr := closeStore(); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("close price store: %w", cerr))
+			err = errors.Join(err, fmt.Errorf("close store: %w", cerr))
 		}
 		natsDone <- err
 	}()
