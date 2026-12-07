@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/go-logr/logr"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
 	"github.com/lablabs/cost-collector/internal/collector/api/docs"
@@ -25,6 +26,10 @@ type Mount struct {
 type HandlerConfig struct {
 	External *Mount
 	Public   *Mount
+	// Costs reads the allocation data. Nil: the cost routes answer 503 "storage not configured".
+	Costs CostReader
+	// Log receives the store errors of the handlers. The zero value discards them.
+	Log logr.Logger
 }
 
 // NewHandler returns the API router. The caller mounts it with mux.Handle("/api/", h).
@@ -32,7 +37,7 @@ type HandlerConfig struct {
 func NewHandler(cfg HandlerConfig) http.Handler {
 	mux := http.NewServeMux()
 	if m := cfg.External; m != nil {
-		externalRoutes(mux, ExternalBasePath, Authenticate(m.Verifier, m.Ready))
+		externalRoutes(mux, ExternalBasePath, Authenticate(m.Verifier, m.Ready), cfg.Costs, cfg.Log)
 	}
 	if m := cfg.Public; m != nil {
 		publicRoutes(mux, PublicBasePath, Authenticate(m.Verifier, m.Ready))
@@ -49,8 +54,11 @@ func NewHandler(cfg HandlerConfig) http.Handler {
 }
 
 // externalRoutes registers the routes of the external API under base. Each route uses auth.
-func externalRoutes(mux *http.ServeMux, base string, auth func(http.Handler) http.Handler) {
+func externalRoutes(mux *http.ServeMux, base string, auth func(http.Handler) http.Handler, costs CostReader, log logr.Logger) {
+	h := costHandlers{costs: costs, log: log}
 	mux.Handle("GET "+base+"/whoami", auth(http.HandlerFunc(whoami)))
+	mux.Handle("GET "+base+"/allocation", auth(http.HandlerFunc(h.allocation)))
+	mux.Handle("GET "+base+"/allocation/values", auth(http.HandlerFunc(h.values)))
 }
 
 // publicRoutes registers the routes of the public API under base. Each route uses auth.

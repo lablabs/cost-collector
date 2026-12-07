@@ -15,6 +15,220 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/external/allocation": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Splits the node cost over the pods by their requests and sums it by the aggregate keys. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "Cost allocation of pods to groups",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start of the range: epoch milliseconds or RFC3339",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End of the range (exclusive): epoch milliseconds or RFC3339",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Bucket size, for example 15m, 1h, 1d or 1w; empty gives one total per group",
+                        "name": "step",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "default": "cluster",
+                        "description": "Comma list of cluster, namespace, workload, label:\u003ckey\u003e, namespace_label:\u003ckey\u003e",
+                        "name": "aggregate",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Only these clusters; repeat or use a comma list",
+                        "name": "cluster",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Only these namespaces; repeat or use a comma list",
+                        "name": "namespace",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "default": "all",
+                        "description": "all, none or a comma list of namespaces",
+                        "name": "exclude_daemonsets",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "long",
+                            "wide"
+                        ],
+                        "type": "string",
+                        "default": "long",
+                        "description": "long or wide; wide needs step",
+                        "name": "format",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "cost_per_hour",
+                            "cost"
+                        ],
+                        "type": "string",
+                        "default": "cost_per_hour",
+                        "description": "Value of the wide format",
+                        "name": "metric",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.allocationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/external/allocation/values": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "Values of a group field",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start of the range: epoch milliseconds or RFC3339",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End of the range (exclusive): epoch milliseconds or RFC3339",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "cluster, namespace, workload, label, label:\u003ckey\u003e, namespace_label or namespace_label:\u003ckey\u003e; label without key lists the label keys",
+                        "name": "field",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Only these clusters; repeat or use a comma list",
+                        "name": "cluster",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ValuesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/external/whoami": {
             "get": {
                 "security": [
@@ -91,6 +305,25 @@ const docTemplate = `{
                 }
             }
         },
+        "api.ValueItem": {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.ValuesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ValueItem"
+                    }
+                }
+            }
+        },
         "api.WhoamiResponse": {
             "type": "object",
             "properties": {
@@ -105,6 +338,55 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "api.allocationResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "description": "[]longRow or []map[string]any (wide)"
+                },
+                "data_until": {
+                    "description": "epoch ms; null when no data",
+                    "type": "integer"
+                },
+                "gaps": {
+                    "$ref": "#/definitions/api.gapsInfo"
+                },
+                "model": {
+                    "$ref": "#/definitions/api.modelInfo"
+                }
+            }
+        },
+        "api.gapsInfo": {
+            "type": "object",
+            "properties": {
+                "pods_without_node": {
+                    "type": "integer"
+                },
+                "unpriced_nodes": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.modelInfo": {
+            "type": "object",
+            "properties": {
+                "basis": {
+                    "type": "string"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "exclude_daemonsets": {
+                    "description": "\"all\", \"none\" or the namespace list"
+                },
+                "idle": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
                 }
             }
         }

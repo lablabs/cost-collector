@@ -5,6 +5,18 @@ definitions:
       error:
         type: string
     type: object
+  api.ValueItem:
+    properties:
+      value:
+        type: string
+    type: object
+  api.ValuesResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.ValueItem'
+        type: array
+    type: object
   api.WhoamiResponse:
     properties:
       expires_at:
@@ -16,6 +28,38 @@ definitions:
           type: string
         type: array
     type: object
+  api.allocationResponse:
+    properties:
+      data:
+        description: '[]longRow or []map[string]any (wide)'
+      data_until:
+        description: epoch ms; null when no data
+        type: integer
+      gaps:
+        $ref: '#/definitions/api.gapsInfo'
+      model:
+        $ref: '#/definitions/api.modelInfo'
+    type: object
+  api.gapsInfo:
+    properties:
+      pods_without_node:
+        type: integer
+      unpriced_nodes:
+        type: integer
+    type: object
+  api.modelInfo:
+    properties:
+      basis:
+        type: string
+      currency:
+        type: string
+      exclude_daemonsets:
+        description: '"all", "none" or the namespace list'
+      idle:
+        type: string
+      version:
+        type: string
+    type: object
 info:
   contact: {}
   description: 'HTTP APIs of the cost collector: /external for services, /public for
@@ -23,6 +67,154 @@ info:
   title: Cost Collector API
   version: "1"
 paths:
+  /external/allocation:
+    get:
+      description: Splits the node cost over the pods by their requests and sums it
+        by the aggregate keys. The tenants come from the token. The step is rounded
+        up to a multiple of 15m and to the largest node cost window of the range;
+        the rows report the step used.
+      parameters:
+      - description: 'Start of the range: epoch milliseconds or RFC3339'
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: 'End of the range (exclusive): epoch milliseconds or RFC3339'
+        in: query
+        name: to
+        required: true
+        type: string
+      - description: Bucket size, for example 15m, 1h, 1d or 1w; empty gives one total
+          per group
+        in: query
+        name: step
+        type: string
+      - default: cluster
+        description: Comma list of cluster, namespace, workload, label:<key>, namespace_label:<key>
+        in: query
+        name: aggregate
+        type: string
+      - collectionFormat: multi
+        description: Only these clusters; repeat or use a comma list
+        in: query
+        items:
+          type: string
+        name: cluster
+        type: array
+      - collectionFormat: multi
+        description: Only these namespaces; repeat or use a comma list
+        in: query
+        items:
+          type: string
+        name: namespace
+        type: array
+      - default: all
+        description: all, none or a comma list of namespaces
+        in: query
+        name: exclude_daemonsets
+        type: string
+      - default: long
+        description: long or wide; wide needs step
+        enum:
+        - long
+        - wide
+        in: query
+        name: format
+        type: string
+      - default: cost_per_hour
+        description: Value of the wide format
+        enum:
+        - cost_per_hour
+        - cost
+        in: query
+        name: metric
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.allocationResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Cost allocation of pods to groups
+  /external/allocation/values:
+    get:
+      parameters:
+      - description: 'Start of the range: epoch milliseconds or RFC3339'
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: 'End of the range (exclusive): epoch milliseconds or RFC3339'
+        in: query
+        name: to
+        required: true
+        type: string
+      - description: cluster, namespace, workload, label, label:<key>, namespace_label
+          or namespace_label:<key>; label without key lists the label keys
+        in: query
+        name: field
+        required: true
+        type: string
+      - collectionFormat: multi
+        description: Only these clusters; repeat or use a comma list
+        in: query
+        items:
+          type: string
+        name: cluster
+        type: array
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ValuesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Values of a group field
   /external/whoami:
     get:
       produces:

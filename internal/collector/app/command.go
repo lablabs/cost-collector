@@ -373,7 +373,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		return err
 	}
 
-	var apiCfg api.HandlerConfig
+	apiCfg := api.HandlerConfig{Log: log.WithName("api")}
 	if apiCfg.External, err = newAPIMount(ctx, log, o.ExternalAPI); err != nil {
 		return err
 	}
