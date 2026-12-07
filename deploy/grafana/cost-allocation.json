@@ -261,6 +261,11 @@
               "selector": "cost",
               "text": "Unallocated cost",
               "type": "number"
+            },
+            {
+              "selector": "kind",
+              "text": "kind",
+              "type": "string"
             }
           ],
           "filterExpression": "kind == 'unallocated'"
@@ -321,8 +326,56 @@
             },
             "properties": [
               {
+                "id": "displayName",
+                "value": "Unallocated cost"
+              },
+              {
                 "id": "unit",
                 "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pods without node"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Pods without node"
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Unpriced nodes"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Unpriced nodes"
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
               }
             ]
           }
@@ -340,7 +393,16 @@
         "graphMode": "none",
         "textMode": "value_and_name"
       },
-      "transformations": []
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "kind": true
+            }
+          }
+        }
+      ]
     },
     {
       "id": 2,
@@ -560,6 +622,11 @@
               "selector": "complete",
               "text": "Complete",
               "type": "boolean"
+            },
+            {
+              "selector": "kind",
+              "text": "kind",
+              "type": "string"
             }
           ],
           "filterExpression": "kind == 'allocation'"
@@ -607,6 +674,22 @@
       },
       "transformations": [
         {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "kind": true
+            },
+            "indexByName": {
+              "Workload": 0,
+              "Cluster": 1,
+              "Cost": 2,
+              "Cost per hour": 3,
+              "Pod hours": 4,
+              "Complete": 5
+            }
+          }
+        },
+        {
           "id": "sortBy",
           "options": {
             "sort": [
@@ -623,7 +706,7 @@
       "id": 5,
       "title": "Cost by app label",
       "description": "Total cost of the pods for each value of the pod label app. Pods without the label are in the group with no value.",
-      "type": "bargauge",
+      "type": "barchart",
       "gridPos": {
         "x": 14,
         "y": 21,
@@ -653,7 +736,7 @@
           "root_selector": "data",
           "columns": [
             {
-              "selector": "`label:app`",
+              "selector": "label:app",
               "text": "app",
               "type": "string"
             },
@@ -661,6 +744,11 @@
               "selector": "cost",
               "text": "Cost",
               "type": "number"
+            },
+            {
+              "selector": "kind",
+              "text": "kind",
+              "type": "string"
             }
           ],
           "filterExpression": "kind == 'allocation'"
@@ -676,17 +764,44 @@
       },
       "options": {
         "orientation": "horizontal",
-        "displayMode": "gradient",
-        "reduceOptions": {
-          "calcs": [
-            "sum"
-          ],
-          "fields": "/^Cost$/",
-          "values": true
+        "xField": "app",
+        "showValue": "always",
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
         },
-        "namePlacement": "left"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        },
+        "barWidth": 0.8,
+        "groupWidth": 0.7,
+        "stacking": "none",
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
       },
-      "transformations": []
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "kind": true
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Cost",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

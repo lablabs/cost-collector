@@ -15,9 +15,9 @@ The model is in [cost-model.md](../../docs/protocol/cost-model.md).
 
 1. Install the plugin: `grafana cli plugins install yesoreyeram-infinity-datasource`, or install it in the Grafana UI.
 2. Add a data source of type Infinity.
-3. Set **Base URL** to the HTTP address of the collector, for example `https://cost.example.com`. The dashboard queries use paths that start with `/api/v1/external/`. Infinity adds the base URL.
+3. Set **Base URL** to the HTTP address of the collector, for example `https://cost.example.com`. When Grafana runs in the same cluster, use the Service: `http://<release>-collector.<namespace>.svc.cluster.local:8080`. Then the collector needs no Ingress. The dashboard queries use paths that start with `/api/v1/external/`. Infinity adds the base URL.
 4. Under **Network**, set **Allowed hosts** to the same address. Infinity blocks all other hosts.
-5. Under **Authentication**, turn on **Bearer token** (or add a **Secure header**) with the name `Authorization` and the value `Bearer <token>`. Replace `<token>` with the token. Grafana stores the value encrypted.
+5. Under **Headers**, add a secure header with the name `Authorization` and the value `Bearer <token>`. Replace `<token>` with the token. Grafana stores the value encrypted.
 6. Select **Save & test**.
 
 Never put the token in the dashboard JSON or in a repository.
@@ -46,7 +46,7 @@ Never put the token in the dashboard JSON or in a repository.
 | Cluster cost per hour | wide, `aggregate=cluster` | The sum of the node costs. |
 | Cost per hour by namespace | wide, `aggregate=namespace`, stacked | The series `__unallocated__` is the node cost that no pod pays. The series `__none__` is a group value that is `null`. |
 | Top workloads | long, total, `aggregate=workload` | Sorted by cost. |
-| Cost by app label | long, total, `aggregate=label:app` | Change the key in the query to use another pod label. |
+| Cost by app label | long, total, `aggregate=label:app`, horizontal bar chart | Change the key in the URL and in the column selector to use another pod label. Write the selector without quotes or backticks, for example `label:app`. The bar without a name is the cost of the pods without the label. |
 
 Each query uses the JSON type, the backend parser, the root selector `data` and the time macros `${__from}` and `${__to}` (epoch milliseconds).
 The wide panels let Grafana convert the `time` field.
@@ -59,5 +59,5 @@ The wide panels let Grafana convert the `time` field.
 
 ## Known limits
 
-- The dashboard is tested only by JSON validation and API calls. Check the panels in your Grafana before you rely on them.
+- The dashboard is tested on Grafana 12.4.5 with Infinity 4.1.8, against the test cluster data (3 days, 60 nodes).
 - The panel queries need the API to answer for the time range. A range longer than 11,000 buckets at the selected `step` gives an error. Use a larger `step`.
