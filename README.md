@@ -532,7 +532,7 @@ Install [mise](https://mise.jdx.dev), then run `mise install` in the repo root. 
 |---|---|
 | `mise run test` | Unit tests. No cluster needed. |
 | `mise run test:e2e` | E2E tests in a kind cluster. It installs Traefik (`TRAEFIK_CHART_VERSION`) as the ingress controller. It refuses to run when the kubectl context is not `kind-$KIND_CLUSTER`. Needs Docker. `SKIP_CLEANUP=true` keeps the cluster. |
-| `mise run test:clickhouse` | ClickHouse integration tests of the report store and the price store in a Docker container (`$CLICKHOUSE_IMAGE`). Needs Docker. |
+| `mise run test:clickhouse` | ClickHouse integration tests of the report store, the price store and the node cost in a Docker container (`$CLICKHOUSE_IMAGE`). Needs Docker. |
 | `mise run build` | Build both binaries into `./build`. |
 | `mise run lint` | golangci-lint, helm lint (plain and with each `ci/` values file) and buf lint. |
 | `mise run helm:template` | Render the chart with each `ci/` values file into `build/helm/`. |

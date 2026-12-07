@@ -514,7 +514,7 @@ run = [
 ]
 
 [tasks."test:clickhouse"]
-description = "Run the ClickHouse integration tests (store and price store) in a Docker container ($CLICKHOUSE_IMAGE)"
+description = "Run the ClickHouse integration tests (store, price store and node cost) in a Docker container ($CLICKHOUSE_IMAGE)"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -527,7 +527,7 @@ if [ -z "${DOCKER_HOST:-}" ]; then
     export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
   fi
 fi
-go test -race -tags clickhouse -count=1 -timeout 10m ./internal/collector/store/... ./internal/collector/pricing/clickhouse/...
+go test -race -tags clickhouse -count=1 -timeout 10m ./internal/collector/store/... ./internal/collector/pricing/clickhouse/... ./internal/collector/costs/...
 """
 
 [tasks."test:e2e"]

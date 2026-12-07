@@ -43,7 +43,7 @@ Everything runs through **mise** from the repo root. There is no Makefile. `mise
 
 - `mise run test` runs unit tests. They use the controller-runtime fake client and `httptest`, not envtest, so they need no cluster.
 - `mise run test:e2e` creates a kind cluster, builds and loads both images, installs the chart and runs `test/e2e` (Ginkgo, build tag `e2e`). It deletes the cluster at the end; `SKIP_CLEANUP=true` keeps it. Needs a running Docker daemon (locally: `colima start`).
-- `mise run test:clickhouse` runs the ClickHouse integration tests (build tag `clickhouse`: report store and price store) in a Docker container (`$CLICKHOUSE_IMAGE`). Needs a running Docker daemon.
+- `mise run test:clickhouse` runs the ClickHouse integration tests (build tag `clickhouse`: report store, price store and node cost) in a Docker container (`$CLICKHOUSE_IMAGE`). Needs a running Docker daemon.
 - `mise run build` writes binaries to `./build` (git-ignored).
 - `mise run lint` runs golangci-lint, `helm lint` and `buf lint`.
 - `mise run generate` makes the Go code and `docs/protocol/api.md` from the proto files (buf), and the Swagger document from the API annotations (swag). `mise run generate:check` fails when the committed files differ.
