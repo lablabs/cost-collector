@@ -3,10 +3,13 @@
 package e2e
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -53,12 +56,18 @@ var _ = Describe("ClickHouse storage", Ordered, func() {
 		Expect(utils.KubectlApply("-n", namespace, "create", "secret", "generic", "ch-creds",
 			"--from-literal=username=cost", "--from-literal=password=e2e-p@ss")).To(Succeed())
 
-		By("installing the Helm chart in local-grpc mode with ClickHouse")
+		By("installing the Helm chart in local-grpc mode with ClickHouse and the external API")
+		_, publicJWKS, err := authKeys()
+		Expect(err).NotTo(HaveOccurred())
 		Expect(helmInstall(release, namespace,
 			"--set", "mode=local-grpc",
 			"--set", "agent.report.window="+reportWindow,
 			"--set", "collector.clickhouse.url=clickhouse://clickhouse.clickhouse:9000",
 			"--set", "collector.clickhouse.existingSecret=ch-creds",
+			"--set", "collector.externalApi.enabled=true",
+			"--set-file", "collector.externalApi.auth.jwks.value="+publicJWKS,
+			// Run the node cost job every minute, so node_cost fills within the timeout.
+			"--set", "collector.cost.schedule=0 * * * * *",
 		)).To(Succeed())
 	})
 
@@ -87,7 +96,7 @@ var _ = Describe("ClickHouse storage", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.Fields(out)).To(ConsistOf(
 			"goose_db_version", "pod_usage", "node_usage", "namespace_info", "report_log",
-			"ec2_spot_prices", "ec2_ondemand_prices"))
+			"ec2_spot_prices", "ec2_ondemand_prices", "node_cost"))
 		Expect(out).NotTo(ContainSubstring("_migration_lock"))
 	})
 
@@ -154,5 +163,55 @@ var _ = Describe("ClickHouse storage", Ordered, func() {
 		n, err := queryCount("SELECT count() FROM k8s_cost.report_log FINAL WHERE tenant_id='local' AND NOT startsWith(report_id, '" + clusterID + "')")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(n).To(BeZero(), "every report_id starts with the cluster ID")
+	})
+
+	It("serves the allocation of the node cost rows through the external API", func() {
+		By("waiting for the node cost job to write node_cost rows")
+		Eventually(func(g Gomega) {
+			n, err := queryCount("SELECT count() FROM k8s_cost.node_cost FINAL WHERE tenant_id='local'")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(n).To(BeNumerically(">", 0))
+		}, 3*time.Minute, interval).Should(Succeed())
+
+		By("calling the allocation endpoint with a cost-reader token")
+		token, err := signToken("--tenant-id", "local", "--role", "cost-reader")
+		Expect(err).NotTo(HaveOccurred())
+		now := time.Now()
+		url := fmt.Sprintf("http://%s-cost-collector-collector.%s:8080/api/v1/external/allocation?from=%d&to=%d&aggregate=namespace",
+			release, namespace, now.Add(-time.Hour).UnixMilli(), now.UnixMilli())
+		out, err := curlInCluster(namespace, "-H", "Authorization: Bearer "+token,
+			"-w", "\nHTTP_STATUS:%{http_code}", url)
+		Expect(err).NotTo(HaveOccurred(), out)
+		i := strings.LastIndex(out, "\nHTTP_STATUS:")
+		Expect(i).To(BeNumerically(">=", 0), out)
+		Expect(out[i:]).To(Equal("\nHTTP_STATUS:200"), out)
+
+		var resp struct {
+			Model struct {
+				Version string `json:"version"`
+			} `json:"model"`
+			Gaps struct {
+				UnpricedNodes int `json:"unpriced_nodes"`
+			} `json:"gaps"`
+			Data []struct {
+				Kind string  `json:"kind"`
+				Cost float64 `json:"cost"`
+			} `json:"data"`
+		}
+		Expect(json.Unmarshal([]byte(out[:i]), &resp)).To(Succeed(), out)
+		Expect(resp.Model.Version).To(Equal("v1"))
+
+		allocations := 0
+		var sum float64
+		for _, row := range resp.Data {
+			if row.Kind == "allocation" {
+				allocations++
+			}
+			sum += row.Cost
+		}
+		Expect(allocations).To(BeNumerically(">", 0), out)
+		// kind nodes have no AWS prices, so every node is unpriced and every cost is 0.
+		Expect(resp.Gaps.UnpricedNodes).To(BeNumerically(">", 0), out)
+		Expect(sum).To(BeZero(), out)
 	})
 })
