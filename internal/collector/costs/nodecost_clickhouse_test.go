@@ -10,6 +10,7 @@ import (
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/go-logr/logr/testr"
 
 	"github.com/lablabs/cost-collector/internal/collector/store"
@@ -112,7 +113,7 @@ type costRow struct {
 func readCost(t *testing.T, s *Store, db string, start time.Time) costRow {
 	t.Helper()
 	ctx := context.Background()
-	rows, err := s.conn.Query(ctx, fmt.Sprintf(`SELECT price_source, toFloat64(price_per_hour), toFloat64(cost), run_seconds
+	rows, err := testConn(t, s).Query(ctx, fmt.Sprintf(`SELECT price_source, toFloat64(price_per_hour), toFloat64(cost), run_seconds
 		FROM %s.node_cost FINAL WHERE node_uid = 'n1' AND window_start = '%s'`, db, chTime(start)))
 	if err != nil {
 		t.Fatal(err)
@@ -270,7 +271,7 @@ func TestComputeNodeCost(t *testing.T) {
 			t.Fatalf("ComputeNodeCost = %d, %v; want 2, nil", n, err)
 		}
 		var total uint64
-		if err := s.conn.QueryRow(context.Background(), "SELECT count() FROM "+db+".node_cost").Scan(&total); err != nil {
+		if err := testConn(t, s).QueryRow(context.Background(), "SELECT count() FROM "+db+".node_cost").Scan(&total); err != nil {
 			t.Fatal(err)
 		}
 		if total != 2 {
@@ -334,4 +335,14 @@ func TestComputeNodeCost(t *testing.T) {
 			t.Fatalf("to = %v, want %v", to, want)
 		}
 	})
+}
+
+// testConn returns the connection of the store; it connects when needed.
+func testConn(t *testing.T, s *Store) driver.Conn {
+	t.Helper()
+	conn, err := s.ready(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
 }

@@ -52,7 +52,7 @@ func TestStoreRetriesConnectAfterFailure(t *testing.T) {
 	fc := &fakeConn{}
 	calls := 0
 	s := New(testConfig("cost"), logr.Discard())
-	s.dial = func(context.Context) (driver.Conn, error) {
+	s.lazy.Dial = func(context.Context) (driver.Conn, error) {
 		calls++
 		if calls == 1 {
 			return nil, errors.New("down")
@@ -82,7 +82,7 @@ func TestStoreRetriesConnectAfterFailure(t *testing.T) {
 func TestStoreRunsNoDDL(t *testing.T) {
 	fc := &fakeConn{}
 	s := New(testConfig("cost"), logr.Discard())
-	s.dial = func(context.Context) (driver.Conn, error) { return fc, nil }
+	s.lazy.Dial = func(context.Context) (driver.Conn, error) { return fc, nil }
 	if _, _, err := s.LatestSpotTime(context.Background(), "eu-west-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestStoreRunsNoDDL(t *testing.T) {
 
 func TestNewRejectsBadDatabaseName(t *testing.T) {
 	s := New(testConfig("a; DROP"), logr.Discard())
-	s.dial = func(context.Context) (driver.Conn, error) { return &fakeConn{}, nil }
+	s.lazy.Dial = func(context.Context) (driver.Conn, error) { return &fakeConn{}, nil }
 	if _, _, err := s.LatestSpotTime(context.Background(), "r"); err == nil {
 		t.Fatal("want error for bad database name")
 	}
@@ -101,7 +101,7 @@ func TestNewRejectsBadDatabaseName(t *testing.T) {
 
 func TestEmptyInsertsMakeNoCall(t *testing.T) {
 	s := New(testConfig("cost"), logr.Discard())
-	s.dial = func(context.Context) (driver.Conn, error) { t.Fatal("dial called"); return nil, nil }
+	s.lazy.Dial = func(context.Context) (driver.Conn, error) { t.Fatal("dial called"); return nil, nil }
 	if err := s.InsertSpotPrices(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}

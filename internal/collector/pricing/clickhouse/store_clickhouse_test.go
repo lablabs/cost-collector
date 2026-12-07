@@ -8,6 +8,7 @@ import (
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/go-logr/logr/testr"
 
 	"github.com/lablabs/cost-collector/internal/collector/pricing"
@@ -45,7 +46,7 @@ func newTestStore(t *testing.T) (*Store, string) {
 func count(t *testing.T, s *Store, q string) uint64 {
 	t.Helper()
 	var n uint64
-	if err := s.conn.QueryRow(context.Background(), q).Scan(&n); err != nil {
+	if err := testConn(t, s).QueryRow(context.Background(), q).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -121,4 +122,14 @@ func TestClickHouseOnDemandPublicationLatest(t *testing.T) {
 	if err != nil || !ok || got != "20260201" {
 		t.Fatalf("got %q %v %v", got, ok, err)
 	}
+}
+
+// testConn returns the connection of the store; it connects when needed.
+func testConn(t *testing.T, s *Store) driver.Conn {
+	t.Helper()
+	conn, err := s.ready(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
 }

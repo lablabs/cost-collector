@@ -4,7 +4,6 @@ package clickhouse
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -16,65 +15,23 @@ import (
 
 var _ pricing.PriceStore = (*Store)(nil)
 
-type dialFunc func(ctx context.Context) (driver.Conn, error)
-
 // Store keeps EC2 prices in ClickHouse.
 // The goose migrations of internal/collector/store create its tables; the store runs no DDL.
 type Store struct {
 	cfg  store.Config
-	log  logr.Logger
-	dial dialFunc
-
-	mu   sync.Mutex
-	conn driver.Conn
+	lazy *store.LazyConn
 }
 
 // New returns a store that connects at the first call. It uses the --clickhouse-* settings of the collector.
 func New(cfg store.Config, log logr.Logger) *Store {
-	s := &Store{cfg: cfg, log: log}
-	s.dial = s.dialClickHouse
-	return s
+	return &Store{cfg: cfg, lazy: store.NewLazyConn(cfg, log, "ClickHouse store ready")}
 }
 
 // Close closes the connection, if the store opened one.
-func (s *Store) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.conn == nil {
-		return nil
-	}
-	err := s.conn.Close()
-	s.conn = nil
-	return err
-}
+func (s *Store) Close() error { return s.lazy.Close() }
 
-// dialClickHouse makes the connection from the config with the shared client options of the store package.
-func (s *Store) dialClickHouse(context.Context) (driver.Conn, error) {
-	return store.Dial(s.cfg)
-}
-
-// ready connects and pings the server when this did not succeed before.
-func (s *Store) ready(ctx context.Context) (driver.Conn, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.conn != nil {
-		return s.conn, nil
-	}
-	if err := validateIdentifier(s.cfg.Database); err != nil {
-		return nil, err
-	}
-	conn, err := s.dial(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := conn.Ping(ctx); err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("ping ClickHouse at %s: %w", s.cfg.Host(), err)
-	}
-	s.conn = conn
-	s.log.Info("ClickHouse store ready", "host", s.cfg.Host(), "database", s.cfg.Database)
-	return conn, nil
-}
+// ready returns the connection; it connects at the first call.
+func (s *Store) ready(ctx context.Context) (driver.Conn, error) { return s.lazy.Ready(ctx) }
 
 // LatestSpotTime returns the newest stored spot timestamp of the region.
 func (s *Store) LatestSpotTime(ctx context.Context, region string) (time.Time, bool, error) {
