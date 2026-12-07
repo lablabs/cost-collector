@@ -18,6 +18,10 @@ type fakeStore struct {
 	hasLate          bool
 	sinceArg         time.Time
 	calls            []computeCall
+	firstComp        time.Time
+	hasFirstComp     bool
+	failOnCall       int // 1-based; 0 means never
+	attempts         int
 	err              error
 }
 
@@ -25,11 +29,18 @@ func (f *fakeStore) ComputeNodeCost(_ context.Context, from, to, at time.Time) (
 	if f.err != nil {
 		return 0, f.err
 	}
+	f.attempts++
+	if f.failOnCall != 0 && f.attempts == f.failOnCall {
+		return 0, errors.New("compute failed")
+	}
 	f.calls = append(f.calls, computeCall{from, to, at})
 	return 1, nil
 }
 func (f *fakeStore) LastComputedAt(context.Context) (time.Time, bool, error) {
 	return f.last, f.hasLast, f.err
+}
+func (f *fakeStore) EarliestComputed(context.Context) (time.Time, bool, error) {
+	return f.firstComp, f.hasFirstComp, f.err
 }
 func (f *fakeStore) EarliestUsage(context.Context) (time.Time, bool, error) {
 	return f.earliest, f.hasEarl, f.err
@@ -91,7 +102,7 @@ func TestJobNoData(t *testing.T) {
 }
 
 func TestJobRecent(t *testing.T) {
-	f := &fakeStore{last: ts("2026-12-07 10:05"), hasLast: true, earliest: ts("2026-12-01 00:00"), hasEarl: true}
+	f := &fakeStore{last: ts("2026-12-07 10:05"), hasLast: true, firstComp: ts("2026-12-01 00:00"), hasFirstComp: true, earliest: ts("2026-12-01 00:00"), hasEarl: true}
 	if err := runJob(t, f, "2026-12-07 10:20"); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +119,7 @@ func TestJobRecent(t *testing.T) {
 
 func TestJobLateReports(t *testing.T) {
 	f := &fakeStore{
-		last: ts("2026-12-07 10:05"), hasLast: true, earliest: ts("2026-12-01 00:00"), hasEarl: true,
+		last: ts("2026-12-07 10:05"), hasLast: true, firstComp: ts("2026-12-01 00:00"), hasFirstComp: true, earliest: ts("2026-12-01 00:00"), hasEarl: true,
 		lateFrom: ts("2026-12-06 09:00"), lateTo: ts("2026-12-06 09:30"), hasLate: true,
 	}
 	if err := runJob(t, f, "2026-12-07 10:20"); err != nil {
@@ -117,11 +128,11 @@ func TestJobLateReports(t *testing.T) {
 	if len(f.calls) != 2 {
 		t.Fatalf("calls = %v", f.calls)
 	}
-	late := f.calls[1]
+	late := f.calls[0]
 	if !late.from.Equal(ts("2026-12-06 09:00")) || !late.to.Equal(ts("2026-12-06 09:30")) {
 		t.Fatalf("late call = %v", late)
 	}
-	if !late.at.Equal(f.calls[0].at) {
+	if !late.at.Equal(f.calls[1].at) {
 		t.Fatal("computedAt differs between calls")
 	}
 }
@@ -131,5 +142,64 @@ func TestJobErrorReturned(t *testing.T) {
 	f := &fakeStore{err: boom}
 	if err := runJob(t, f, "2026-12-07 10:05"); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestJobBackfillResumes(t *testing.T) {
+	f := &fakeStore{
+		last: ts("2026-12-07 10:05"), hasLast: true,
+		earliest: ts("2026-12-04 20:48"), hasEarl: true,
+		firstComp: ts("2026-12-06 00:00"), hasFirstComp: true,
+	}
+	if err := runJob(t, f, "2026-12-07 10:20"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 3 {
+		t.Fatalf("calls = %v, want 2 gap chunks and the recent range", f.calls)
+	}
+	if !f.calls[0].from.Equal(ts("2026-12-04 20:45")) || !f.calls[1].to.Equal(ts("2026-12-06 00:00")) || !f.calls[0].to.Equal(f.calls[1].from) {
+		t.Fatalf("gap calls = %v", f.calls[:2])
+	}
+	if !f.calls[2].from.Equal(ts("2026-12-07 08:15")) {
+		t.Fatalf("recent call = %v", f.calls[2])
+	}
+}
+
+func TestJobLateBeforeRecent(t *testing.T) {
+	f := &fakeStore{
+		last: ts("2026-12-07 10:05"), hasLast: true, firstComp: ts("2026-12-01 00:00"), hasFirstComp: true,
+		earliest: ts("2026-12-01 00:00"), hasEarl: true,
+		lateFrom: ts("2026-12-06 09:00"), lateTo: ts("2026-12-06 09:30"), hasLate: true,
+	}
+	if err := runJob(t, f, "2026-12-07 10:20"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 2 || !f.calls[0].from.Equal(ts("2026-12-06 09:00")) || !f.calls[1].from.Equal(ts("2026-12-07 08:15")) {
+		t.Fatalf("calls = %v, want late then recent", f.calls)
+	}
+}
+
+func TestJobLateFailureKeepsMark(t *testing.T) {
+	f := &fakeStore{
+		last: ts("2026-12-07 10:05"), hasLast: true, firstComp: ts("2026-12-01 00:00"), hasFirstComp: true,
+		earliest: ts("2026-12-01 00:00"), hasEarl: true,
+		lateFrom: ts("2026-12-06 09:00"), lateTo: ts("2026-12-06 09:30"), hasLate: true,
+		failOnCall: 1,
+	}
+	if err := runJob(t, f, "2026-12-07 10:20"); err == nil {
+		t.Fatal("want error")
+	}
+	if len(f.calls) != 0 || f.attempts != 1 {
+		t.Fatalf("calls = %v attempts = %d, recent range must not run", f.calls, f.attempts)
+	}
+}
+
+func TestJobChunkError(t *testing.T) {
+	f := &fakeStore{earliest: ts("2026-12-04 20:48"), hasEarl: true, failOnCall: 2}
+	if err := runJob(t, f, "2026-12-07 10:05"); err == nil {
+		t.Fatal("want error")
+	}
+	if len(f.calls) != 1 || f.attempts != 2 {
+		t.Fatalf("calls = %v attempts = %d, want stop at the second chunk", f.calls, f.attempts)
 	}
 }

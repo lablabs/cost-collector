@@ -288,6 +288,9 @@ func TestComputeNodeCost(t *testing.T) {
 		if _, ok, err := s.LastComputedAt(ctx); err != nil || ok {
 			t.Fatalf("LastComputedAt on empty table: ok=%v err=%v, want false, nil", ok, err)
 		}
+		if _, ok, err := s.EarliestComputed(ctx); err != nil || ok {
+			t.Fatalf("EarliestComputed on empty table: ok=%v err=%v, want false, nil", ok, err)
+		}
 		if _, ok, err := s.EarliestUsage(ctx); err != nil || ok {
 			t.Fatalf("EarliestUsage on empty table: ok=%v err=%v, want false, nil", ok, err)
 		}
@@ -307,6 +310,10 @@ func TestComputeNodeCost(t *testing.T) {
 		first, ok, err := s.EarliestUsage(ctx)
 		if want := at(t, "2026-12-05 23:45"); err != nil || !ok || !first.Equal(want) {
 			t.Fatalf("EarliestUsage = %v, %v, %v; want %v, true, nil", first, ok, err, want)
+		}
+
+		if got, ok, err := s.EarliestComputed(ctx); err != nil || !ok || !got.Equal(win) {
+			t.Fatalf("EarliestComputed = %v, %v, %v; want %v, true, nil", got, ok, err, win)
 		}
 
 		since := at(t, "2026-12-06 12:00")

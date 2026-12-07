@@ -120,6 +120,24 @@ func (s *Store) LastComputedAt(ctx context.Context) (time.Time, bool, error) {
 	return ts, true, nil
 }
 
+// EarliestComputed returns min(window_start) of node_cost. It returns false when the table is empty.
+func (s *Store) EarliestComputed(ctx context.Context) (time.Time, bool, error) {
+	conn, err := s.ready(ctx)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	var ts time.Time
+	var n uint64
+	q := fmt.Sprintf("SELECT min(window_start), count() FROM %s.node_cost", s.cfg.Database)
+	if err := conn.QueryRow(ctx, q).Scan(&ts, &n); err != nil {
+		return time.Time{}, false, fmt.Errorf("query earliest node cost: %w", err)
+	}
+	if n == 0 {
+		return time.Time{}, false, nil
+	}
+	return ts, true, nil
+}
+
 // EarliestUsage returns min(window_start) of node_usage. It returns false when the table is empty.
 func (s *Store) EarliestUsage(ctx context.Context) (time.Time, bool, error) {
 	conn, err := s.ready(ctx)

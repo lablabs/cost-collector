@@ -25,6 +25,7 @@ const (
 type NodeCostStore interface {
 	ComputeNodeCost(ctx context.Context, from, to, computedAt time.Time) (int64, error)
 	LastComputedAt(ctx context.Context) (time.Time, bool, error)
+	EarliestComputed(ctx context.Context) (time.Time, bool, error)
 	EarliestUsage(ctx context.Context) (time.Time, bool, error)
 	WindowsReceivedSince(ctx context.Context, since time.Time) (from, to time.Time, ok bool, err error)
 }
@@ -78,6 +79,7 @@ func (j *NodeCostJob) Run(ctx context.Context) error {
 		return fmt.Errorf("last computed at: %w", err)
 	}
 
+	// Order matters: max(computed_at) moves only with the recent range, so it runs last.
 	if !hasLast {
 		from := floor(earliest)
 		rows, err := j.compute(ctx, from, to, computedAt)
@@ -88,11 +90,23 @@ func (j *NodeCostJob) Run(ctx context.Context) error {
 		return nil
 	}
 
-	recentFrom := floor(now.Add(-j.cfg.RecomputePeriod))
-	rows, err := j.compute(ctx, recentFrom, to, computedAt)
+	var rows int64
+	attrs := []any{}
+	firstComputed, _, err := j.st.EarliestComputed(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("earliest computed: %w", err)
 	}
+	if gapTo := floor(firstComputed); earliest.Before(gapTo) {
+		from := floor(earliest)
+		n, err := j.compute(ctx, from, gapTo, computedAt)
+		if err != nil {
+			return err
+		}
+		rows += n
+		attrs = append(attrs, "backfillFrom", from, "backfillTo", gapTo)
+	}
+
+	recentFrom := floor(now.Add(-j.cfg.RecomputePeriod))
 	lateFrom, lateTo, late, err := j.st.WindowsReceivedSince(ctx, last.Add(-lateOverlap))
 	if err != nil {
 		return fmt.Errorf("windows received since: %w", err)
@@ -104,10 +118,16 @@ func (j *NodeCostJob) Run(ctx context.Context) error {
 			return err
 		}
 		rows += n
-		j.log.Info("node cost computed", "recentFrom", recentFrom, "to", to, "lateFrom", from, "lateTo", lto, "rows", rows)
-		return nil
+		attrs = append(attrs, "lateFrom", from, "lateTo", lto)
 	}
-	j.log.Info("node cost computed", "recentFrom", recentFrom, "to", to, "rows", rows)
+
+	n, err := j.compute(ctx, recentFrom, to, computedAt)
+	if err != nil {
+		return err
+	}
+	rows += n
+	attrs = append(attrs, "recentFrom", recentFrom, "to", to, "rows", rows)
+	j.log.Info("node cost computed", attrs...)
 	return nil
 }
 
