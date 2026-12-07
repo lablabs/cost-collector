@@ -497,15 +497,14 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		httpDone <- errors.Join(errs...)
 	}()
 	natsDone := make(chan error, 1)
-	go func() {
-		// The store closes after the job runner stopped, so no running job loses its connection.
-		err := nr.shutdown(sctx)
-		if cerr := closeStore(); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("close store: %w", cerr))
-		}
-		natsDone <- err
-	}()
-	return errors.Join(<-httpDone, <-grpcErr, <-natsDone)
+	go func() { natsDone <- nr.shutdown(sctx) }()
+	// The store closes after the HTTP server and the job runner stopped, so no running request or job loses its connection.
+	httpResult, natsResult := <-httpDone, <-natsDone
+	var closeErr error
+	if cerr := closeStore(); cerr != nil {
+		closeErr = fmt.Errorf("close store: %w", cerr)
+	}
+	return errors.Join(httpResult, <-grpcErr, natsResult, closeErr)
 }
 
 // newMigrateCommand builds the migrate command with the subcommands up, down and status.

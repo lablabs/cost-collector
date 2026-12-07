@@ -398,3 +398,22 @@ func TestShapeModelAndGaps(t *testing.T) {
 		}
 	}
 }
+
+func TestWideSeriesNamedTimeIsReserved(t *testing.T) {
+	p := nsParams(time.Hour, ts(10, 0), ts(11, 0))
+	p.Format = "wide"
+	res := costs.AllocationResult{Rows: []costs.AllocationRow{
+		row(ts(10, 0), costs.KindAllocation, "t1", "c1", sp("time"), 4),
+	}}
+	r, err := shapeAllocation(p, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := longRows(t, r)[0]
+	if g["time"] != float64(ts(10, 0).UnixMilli()) {
+		t.Errorf("time field overwritten: %v", g["time"])
+	}
+	if g["__time__"] != float64(4) {
+		t.Errorf("row = %v", g)
+	}
+}

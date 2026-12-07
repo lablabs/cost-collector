@@ -236,3 +236,17 @@ func TestParseValuesParams(t *testing.T) {
 		t.Error("missing from: want error")
 	}
 }
+
+func TestParseStepBounds(t *testing.T) {
+	for _, ok := range []string{"366d", "52w", "8784h"} {
+		if _, err := parseAllocationParams(q(base + "&step=" + ok)); err != nil && strings.Contains(err.Error(), "at most") {
+			t.Errorf("step %s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"367d", "53w", "9999999999d", "9999999999w", "2562047h", "9999999999999999d", "9223372036854775807w", "9223372036854775807d"} {
+		_, err := parseAllocationParams(q(base + "&step=" + bad))
+		if err == nil || !strings.Contains(err.Error(), "at most 366d") {
+			t.Errorf("step %s: err = %v, want at most 366d", bad, err)
+		}
+	}
+}

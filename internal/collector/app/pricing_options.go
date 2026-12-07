@@ -66,7 +66,7 @@ func (o *Options) addPricingFlags(fs *pflag.FlagSet) {
 		"Base URL of the AWS Price List bulk files (http or https).")
 	fs.StringVar(&p.EC2Endpoint, "pricing-ec2-endpoint", p.EC2Endpoint,
 		"EC2 API endpoint URL (http or https). Empty means the AWS endpoint of each region.")
-	fs.DurationVar(&p.JobTimeout, "pricing-job-timeout", p.JobTimeout, "Maximum run time of one price job.")
+	fs.DurationVar(&p.JobTimeout, "pricing-job-timeout", p.JobTimeout, "Maximum run time of each job run. The price jobs and the node cost job use it.")
 }
 
 // validate returns all problems in the pricing and ClickHouse settings. It checks nothing when the price jobs are off.

@@ -38,7 +38,7 @@ pod_cost = node_cost x pod.run_seconds / sum(run_seconds of the counted pods on 
 
 - A pod that is not counted pays 0.
 - A node with no counted pod pays nothing to the pods. The node cost goes to the row `kind = unallocated`.
-- A pod whose node has no `node_cost` row in that window pays nothing. The count is `gaps.pods_without_node`.
+- A pod whose node has no `node_cost` row in that window pays nothing. The count is `gaps.pods_without_node`. It counts the excluded DaemonSet pods too.
 - A node with `price_source = unpriced` costs 0. The count is `gaps.unpriced_nodes`.
 
 ### DaemonSet setting

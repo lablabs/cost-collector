@@ -14,6 +14,8 @@ import (
 const (
 	// stepUnit is the unit of the bucket size: a step is a multiple of it.
 	stepUnit = 15 * time.Minute
+	// maxStep is the largest step of a request.
+	maxStep = 366 * 24 * time.Hour
 	// maxBuckets is the largest number of buckets of one group in one answer.
 	maxBuckets = 11000
 )
@@ -27,6 +29,9 @@ type allocationParams struct {
 
 // errTenantParam is the error for a tenant parameter: the token selects the tenants.
 var errTenantParam = errors.New("tenant is not a parameter; the token selects the tenants")
+
+// errStepTooLarge is the error for a step above maxStep.
+var errStepTooLarge = errors.New("step must be at most 366d")
 
 // parseAllocationParams reads and checks the parameters of the allocation endpoint; the error text is the 400 message.
 func parseAllocationParams(v url.Values) (allocationParams, error) {
@@ -185,14 +190,19 @@ func parseStep(s string) (time.Duration, error) {
 	}
 	var d time.Duration
 	if n, unit := s[:len(s)-1], s[len(s)-1]; unit == 'd' || unit == 'w' {
-		days, err := strconv.ParseInt(n, 10, 32)
+		days, err := strconv.ParseInt(n, 10, 64)
 		if err != nil {
 			return 0, fmt.Errorf("step %q is not a duration", s)
 		}
-		d = time.Duration(days) * 24 * time.Hour
+		perUnit := int64(1)
 		if unit == 'w' {
-			d *= 7
+			perUnit = 7
 		}
+		if days > int64(maxStep/(24*time.Hour))/perUnit {
+			return 0, errStepTooLarge
+		}
+		days *= perUnit
+		d = time.Duration(days) * 24 * time.Hour
 	} else {
 		var err error
 		if d, err = time.ParseDuration(s); err != nil {
@@ -201,6 +211,9 @@ func parseStep(s string) (time.Duration, error) {
 	}
 	if d <= 0 {
 		return 0, fmt.Errorf("step %q must be positive", s)
+	}
+	if d > maxStep {
+		return 0, errStepTooLarge
 	}
 	return ceilToUnit(d), nil
 }

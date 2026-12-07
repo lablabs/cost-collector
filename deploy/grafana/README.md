@@ -33,8 +33,8 @@ Never put the token in the dashboard JSON or in a repository.
 
 | Variable | Values | Meaning |
 |---|---|---|
-| `cluster` | From the collector (`field=cluster`). Multi-select, with All. | Clusters to show. |
-| `namespace` | From the collector (`field=namespace`). Multi-select, with All. | Namespaces to show. |
+| `cluster` | From the collector (`field=cluster`). Multi-select, with All. All sends an empty list (`allValue` is `,`), which means no filter. | Clusters to show. |
+| `namespace` | From the collector (`field=namespace`). Multi-select, with All. All sends an empty list (`allValue` is `,`), so the unallocated row stays in the answer. | Namespaces to show. |
 | `exclude_daemonsets` | `all`, `none`, `kube-system` | The DaemonSet rule. See [cost-model.md](../../docs/protocol/cost-model.md#daemonset-setting). |
 | `step` | `15m`, `1h`, `6h`, `1d` | Bucket size of the time series. |
 

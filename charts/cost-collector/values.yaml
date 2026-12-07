@@ -425,7 +425,7 @@ collector:
       baseUrl: https://pricing.us-east-1.amazonaws.com
     # EC2 API endpoint URL. Empty means the AWS endpoint of each region.
     ec2Endpoint: ""
-    # Maximum run time of one price job.
+    # Maximum run time of each job run. The price jobs and the node cost job use it.
     jobTimeout: 30m
 
   # Node cost job (all modes). It runs when collector.clickhouse.url is set, and it fills the node_cost table.

@@ -132,7 +132,7 @@ Each row has the field `tenant`.
 | Parameter | Values | Default |
 |---|---|---|
 | `from`, `to` | Epoch milliseconds (Grafana `${__from}`, `${__to}`) or RFC3339. `from` must be before `to`. | required |
-| `step` | Go duration or Grafana interval (`15m`, `1h`, `1d`, `1w`). The API rounds it up to a multiple of 15m, and to at least the largest report window of the range. | none: one total for each group |
+| `step` | Go duration or Grafana interval (`15m`, `1h`, `1d`, `1w`). The API rounds it up to a multiple of 15m, and to at least the largest report window of the range. The largest step is 366d. | none: one total for each group |
 | `aggregate` | Comma list of `cluster`, `namespace`, `workload`, `label:<key>`, `namespace_label:<key>`. A key must not repeat. | `cluster` |
 | `cluster`, `namespace` | Filters. Repeat the parameter or use a comma list. | all |
 | `exclude_daemonsets` | `all`, `none` or a comma list of namespaces | `all` |
@@ -178,7 +178,7 @@ The object has `time` (epoch milliseconds) and one field for each series. The va
 
 - The series name is the group value. With more than one aggregate key, the name joins the values with `/`.
 - Series with the same name add up (for example one namespace in two clusters).
-- A group value that is `null` has the name `__none__`. The unallocated cost has the name `__unallocated__`.
+- A group value that is `null` has the name `__none__`. The unallocated cost has the name `__unallocated__`. A group value `time` has the name `__time__`, because `time` is the time field.
 - With more than one tenant in the answer, each name starts with `<tenant>/`.
 - Each object has all series. A missing value is `0`.
 

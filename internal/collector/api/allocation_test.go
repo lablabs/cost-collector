@@ -183,11 +183,15 @@ func TestAllocationNoDataIsEmptyList(t *testing.T) {
 }
 
 func TestHandlerStepRaisedToWindow(t *testing.T) {
-	fc := &fakeCosts{allocRes: []costs.AllocationResult{{MaxWindow: time.Hour}, {MaxWindow: time.Hour}}}
+	row := costs.AllocationRow{Bucket: time.Unix(1700006400, 0).UTC(), Kind: costs.KindAllocation, Tenant: "one", Cluster: "c1", Groups: []*string{nil}, Cost: 1, PodHours: 1}
+	fc := &fakeCosts{allocRes: []costs.AllocationResult{{MaxWindow: time.Hour}, {MaxWindow: time.Hour, Rows: []costs.AllocationRow{row}}}}
 	rec := get(costHandler(fc, logr.Discard()),
 		"/api/v1/external/allocation?from=1700000100000&to=1700010000000&step=15m", "one")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"step":"1h"`) {
+		t.Fatalf("response does not report step 1h: %s", rec.Body)
 	}
 	if len(fc.allocCalls) != 2 {
 		t.Fatalf("calls %d, want 2", len(fc.allocCalls))

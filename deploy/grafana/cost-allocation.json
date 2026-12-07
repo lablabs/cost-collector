@@ -107,6 +107,7 @@
         "sort": 1,
         "multi": true,
         "includeAll": true,
+        "allValue": ",",
         "current": {},
         "options": [],
         "hide": 0
@@ -148,6 +149,7 @@
         "sort": 1,
         "multi": true,
         "includeAll": true,
+        "allValue": ",",
         "current": {},
         "options": [],
         "hide": 0

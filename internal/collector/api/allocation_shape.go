@@ -19,6 +19,9 @@ const unallocatedSeries = "__unallocated__"
 // noValueSeries is the wide series name of a group value that is null.
 const noValueSeries = "__none__"
 
+// timeSeries is the wide series name of a group value "time"; the plain name is the time field.
+const timeSeries = "__time__"
+
 // modelInfo describes the cost model of an answer.
 type modelInfo struct {
 	Version           string `json:"version"`
@@ -376,6 +379,9 @@ func seriesName(r longRow, prefix bool) string {
 	}
 	if prefix {
 		return r.Tenant + "/" + name
+	}
+	if name == "time" {
+		return timeSeries
 	}
 	return name
 }

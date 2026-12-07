@@ -263,7 +263,7 @@ SELECT %[1]s AS bucket, '%[2]s' AS kind, toString(nc.tenant_id) AS tenant, toStr
        sum(nc.cost) AS cost, toFloat64(0) AS pod_hours
 FROM nc
 LEFT JOIN w ON %[4]s
-WHERE w.total = 0
+WHERE ifNull(w.total, 0) = 0
 GROUP BY bucket, tenant, cluster`, bucket("nc.window_start"), KindUnallocated, sep(unallocGroups), join("nc", "w"))
 	}
 

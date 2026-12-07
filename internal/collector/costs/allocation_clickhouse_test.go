@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	ch "github.com/ClickHouse/clickhouse-go/v2"
 )
 
 // exStart is the start of the worked example hour.
@@ -516,5 +518,26 @@ func TestValues(t *testing.T) {
 	})
 	if err != nil || len(got) != 0 {
 		t.Fatalf("Values after the range = %v, %v; want none", got, err)
+	}
+}
+
+// TestAllocationUnallocatedWithJoinUseNulls checks that a node with no pods is unallocated when join_use_nulls is 1.
+func TestAllocationUnallocatedWithJoinUseNulls(t *testing.T) {
+	s, db := newTestStore(t)
+	seedExample(t, db, "t1", nil)
+	seedNodeCost(t, db, nodeCostRow{"t1", "c1", exStart, "idle", "ondemand", 0.5})
+	ctx := ch.Context(context.Background(), ch.WithSettings(ch.Settings{"join_use_nulls": 1}))
+	res, err := s.Allocation(ctx, AllocationQuery{
+		Tenants:           []string{"t1"},
+		From:              exStart,
+		To:                exStart.Add(time.Hour),
+		Aggregate:         []GroupKey{{Kind: "label", Key: "app"}},
+		ExcludeDaemonSets: DaemonSetRule{All: true},
+	})
+	if err != nil {
+		t.Fatalf("Allocation: %v", err)
+	}
+	if got, _ := unallocated(res); !near(got, 0.5) {
+		t.Fatalf("unallocated = %v, want 0.5", got)
 	}
 }

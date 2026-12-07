@@ -713,9 +713,9 @@ only in remote-grpc and remote-nats.
     {{- with .ec2Endpoint }}
     - "--pricing-ec2-endpoint={{ . }}"
     {{- end }}
-    - "--pricing-job-timeout={{ .jobTimeout }}"
     {{- end }}
     {{- end }}
+    - "--pricing-job-timeout={{ .Values.collector.pricing.jobTimeout }}"
     {{- with .Values.collector.cost }}
     - "--cost-schedule={{ .schedule }}"
     - "--cost-recompute-period={{ .recomputePeriod }}"
