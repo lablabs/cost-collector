@@ -22,7 +22,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Splits the node cost over the pods by their requests and sums it by the aggregate keys. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used.",
+                "description": "Splits the node cost over the pods by their run time and sums it by the aggregate keys. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used.",
                 "produces": [
                     "application/json"
                 ],
