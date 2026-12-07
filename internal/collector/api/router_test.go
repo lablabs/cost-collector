@@ -7,10 +7,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lablabs/cost-collector/internal/identity"
 )
 
 func newTestHandler() http.Handler {
-	return NewHandler(HandlerConfig{Verifier: newFake()})
+	return NewHandler(HandlerConfig{External: &Mount{Verifier: newFake()}, Public: &Mount{Verifier: newFake()}})
 }
 
 func get(h http.Handler, path, token string) *httptest.ResponseRecorder {
@@ -28,21 +30,60 @@ func TestWhoami(t *testing.T) {
 	p.Subject = "u1"
 	p.ExpiresAt = exp
 	f.tokens["good"] = p
-	h := NewHandler(HandlerConfig{Verifier: f})
-
-	rec := get(h, "/api/v1/whoami", "good")
-	if rec.Code != 200 {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body)
-	}
-	want := `{"subject":"u1","tenants":["acme","globex"],"expires_at":"2030-01-02T03:04:05Z"}`
-	if got := strings.TrimSpace(rec.Body.String()); got != want {
-		t.Fatalf("got %s want %s", got, want)
+	for _, path := range []string{"/api/v1/external/whoami", "/api/v1/public/whoami"} {
+		var h http.Handler
+		if path == "/api/v1/external/whoami" {
+			h = NewHandler(HandlerConfig{External: &Mount{Verifier: f}})
+		} else {
+			h = NewHandler(HandlerConfig{Public: &Mount{Verifier: f}})
+		}
+		rec := get(h, path, "good")
+		if rec.Code != 200 {
+			t.Fatalf("%s: status %d: %s", path, rec.Code, rec.Body)
+		}
+		want := `{"subject":"u1","tenants":["acme","globex"],"expires_at":"2030-01-02T03:04:05Z"}`
+		if got := strings.TrimSpace(rec.Body.String()); got != want {
+			t.Fatalf("%s: got %s want %s", path, got, want)
+		}
 	}
 }
 
 func TestWhoamiNoToken(t *testing.T) {
-	if rec := get(newTestHandler(), "/api/v1/whoami", ""); rec.Code != 401 {
-		t.Fatalf("status %d", rec.Code)
+	for _, path := range []string{"/api/v1/external/whoami", "/api/v1/public/whoami"} {
+		if rec := get(newTestHandler(), path, ""); rec.Code != 401 {
+			t.Fatalf("%s: status %d", path, rec.Code)
+		}
+	}
+}
+
+// TestMountsUseTheirOwnVerifier checks that each API accepts only the tokens of its own verifier.
+func TestMountsUseTheirOwnVerifier(t *testing.T) {
+	ext, pub := newFake(), &fakeVerifier{tokens: map[string]identity.Principal{"ui": {Subject: "bob", TenantIDs: []string{"acme"}}}}
+	h := NewHandler(HandlerConfig{External: &Mount{Verifier: ext}, Public: &Mount{Verifier: pub}})
+	tests := []struct {
+		path, token string
+		want        int
+	}{
+		{"/api/v1/external/whoami", "good", 200},
+		{"/api/v1/external/whoami", "ui", 401},
+		{"/api/v1/public/whoami", "ui", 200},
+		{"/api/v1/public/whoami", "good", 401},
+	}
+	for _, tt := range tests {
+		if rec := get(h, tt.path, tt.token); rec.Code != tt.want {
+			t.Errorf("%s with %s: status %d, want %d", tt.path, tt.token, rec.Code, tt.want)
+		}
+	}
+}
+
+// TestDisabledMountAnswers404 checks that an API without a Mount has no routes.
+func TestDisabledMountAnswers404(t *testing.T) {
+	h := NewHandler(HandlerConfig{External: &Mount{Verifier: newFake()}})
+	if rec := get(h, "/api/v1/public/whoami", "good"); rec.Code != 404 {
+		t.Fatalf("public whoami without a public Mount: status %d, want 404", rec.Code)
+	}
+	if rec := get(h, "/api/v1/whoami", "good"); rec.Code != 404 {
+		t.Fatalf("old whoami path: status %d, want 404", rec.Code)
 	}
 }
 
@@ -58,10 +99,12 @@ func TestSwaggerJSON(t *testing.T) {
 	if doc["swagger"] != "2.0" || doc["basePath"] != "/api/v1" {
 		t.Fatalf("bad header: %v %v", doc["swagger"], doc["basePath"])
 	}
-	op := doc["paths"].(map[string]any)["/whoami"].(map[string]any)["get"].(map[string]any)
-	sec := op["security"].([]any)
-	if _, ok := sec[0].(map[string]any)["BearerAuth"]; !ok {
-		t.Fatalf("no BearerAuth: %v", sec)
+	for _, path := range []string{"/external/whoami", "/public/whoami"} {
+		op := doc["paths"].(map[string]any)[path].(map[string]any)["get"].(map[string]any)
+		sec := op["security"].([]any)
+		if _, ok := sec[0].(map[string]any)["BearerAuth"]; !ok {
+			t.Fatalf("%s: no BearerAuth: %v", path, sec)
+		}
 	}
 	def := doc["securityDefinitions"].(map[string]any)["BearerAuth"].(map[string]any)
 	if def["in"] != "header" {

@@ -129,6 +129,15 @@ kubectl -n cost-collector create secret generic cost-collector-issuer \
   --from-literal=seed="$(cost-collector dev-issuer-seed)"
 ```
 
+## Upgrade to 0.5.0
+
+Chart 0.5.0 splits the HTTP API into two APIs. Each API has its own token verifier:
+
+- The external API (Grafana, services) is under `/api/v1/external/`. Its values are `collector.externalApi.*`. Its flags are `--external-api-enabled` and `--auth-external-api-*`. The default role is `cost-reader`.
+- The public API (UI) is under `/api/v1/public/`. Its values are `collector.publicApi.*`. Its flags are `--public-api-enabled` and `--auth-public-api-*`. The default role is `cost-user`.
+- The old values `collector.api.*`, the flags `--api-enabled` and `--api-auth-*`, and the path `/api/v1/whoami` are removed. Move `collector.api.*` to `collector.externalApi.*`.
+- Two enabled verifiers must not accept the same tokens. The chart and the collector fail when two verifiers have the same JWK set source, issuer, audience and required role.
+
 ## Upgrade to 0.4.0
 
 Chart 0.4.0 verifies the agent tokens:
@@ -248,23 +257,40 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.auth.requiredRole` | `cost-agent` | Role that the token must have (`--auth-required-role`). |
 | `collector.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-algorithms`). |
 | `collector.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-clock-skew`). |
-| `collector.api.enabled` | `false` | Mount the public API under `/api/` on the HTTP port (`--api-enabled`), in all modes. Needs exactly one `collector.api.auth.jwks.*` source. |
-| `collector.api.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the API tokens. The chart creates the ConfigMap `<fullname>-collector-api-jwks` from it and sets `--api-auth-jwks-file`. The `checksum/api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
-| `collector.api.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the API tokens. |
-| `collector.api.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the API tokens. |
-| `collector.api.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/api-jwks/<key>`. |
-| `collector.api.auth.jwks.url` | `""` | HTTPS URL of the public JWK set for the API tokens (`--api-auth-jwks-url`). |
-| `collector.api.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.api.auth.jwks.url` (`--api-auth-jwks-ca-file`). Needs `collector.api.auth.jwks.url`. Empty means the system CAs. |
-| `collector.api.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.api.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/api-jwks-ca/<caKey>`. |
-| `collector.api.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--api-auth-jwks-refresh-interval`). The minimum is `1m`. |
-| `collector.api.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--api-auth-jwks-min-refresh-interval`). |
-| `collector.api.auth.issuer` | `""` | Required `iss` claim (`--api-auth-issuer`). Empty means no check. |
-| `collector.api.auth.audience` | `""` | Required `aud` value (`--api-auth-audience`). Empty means no check. |
-| `collector.api.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant IDs (`--api-auth-tenant-claim`). String or array of strings. |
-| `collector.api.auth.roleClaim` | `role` | Name of the claim with the role (`--api-auth-role-claim`). |
-| `collector.api.auth.requiredRole` | `cost-reader` | Role that the API token must have (`--api-auth-required-role`). In `remote-grpc` and `remote-nats` it must differ from `collector.auth.requiredRole`. |
-| `collector.api.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--api-auth-algorithms`). |
-| `collector.api.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--api-auth-clock-skew`). |
+| `collector.externalApi.enabled` | `false` | Mount the external API under `/api/v1/external/` on the HTTP port (`--external-api-enabled`), in all modes. Needs exactly one `collector.externalApi.auth.jwks.*` source. |
+| `collector.externalApi.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the external API tokens. The chart creates the ConfigMap `<fullname>-collector-external-api-jwks` from it and sets `--auth-external-api-jwks-file`. The `checksum/external-api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
+| `collector.externalApi.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the external API tokens. |
+| `collector.externalApi.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the external API tokens. |
+| `collector.externalApi.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/external-api-jwks/<key>`. |
+| `collector.externalApi.auth.jwks.url` | `""` | HTTPS URL of the public JWK set for the external API tokens (`--auth-external-api-jwks-url`). |
+| `collector.externalApi.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.externalApi.auth.jwks.url` (`--auth-external-api-jwks-ca-file`). Needs `collector.externalApi.auth.jwks.url`. Empty means the system CAs. |
+| `collector.externalApi.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.externalApi.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/external-api-jwks-ca/<caKey>`. |
+| `collector.externalApi.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--auth-external-api-jwks-refresh-interval`). The minimum is `1m`. |
+| `collector.externalApi.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--auth-external-api-jwks-min-refresh-interval`). |
+| `collector.externalApi.auth.issuer` | `""` | Required `iss` claim (`--auth-external-api-issuer`). Empty means no check. |
+| `collector.externalApi.auth.audience` | `""` | Required `aud` value (`--auth-external-api-audience`). Empty means no check. |
+| `collector.externalApi.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant IDs (`--auth-external-api-tenant-claim`). String or array of strings. |
+| `collector.externalApi.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-external-api-role-claim`). |
+| `collector.externalApi.auth.requiredRole` | `cost-reader` | Role that the external API token must have (`--auth-external-api-required-role`). See [token separation](docs/protocol/public-api.md#token-separation). |
+| `collector.externalApi.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-external-api-algorithms`). |
+| `collector.externalApi.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-external-api-clock-skew`). |
+| `collector.publicApi.enabled` | `false` | Mount the public API under `/api/v1/public/` on the HTTP port (`--public-api-enabled`), in all modes. Needs exactly one `collector.publicApi.auth.jwks.*` source. |
+| `collector.publicApi.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the public API tokens. The chart creates the ConfigMap `<fullname>-collector-public-api-jwks` from it and sets `--auth-public-api-jwks-file`. The `checksum/public-api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
+| `collector.publicApi.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the public API tokens. |
+| `collector.publicApi.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the public API tokens. |
+| `collector.publicApi.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/public-api-jwks/<key>`. |
+| `collector.publicApi.auth.jwks.url` | `""` | HTTPS URL of the public JWK set for the public API tokens (`--auth-public-api-jwks-url`). |
+| `collector.publicApi.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.publicApi.auth.jwks.url` (`--auth-public-api-jwks-ca-file`). Needs `collector.publicApi.auth.jwks.url`. Empty means the system CAs. |
+| `collector.publicApi.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.publicApi.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/public-api-jwks-ca/<caKey>`. |
+| `collector.publicApi.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--auth-public-api-jwks-refresh-interval`). The minimum is `1m`. |
+| `collector.publicApi.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--auth-public-api-jwks-min-refresh-interval`). |
+| `collector.publicApi.auth.issuer` | `""` | Required `iss` claim (`--auth-public-api-issuer`). Empty means no check. |
+| `collector.publicApi.auth.audience` | `""` | Required `aud` value (`--auth-public-api-audience`). Empty means no check. |
+| `collector.publicApi.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant IDs (`--auth-public-api-tenant-claim`). String or array of strings. |
+| `collector.publicApi.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-public-api-role-claim`). |
+| `collector.publicApi.auth.requiredRole` | `cost-user` | Role that the public API token must have (`--auth-public-api-required-role`). See [token separation](docs/protocol/public-api.md#token-separation). |
+| `collector.publicApi.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-public-api-algorithms`). |
+| `collector.publicApi.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-public-api-clock-skew`). |
 | `collector.pricing.enabled` | `false` | Turn on the EC2 price jobs (all modes). Needs `collector.pricing.regions` and `collector.clickhouse.url`. See [EC2 price jobs](#ec2-price-jobs). |
 | `collector.pricing.regions` | `[]` | AWS regions to load prices for, for example `[eu-west-1]`. |
 | `collector.pricing.spot.schedule` | `0 5 * * * *` | Cron schedule of the spot price job: 6 fields with seconds first. |
@@ -384,19 +410,32 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-required-role` | `serve` | `cost-agent` | Role that the token must have. |
 | `--auth-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
 | `--auth-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
-| `--api-enabled` | `serve` | `false` | Mount the public API under `/api/` on the `--listen-address` port. It needs exactly one of `--api-auth-jwks-file` and `--api-auth-jwks-url`. The API has no mode without auth. |
-| `--api-auth-jwks-file` | `serve` | empty | Path of the public JWK set file for the API tokens. Allowed only with `--api-enabled`. |
-| `--api-auth-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the API tokens. Allowed only with `--api-enabled`. |
-| `--api-auth-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--api-auth-jwks-url`. Needs `--api-auth-jwks-url`. |
-| `--api-auth-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the API JWK set. The minimum is `1m`. |
-| `--api-auth-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
-| `--api-auth-issuer` | `serve` | empty | Required `iss` claim of the API tokens. Empty means no check. |
-| `--api-auth-audience` | `serve` | empty | Required `aud` value of the API tokens. Empty means no check. |
-| `--api-auth-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant IDs. Its value is a string or an array of strings. |
-| `--api-auth-role-claim` | `serve` | `role` | Name of the claim with the role. |
-| `--api-auth-required-role` | `serve` | `cost-reader` | Role that the API token must have. It must differ from `--auth-required-role` when the agent verifier is in use. |
-| `--api-auth-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
-| `--api-auth-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
+| `--external-api-enabled` | `serve` | `false` | Mount the external API under `/api/v1/external/` on the `--listen-address` port. It needs exactly one of `--auth-external-api-jwks-file` and `--auth-external-api-jwks-url`. The external API has no mode without auth. |
+| `--auth-external-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the external API tokens. Allowed only with `--external-api-enabled`. |
+| `--auth-external-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the external API tokens. Allowed only with `--external-api-enabled`. |
+| `--auth-external-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-external-api-jwks-url`. Needs `--auth-external-api-jwks-url`. |
+| `--auth-external-api-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the external API JWK set. The minimum is `1m`. |
+| `--auth-external-api-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
+| `--auth-external-api-issuer` | `serve` | empty | Required `iss` claim of the external API tokens. Empty means no check. |
+| `--auth-external-api-audience` | `serve` | empty | Required `aud` value of the external API tokens. Empty means no check. |
+| `--auth-external-api-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant IDs. Its value is a string or an array of strings. |
+| `--auth-external-api-role-claim` | `serve` | `role` | Name of the claim with the role. |
+| `--auth-external-api-required-role` | `serve` | `cost-reader` | Role that the external API token must have. See [token separation](docs/protocol/public-api.md#token-separation). |
+| `--auth-external-api-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
+| `--auth-external-api-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
+| `--public-api-enabled` | `serve` | `false` | Mount the public API under `/api/v1/public/` on the `--listen-address` port. It needs exactly one of `--auth-public-api-jwks-file` and `--auth-public-api-jwks-url`. The public API has no mode without auth. |
+| `--auth-public-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the public API tokens. Allowed only with `--public-api-enabled`. |
+| `--auth-public-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the public API tokens. Allowed only with `--public-api-enabled`. |
+| `--auth-public-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-public-api-jwks-url`. Needs `--auth-public-api-jwks-url`. |
+| `--auth-public-api-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the public API JWK set. The minimum is `1m`. |
+| `--auth-public-api-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
+| `--auth-public-api-issuer` | `serve` | empty | Required `iss` claim of the public API tokens. Empty means no check. |
+| `--auth-public-api-audience` | `serve` | empty | Required `aud` value of the public API tokens. Empty means no check. |
+| `--auth-public-api-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant IDs. Its value is a string or an array of strings. |
+| `--auth-public-api-role-claim` | `serve` | `role` | Name of the claim with the role. |
+| `--auth-public-api-required-role` | `serve` | `cost-user` | Role that the public API token must have. See [token separation](docs/protocol/public-api.md#token-separation). |
+| `--auth-public-api-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
+| `--auth-public-api-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
 | `--alg` | `jwks generate` | `ES256` | Key algorithm: `ES256`, `EdDSA` or `RS256`. |
 | `--kid` | `jwks generate` | random 16 hex characters | Key ID of the new key. |
 | `--private-out` | `jwks generate` | | Path of the private JWK set file, mode `0600`. Required. |

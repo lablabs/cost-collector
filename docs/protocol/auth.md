@@ -9,7 +9,7 @@ The collector never holds a private key for agent tokens.
 
 The `local-grpc` Unix socket has no auth. See [grpc.md](grpc.md).
 
-This verifier is single-tenant: the tenant claim is one string. The public HTTP API has its own flags (`--api-auth-*`) and allows a tenant claim that is an array. See [public-api.md](public-api.md).
+This verifier is single-tenant: the tenant claim is one string. The external API (`--auth-external-api-*`) and the public API (`--auth-public-api-*`) have their own verifiers and allow a tenant claim that is an array. A token must pass only one of the three verifiers. See [public-api.md](public-api.md#token-separation).
 
 ## Token format
 

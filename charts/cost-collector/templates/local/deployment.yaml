@@ -21,7 +21,7 @@ spec:
       {{- if or $podAnnotations $apiAnnotation }}
       annotations:
         {{- with $apiAnnotation }}
-        # Restart the pod when the inline API JWK set changes.
+        # Restart the pod when an inline API JWK set changes.
         {{- . | nindent 8 }}
         {{- end }}
         {{- with $podAnnotations }}

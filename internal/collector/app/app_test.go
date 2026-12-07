@@ -807,32 +807,53 @@ func apiToken(t *testing.T, iss *authtest.Issuer, role string, tenants []string)
 	})
 }
 
-func TestServeAPI(t *testing.T) {
-	iss := authtest.NewIssuer(t, "ES256")
+// writeIssuerJWKS writes the public JWK set of iss to a file and returns its path.
+func writeIssuerJWKS(t *testing.T, iss *authtest.Issuer) string {
+	t.Helper()
 	b, err := json.Marshal(iss.Public)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyFile := filepath.Join(t.TempDir(), "api-jwks.json")
+	keyFile := filepath.Join(t.TempDir(), "jwks.json")
 	if err := os.WriteFile(keyFile, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return keyFile
+}
+
+func TestServeAPI(t *testing.T) {
+	iss := authtest.NewIssuer(t, "ES256")
+	keyFile := writeIssuerJWKS(t, iss)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
 	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
-		"--api-enabled", "--api-auth-jwks-file", keyFile)
+		"--external-api-enabled", "--auth-external-api-jwks-file", keyFile,
+		"--public-api-enabled", "--auth-public-api-jwks-file", keyFile)
 	waitReady(t, addr, errc)
 
-	code, body := apiGet(t, addr, "/api/v1/whoami", apiToken(t, iss, "cost-reader", []string{"t1", "t2"}))
-	if code != http.StatusOK || !strings.Contains(body, "t1") || !strings.Contains(body, "t2") {
-		t.Fatalf("whoami with reader token = %d %s, want 200 with both tenants", code, body)
+	reader := apiToken(t, iss, "cost-reader", []string{"t1", "t2"})
+	user := apiToken(t, iss, "cost-user", []string{"t1"})
+	tests := []struct {
+		path, token string
+		want        int
+	}{
+		{"/api/v1/external/whoami", reader, http.StatusOK},
+		{"/api/v1/external/whoami", user, http.StatusUnauthorized},
+		{"/api/v1/external/whoami", apiToken(t, iss, "cost-agent", []string{"t1"}), http.StatusUnauthorized},
+		{"/api/v1/public/whoami", user, http.StatusOK},
+		{"/api/v1/public/whoami", reader, http.StatusUnauthorized},
 	}
-	if code, body = apiGet(t, addr, "/api/v1/whoami", apiToken(t, iss, "cost-agent", []string{"t1"})); code != http.StatusUnauthorized {
-		t.Fatalf("whoami with agent token = %d %s, want 401", code, body)
+	for _, tt := range tests {
+		if code, body := apiGet(t, addr, tt.path, tt.token); code != tt.want {
+			t.Errorf("%s = %d %s, want %d", tt.path, code, body, tt.want)
+		}
 	}
-	if code, _ = apiGet(t, addr, "/healthz", "x"); code != http.StatusOK {
+	if _, body := apiGet(t, addr, "/api/v1/external/whoami", reader); !strings.Contains(body, "t1") || !strings.Contains(body, "t2") {
+		t.Fatalf("external whoami = %s, want both tenants", body)
+	}
+	if code, _ := apiGet(t, addr, "/healthz", "x"); code != http.StatusOK {
 		t.Fatalf("/healthz with a bearer header = %d, want 200", code)
 	}
 	cancel()
@@ -840,13 +861,18 @@ func TestServeAPI(t *testing.T) {
 }
 
 func TestServeAPIDisabledAnswers404(t *testing.T) {
+	iss := authtest.NewIssuer(t, "ES256")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
-	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir())
+	// Only the external API is on. The public API and the old path answer 404.
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
+		"--external-api-enabled", "--auth-external-api-jwks-file", writeIssuerJWKS(t, iss))
 	waitReady(t, addr, errc)
-	if code, _ := apiGet(t, addr, "/api/v1/whoami", ""); code != http.StatusNotFound {
-		t.Fatalf("whoami without --api-enabled = %d, want 404", code)
+	for _, path := range []string{"/api/v1/public/whoami", "/api/v1/whoami"} {
+		if code, _ := apiGet(t, addr, path, apiToken(t, iss, "cost-user", []string{"t1"})); code != http.StatusNotFound {
+			t.Fatalf("%s = %d, want 404", path, code)
+		}
 	}
 	cancel()
 	waitStopped(t, errc, 5*time.Second)
@@ -865,9 +891,9 @@ func TestServeAPIKeySourceDownKeepsReadyz(t *testing.T) {
 	defer cancel()
 	addr := freeAddr(t)
 	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
-		"--api-enabled", "--api-auth-jwks-url", ts.URL, "--api-auth-jwks-ca-file", caFile)
+		"--public-api-enabled", "--auth-public-api-jwks-url", ts.URL, "--auth-public-api-jwks-ca-file", caFile)
 	waitReady(t, addr, errc)
-	if code, body := apiGet(t, addr, "/api/v1/whoami", "x"); code != http.StatusServiceUnavailable {
+	if code, body := apiGet(t, addr, "/api/v1/public/whoami", "x"); code != http.StatusServiceUnavailable {
 		t.Fatalf("whoami with a failing key source = %d %s, want 503", code, body)
 	}
 	cancel()

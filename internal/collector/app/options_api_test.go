@@ -11,68 +11,148 @@ import (
 	"github.com/lablabs/cost-collector/internal/cliutil"
 )
 
+// apiGroup selects the options of one HTTP API in a test.
+type apiGroup struct {
+	name    string
+	prefix  string
+	enabled string
+	opts    func(o *Options) *APIOptions
+}
+
+var apiGroups = []apiGroup{
+	{"external", "auth-external-api", "external-api-enabled", func(o *Options) *APIOptions { return &o.ExternalAPI }},
+	{"public", "auth-public-api", "public-api-enabled", func(o *Options) *APIOptions { return &o.PublicAPI }},
+}
+
 func TestAPIOptionsValidate(t *testing.T) {
+	for _, g := range apiGroups {
+		p := "--" + g.prefix
+		tests := []struct {
+			name    string
+			mutate  func(a *APIOptions)
+			wantErr string
+		}{
+			{"enabled, no source", func(a *APIOptions) { a.Enabled = true },
+				"set " + p + "-jwks-file or " + p + "-jwks-url: --" + g.enabled + " needs a JWK set"},
+			{"enabled, file", func(a *APIOptions) { a.Enabled = true; a.Auth.JWKSFile = "/k" }, ""},
+			{"both sources", func(a *APIOptions) {
+				a.Enabled = true
+				a.Auth.JWKSFile = "/k"
+				a.Auth.JWKSURL = "https://p/j"
+			}, "set only one of " + p + "-jwks-file and " + p + "-jwks-url"},
+			{"source without enabled", func(a *APIOptions) { a.Auth.JWKSFile = "/k" }, p + "-jwks-* flags need --" + g.enabled},
+			{"ca file without url", func(a *APIOptions) {
+				a.Enabled = true
+				a.Auth.JWKSFile = "/k"
+				a.Auth.JWKSCAFile = "/ca.pem"
+			}, p + "-jwks-ca-file needs " + p + "-jwks-url"},
+			{"http url", func(a *APIOptions) { a.Enabled = true; a.Auth.JWKSURL = "http://p/j" }, p + "-jwks-url must use https"},
+			{"short refresh", func(a *APIOptions) {
+				a.Enabled = true
+				a.Auth.JWKSFile = "/k"
+				a.Auth.JWKSRefreshInterval = 30 * time.Second
+			}, p + "-jwks-refresh-interval"},
+		}
+		for _, tt := range tests {
+			t.Run(g.name+"/"+tt.name, func(t *testing.T) {
+				o := NewOptions()
+				o.GRPCListen = []string{"unix:///run/g.sock"}
+				tt.mutate(g.opts(o))
+				checkValidate(t, o, tt.wantErr)
+			})
+		}
+	}
+}
+
+// checkValidate runs Validate and checks that the error contains wantErr, or that there is no error when wantErr is empty.
+func checkValidate(t *testing.T, o *Options, wantErr string) {
+	t.Helper()
+	err := o.Validate()
+	if wantErr == "" {
+		if err != nil {
+			t.Fatalf("Validate() error = %v", err)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), wantErr) {
+		t.Fatalf("Validate() error = %v, want %q", err, wantErr)
+	}
+}
+
+func TestTokenSeparation(t *testing.T) {
+	const sameTokens = "accept the same tokens"
+	// natsOn turns on the agent verifier with the JWK set file /k.
+	natsOn := func(o *Options) {
+		o.NATS = NATSOptions{Enabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
+		o.Auth.JWKSFile = "/k"
+	}
+	// shared turns on both APIs with the JWK set file /k and the same role.
+	shared := func(o *Options) {
+		o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile, o.ExternalAPI.Auth.RequiredRole = true, "/k", "r"
+		o.PublicAPI.Enabled, o.PublicAPI.Auth.JWKSFile, o.PublicAPI.Auth.RequiredRole = true, "/k", "r"
+	}
 	tests := []struct {
 		name    string
 		mutate  func(o *Options)
 		wantErr string
 	}{
-		{"enabled, no source", func(o *Options) { o.API.Enabled = true }, "set --api-auth-jwks-file or --api-auth-jwks-url: --api-enabled needs a JWK set"},
-		{"enabled, file", func(o *Options) { o.API.Enabled = true; o.API.Auth.JWKSFile = "/k" }, ""},
-		{"both sources", func(o *Options) {
-			o.API.Enabled = true
-			o.API.Auth.JWKSFile = "/k"
-			o.API.Auth.JWKSURL = "https://p/j"
-		}, "set only one of --api-auth-jwks-file and --api-auth-jwks-url"},
-		{"source without enabled", func(o *Options) { o.API.Auth.JWKSFile = "/k" }, "--api-auth-jwks-* flags need --api-enabled"},
-		{"ca file without url", func(o *Options) {
-			o.API.Enabled = true
-			o.API.Auth.JWKSFile = "/k"
-			o.API.Auth.JWKSCAFile = "/ca.pem"
-		}, "--api-auth-jwks-ca-file needs --api-auth-jwks-url"},
-		{"http url", func(o *Options) { o.API.Enabled = true; o.API.Auth.JWKSURL = "http://p/j" }, "--api-auth-jwks-url must use https"},
-		{"short refresh", func(o *Options) {
-			o.API.Enabled = true
-			o.API.Auth.JWKSFile = "/k"
-			o.API.Auth.JWKSRefreshInterval = 30 * time.Second
-		}, "--api-auth-jwks-refresh-interval"},
-		{"same role as agents", func(o *Options) {
-			o.API.Enabled = true
-			o.API.Auth.JWKSFile = "/k"
-			o.API.Auth.RequiredRole = "cost-agent"
-			o.NATS = NATSOptions{Enabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
-			o.Auth.JWKSFile = "/a"
-		}, "--api-auth-required-role must differ from --auth-required-role"},
+		{"defaults with one shared key set", func(o *Options) {
+			natsOn(o)
+			o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile = true, "/k"
+			o.PublicAPI.Enabled, o.PublicAPI.Auth.JWKSFile = true, "/k"
+		}, ""},
+		{"external and public: all equal", shared, "--auth-external-api-* and --auth-public-api-* " + sameTokens},
+		{"external and public: other audience", func(o *Options) { shared(o); o.PublicAPI.Auth.Audience = "ui" }, ""},
+		{"external and public: other issuer", func(o *Options) { shared(o); o.PublicAPI.Auth.Issuer = "https://i" }, ""},
+		{"external and public: other key set", func(o *Options) { shared(o); o.PublicAPI.Auth.JWKSFile = "/p" }, ""},
+		{"external and public: file and url", func(o *Options) {
+			shared(o)
+			o.PublicAPI.Auth.JWKSFile, o.PublicAPI.Auth.JWKSURL = "", "https://p/j"
+		}, ""},
+		{"external and public: other role", func(o *Options) { shared(o); o.PublicAPI.Auth.RequiredRole = "u" }, ""},
+		{"public disabled", func(o *Options) {
+			shared(o)
+			o.PublicAPI.Enabled, o.PublicAPI.Auth.JWKSFile = false, ""
+		}, ""},
+		{"agent and external: all equal", func(o *Options) {
+			natsOn(o)
+			o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile, o.ExternalAPI.Auth.RequiredRole = true, "/k", "cost-agent"
+		}, "--auth-* and --auth-external-api-* " + sameTokens},
+		{"agent and public: all equal", func(o *Options) {
+			natsOn(o)
+			o.PublicAPI.Enabled, o.PublicAPI.Auth.JWKSFile, o.PublicAPI.Auth.RequiredRole = true, "/k", "cost-agent"
+		}, "--auth-* and --auth-public-api-* " + sameTokens},
+		{"agent and external: same role, other key set", func(o *Options) {
+			natsOn(o)
+			o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile, o.ExternalAPI.Auth.RequiredRole = true, "/e", "cost-agent"
+		}, ""},
+		{"agent off: same settings as external", func(o *Options) {
+			o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile, o.ExternalAPI.Auth.RequiredRole = true, "/k", "cost-agent"
+		}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			o := NewOptions()
 			o.GRPCListen = []string{"unix:///run/g.sock"}
 			tt.mutate(o)
-			err := o.Validate()
-			if tt.wantErr == "" {
-				if err != nil {
-					t.Fatalf("Validate() error = %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("Validate() error = %v, want %q", err, tt.wantErr)
-			}
+			checkValidate(t, o, tt.wantErr)
 		})
 	}
 }
 
 func TestAPIOptionsDefaultsAndConfig(t *testing.T) {
 	o := NewOptions()
-	if o.API.Enabled || o.API.Auth.RequiredRole != "cost-reader" || o.Auth.RequiredRole != "cost-agent" {
-		t.Fatalf("defaults = %+v", o.API)
+	if o.ExternalAPI.Enabled || o.PublicAPI.Enabled {
+		t.Fatal("the APIs must be off by default")
 	}
-	if c := o.API.Auth.config(); !c.MultiTenant || c.RequiredRole != "cost-reader" {
-		t.Fatalf("api config = %+v", c)
-	}
-	if o.Auth.config().MultiTenant {
-		t.Fatal("agent config must not be multi-tenant")
+	for role, a := range map[string]AuthOptions{"cost-agent": o.Auth, "cost-reader": o.ExternalAPI.Auth, "cost-user": o.PublicAPI.Auth} {
+		c := a.config()
+		if c.RequiredRole != role {
+			t.Errorf("%s: role = %q, want %q", a.prefix, c.RequiredRole, role)
+		}
+		if c.MultiTenant != (role != "cost-agent") {
+			t.Errorf("%s: multi-tenant = %v", a.prefix, c.MultiTenant)
+		}
 	}
 }
 
@@ -81,15 +161,23 @@ func TestAPIAuthFlagsAndEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"api-enabled", "api-auth-jwks-file", "api-auth-jwks-url", "api-auth-jwks-ca-file",
-		"api-auth-jwks-refresh-interval", "api-auth-jwks-min-refresh-interval", "api-auth-issuer", "api-auth-audience",
-		"api-auth-tenant-claim", "api-auth-role-claim", "api-auth-required-role", "api-auth-algorithms", "api-auth-clock-skew"} {
-		if !strings.Contains(out, "--"+f) {
-			t.Errorf("help lacks --%s", f)
+	if strings.Contains(out, "--api-enabled") || strings.Contains(out, "--api-auth-") {
+		t.Error("help still has the old --api-* flags")
+	}
+	for _, g := range apiGroups {
+		flags := []string{g.enabled}
+		for _, f := range []string{"jwks-file", "jwks-url", "jwks-ca-file", "jwks-refresh-interval", "jwks-min-refresh-interval",
+			"issuer", "audience", "tenant-claim", "role-claim", "required-role", "algorithms", "clock-skew"} {
+			flags = append(flags, g.prefix+"-"+f)
+		}
+		for _, f := range flags {
+			if !strings.Contains(out, "--"+f) {
+				t.Errorf("help lacks --%s", f)
+			}
 		}
 	}
 	// The env variable sets the flag: the invalid algorithm shows in the validation error.
-	t.Setenv("COST_COLLECTOR_API_AUTH_ALGORITHMS", "HS256")
+	t.Setenv("COST_COLLECTOR_AUTH_PUBLIC_API_ALGORITHMS", "HS256")
 	_, err = execute(context.Background(), t, "serve")
 	if err == nil || !strings.Contains(err.Error(), "HS256") {
 		t.Fatalf("error = %v, want the algorithm error from env", err)
@@ -97,14 +185,15 @@ func TestAPIAuthFlagsAndEnv(t *testing.T) {
 }
 
 func TestAPIAuthTenantClaimEnv(t *testing.T) {
-	t.Setenv("COST_COLLECTOR_API_AUTH_TENANT_CLAIM", "tenants")
+	t.Setenv("COST_COLLECTOR_AUTH_EXTERNAL_API_TENANT_CLAIM", "tenants")
+	t.Setenv("COST_COLLECTOR_AUTH_PUBLIC_API_TENANT_CLAIM", "orgs")
 	o := NewOptions()
 	fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
 	o.AddServeFlags(fs)
 	if err := cliutil.BindEnv(fs, EnvPrefix); err != nil {
 		t.Fatal(err)
 	}
-	if o.API.Auth.TenantClaim != "tenants" || o.Auth.TenantClaim != "tenant_id" {
-		t.Fatalf("API claim = %q, agent claim = %q", o.API.Auth.TenantClaim, o.Auth.TenantClaim)
+	if o.ExternalAPI.Auth.TenantClaim != "tenants" || o.PublicAPI.Auth.TenantClaim != "orgs" || o.Auth.TenantClaim != "tenant_id" {
+		t.Fatalf("claims: external %q, public %q, agent %q", o.ExternalAPI.Auth.TenantClaim, o.PublicAPI.Auth.TenantClaim, o.Auth.TenantClaim)
 	}
 }

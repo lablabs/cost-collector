@@ -20,7 +20,8 @@ type WhoamiResponse struct {
 //	@Produce	json
 //	@Success	200		{object}	WhoamiResponse
 //	@Failure	401,503	{object}	ErrorResponse
-//	@Router		/whoami [get]
+//	@Router		/external/whoami [get]
+//	@Router		/public/whoami [get]
 func whoami(w http.ResponseWriter, r *http.Request) {
 	p, ok := PrincipalFrom(r.Context())
 	if !ok {

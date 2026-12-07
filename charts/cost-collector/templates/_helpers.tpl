@@ -168,8 +168,8 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- fail (printf "collector.nats.streamReplicas=%d is larger than collector.replicaCount=%d." $replicas (int .Values.collector.replicaCount)) }}
 {{- end }}
 {{- end }}
-{{- if and .Values.collector.enabled .Values.collector.api.enabled }}
-{{- include "cost-collector.collector.validateApi" . }}
+{{- if .Values.collector.enabled }}
+{{- include "cost-collector.collector.validateApis" . }}
 {{- end }}
 {{- if and .Values.collector.enabled .Values.collector.pricing.enabled }}
 {{- if not .Values.collector.pricing.regions }}
@@ -198,8 +198,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- end }}
 
 {{/*
-Shared helpers of the two JWT verifiers: the agent tokens (collector.auth, flags --auth-*)
-and the API tokens (collector.api.auth, flags --api-auth-*). Call them with
+Shared helpers of the three JWT verifiers: the agent tokens (collector.auth, flags --auth-*),
+the external API tokens (collector.externalApi.auth, flags --auth-external-api-*) and
+the public API tokens (collector.publicApi.auth, flags --auth-public-api-*). Call them with
 (dict "ctx" . "auth" <values> "path" "collector.auth" "flagPrefix" "auth" "name" "jwks" "defaultRole" "cost-agent" "need" <text>).
 "name" gives the volume names, the mount dirs, the ConfigMap name suffix and the checksum annotation.
 "need" starts the error message when no JWK set source is set.
@@ -344,15 +345,21 @@ checksum/{{ .name }}: {{ .auth.jwks.value | sha256sum }}
 {{- toYaml $p }}
 {{- end }}
 
-{{/* Parameters of the API token verifier (collector.api.auth) for the jwt* helpers. It returns YAML; ctx is not in it. */}}
-{{- define "cost-collector.collector.apiParams" -}}
-{{- $p := dict "auth" .Values.collector.api.auth "path" "collector.api.auth" "flagPrefix" "api-auth" "name" "api-jwks" "defaultRole" "cost-reader" "need" "collector.api.enabled=true" }}
+{{/* Parameters of the external API token verifier (collector.externalApi.auth) for the jwt* helpers. It returns YAML; ctx is not in it. */}}
+{{- define "cost-collector.collector.externalApiParams" -}}
+{{- $p := dict "auth" .Values.collector.externalApi.auth "path" "collector.externalApi.auth" "flagPrefix" "auth-external-api" "name" "external-api-jwks" "defaultRole" "cost-reader" "need" "collector.externalApi.enabled=true" }}
+{{- toYaml $p }}
+{{- end }}
+
+{{/* Parameters of the public API token verifier (collector.publicApi.auth) for the jwt* helpers. It returns YAML; ctx is not in it. */}}
+{{- define "cost-collector.collector.publicApiParams" -}}
+{{- $p := dict "auth" .Values.collector.publicApi.auth "path" "collector.publicApi.auth" "flagPrefix" "auth-public-api" "name" "public-api-jwks" "defaultRole" "cost-user" "need" "collector.publicApi.enabled=true" }}
 {{- toYaml $p }}
 {{- end }}
 
 {{/*
-Runs one jwt* helper for the agent verifier or the API verifier.
-Call it with (dict "ctx" . "verifier" "auth"|"api" "helper" "jwtArgs").
+Runs one jwt* helper for one verifier.
+Call it with (dict "ctx" . "verifier" "auth"|"externalApi"|"publicApi" "helper" "jwtArgs").
 */}}
 {{- define "cost-collector.collector.jwt" -}}
 {{- $p := include (printf "cost-collector.collector.%sParams" .verifier) .ctx | fromYaml }}
@@ -360,14 +367,39 @@ Call it with (dict "ctx" . "verifier" "auth"|"api" "helper" "jwtArgs").
 {{- include (printf "cost-collector.collector.%s" .helper) $p }}
 {{- end }}
 
+{{/* The enabled HTTP APIs as a space-separated list of value keys: externalApi, publicApi. */}}
+{{- define "cost-collector.collector.enabledApis" -}}
+{{- $apis := list }}
+{{- range $k := list "externalApi" "publicApi" }}
+{{- if (index $.Values.collector $k).enabled }}{{ $apis = append $apis $k }}{{ end }}
+{{- end }}
+{{- join " " $apis }}
+{{- end }}
+
 {{/*
-Checks of the collector.api values in all modes. It prints nothing.
-The API role must differ from the agent role when both verifiers run, so agent tokens cannot read the API.
+Checks of the collector.externalApi and collector.publicApi values in all modes. It prints nothing.
+Each enabled API needs one JWK set source. Two enabled verifiers must not accept the same tokens:
+they need a different JWK set source, issuer, audience or required role. The agent verifier runs
+only in remote-grpc and remote-nats.
 */}}
-{{- define "cost-collector.collector.validateApi" -}}
-{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtValidate") }}
-{{- if and (ne .Values.mode "local-grpc") (eq .Values.collector.api.auth.requiredRole .Values.collector.auth.requiredRole) }}
-{{- fail "collector.api.auth.requiredRole must differ from collector.auth.requiredRole: an agent token must not read the API." }}
+{{- define "cost-collector.collector.validateApis" -}}
+{{- $on := list }}
+{{- if ne .Values.mode "local-grpc" }}
+{{- $on = append $on (dict "path" "collector.auth" "auth" .Values.collector.auth) }}
+{{- end }}
+{{- range $k := splitList " " (include "cost-collector.collector.enabledApis" .) }}
+{{- if $k }}
+{{- include "cost-collector.collector.jwt" (dict "ctx" $ "verifier" $k "helper" "jwtValidate") }}
+{{- $on = append $on (dict "path" (printf "collector.%s.auth" $k) "auth" (index $.Values.collector $k).auth) }}
+{{- end }}
+{{- end }}
+{{- range $i, $a := $on }}
+{{- range $b := slice $on (add1 $i) }}
+{{- $x := $a.auth }}{{ $y := $b.auth }}
+{{- if and (eq $x.jwks.value $y.jwks.value) (eq $x.jwks.existingSecret $y.jwks.existingSecret) (eq $x.jwks.existingConfigMap $y.jwks.existingConfigMap) (eq $x.jwks.url $y.jwks.url) (eq $x.issuer $y.issuer) (eq $x.audience $y.audience) (eq $x.requiredRole $y.requiredRole) }}
+{{- fail (printf "%s and %s accept the same tokens: set a different JWK set source, issuer, audience or requiredRole in one of them." $a.path $b.path) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 
@@ -396,33 +428,43 @@ The API role must differ from the agent role when both verifiers run, so agent t
 {{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "auth" "helper" "jwtPodAnnotation") }}
 {{- end }}
 
-{{/* The collector --api-enabled and --api-auth-* arguments (all modes). Empty when collector.api.enabled is false. */}}
+{{/* The collector --external-api-*, --public-api-* and --auth-<api>-* arguments (all modes). Empty when both APIs are off. */}}
 {{- define "cost-collector.collector.apiArgs" -}}
-{{- if .Values.collector.api.enabled }}
-- "--api-enabled=true"
-{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtArgs") }}
+{{- range $k := splitList " " (include "cost-collector.collector.enabledApis" .) }}
+{{- if $k }}
+- "--{{ $k | kebabcase }}-enabled=true"
+{{- include "cost-collector.collector.jwt" (dict "ctx" $ "verifier" $k "helper" "jwtArgs") }}
+{{- end }}
 {{- end }}
 {{- end }}
 
-{{/* The collector volume mounts of the API JWK set. Empty when collector.api.enabled is false. */}}
+{{/* The collector volume mounts of the API JWK sets. Empty when both APIs are off. */}}
 {{- define "cost-collector.collector.apiVolumeMounts" -}}
-{{- if .Values.collector.api.enabled }}
-{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtVolumeMounts") }}
+{{- range $k := splitList " " (include "cost-collector.collector.enabledApis" .) }}
+{{- if $k }}
+{{- include "cost-collector.collector.jwt" (dict "ctx" $ "verifier" $k "helper" "jwtVolumeMounts") }}
+{{- end }}
 {{- end }}
 {{- end }}
 
-{{/* The collector volumes of the API JWK set. Empty when collector.api.enabled is false. */}}
+{{/* The collector volumes of the API JWK sets. Empty when both APIs are off. */}}
 {{- define "cost-collector.collector.apiVolumes" -}}
-{{- if .Values.collector.api.enabled }}
-{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtVolumes") }}
+{{- range $k := splitList " " (include "cost-collector.collector.enabledApis" .) }}
+{{- if $k }}
+{{- include "cost-collector.collector.jwt" (dict "ctx" $ "verifier" $k "helper" "jwtVolumes") }}
+{{- end }}
 {{- end }}
 {{- end }}
 
-{{/* Pod annotation that restarts the collector pods when collector.api.auth.jwks.value changes. Empty when the API is off. */}}
+{{/* Pod annotations that restart the collector pods when an inline API JWK set changes. Empty when both APIs are off. */}}
 {{- define "cost-collector.collector.apiPodAnnotations" -}}
-{{- if .Values.collector.api.enabled }}
-{{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "api" "helper" "jwtPodAnnotation") }}
+{{- $lines := list }}
+{{- range $k := splitList " " (include "cost-collector.collector.enabledApis" .) }}
+{{- if $k }}
+{{- $lines = append $lines (include "cost-collector.collector.jwt" (dict "ctx" $ "verifier" $k "helper" "jwtPodAnnotation")) }}
 {{- end }}
+{{- end }}
+{{- join "\n" $lines }}
 {{- end }}
 
 {{/* Name of the ConfigMap that the chart creates from collector.auth.jwks.value. */}}
@@ -430,10 +472,6 @@ The API role must differ from the agent role when both verifiers run, so agent t
 {{- include "cost-collector.collector.jwtConfigMapName" (dict "ctx" . "name" "jwks") }}
 {{- end }}
 
-{{/* Name of the ConfigMap that the chart creates from collector.api.auth.jwks.value. */}}
-{{- define "cost-collector.collector.apiJwksConfigMapName" -}}
-{{- include "cost-collector.collector.jwtConfigMapName" (dict "ctx" . "name" "api-jwks") }}
-{{- end }}
 
 {{/* "true" when the collector needs the NATS issuer seed: in remote-nats, or in remote-grpc with more than one pod (route password). */}}
 {{- define "cost-collector.collector.needsIssuerSeed" -}}

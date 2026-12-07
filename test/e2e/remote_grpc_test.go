@@ -72,8 +72,11 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 			"--set", "mode=remote-grpc",
 			"--set", "agent.enabled=false",
 			"--set-file", "collector.auth.jwks.value="+publicJWKS,
-			"--set", "collector.api.enabled=true",
-			"--set-file", "collector.api.auth.jwks.value="+publicJWKS,
+			// The agent verifier and both API verifiers share one JWK set. The roles keep the tokens apart.
+			"--set", "collector.externalApi.enabled=true",
+			"--set-file", "collector.externalApi.auth.jwks.value="+publicJWKS,
+			"--set", "collector.publicApi.enabled=true",
+			"--set-file", "collector.publicApi.auth.jwks.value="+publicJWKS,
 			"--set", fmt.Sprintf("collector.replicaCount=%d", replicas),
 			"--set", "collector.nats.issuerSeed.value="+seed,
 			// Traefik 3.7 ignores appProtocol kubernetes.io/h2c on Ingress backends; it needs this annotation.
@@ -214,7 +217,7 @@ spec:
 		Expect(grpcurlReport("grpcurl-wrong-role", token)).To(ContainSubstring("Unauthenticated"))
 	})
 
-	// apiGet calls GET path of the public API from a curl pod and returns the status code and the body.
+	// apiGet calls GET path of the HTTP APIs from a curl pod and returns the status code and the body.
 	apiGet := func(path, token string) (int, string) {
 		args := []string{"-w", "\nHTTP_STATUS:%{http_code}", "http://" + collectorSvc + "." + collectorNS + ":8080" + path}
 		if token != "" {
@@ -230,10 +233,10 @@ spec:
 		return code, out[:i]
 	}
 
-	It("returns the tenants of a reader token from the API", func() {
+	It("returns the tenants of a reader token from the external API", func() {
 		token, err := signToken("--tenant-id", "e2e", "--tenant-id", "other", "--role", "cost-reader")
 		Expect(err).NotTo(HaveOccurred())
-		code, body := apiGet("/api/v1/whoami", token)
+		code, body := apiGet("/api/v1/external/whoami", token)
 		Expect(code).To(Equal(200), body)
 		var who struct {
 			Tenants []string `json:"tenants"`
@@ -242,16 +245,34 @@ spec:
 		Expect(who.Tenants).To(Equal([]string{"e2e", "other"}))
 	})
 
-	It("rejects an API call without a token", func() {
-		code, body := apiGet("/api/v1/whoami", "")
+	It("accepts a user token only on the public API", func() {
+		token, err := signToken("--tenant-id", "e2e", "--role", "cost-user")
+		Expect(err).NotTo(HaveOccurred())
+		code, body := apiGet("/api/v1/public/whoami", token)
+		Expect(code).To(Equal(200), body)
+		code, body = apiGet("/api/v1/external/whoami", token)
 		Expect(code).To(Equal(401), body)
 	})
 
-	It("rejects an agent token on the API", func() {
+	It("rejects a reader token on the public API", func() {
+		token, err := signToken("--tenant-id", "e2e", "--role", "cost-reader")
+		Expect(err).NotTo(HaveOccurred())
+		code, body := apiGet("/api/v1/public/whoami", token)
+		Expect(code).To(Equal(401), body)
+	})
+
+	It("rejects an API call without a token", func() {
+		code, body := apiGet("/api/v1/external/whoami", "")
+		Expect(code).To(Equal(401), body)
+	})
+
+	It("rejects an agent token on both APIs", func() {
 		token, err := signToken("--tenant-id", tenant, "--role", "cost-agent")
 		Expect(err).NotTo(HaveOccurred())
-		code, body := apiGet("/api/v1/whoami", token)
-		Expect(code).To(Equal(401), body)
+		for _, path := range []string{"/api/v1/external/whoami", "/api/v1/public/whoami"} {
+			code, body := apiGet(path, token)
+			Expect(code).To(Equal(401), path+": "+body)
+		}
 	})
 
 	It("serves the Swagger document without a token", func() {

@@ -32,7 +32,7 @@ spec:
         # Restart the pods when the inline JWK set changes.
         {{- include "cost-collector.collector.authPodAnnotations" . | nindent 8 }}
         {{- with include "cost-collector.collector.apiPodAnnotations" . }}
-        # Restart the pods when the inline API JWK set changes.
+        # Restart the pods when an inline API JWK set changes.
         {{- . | nindent 8 }}
         {{- end }}
         {{- with .Values.collector.podAnnotations }}

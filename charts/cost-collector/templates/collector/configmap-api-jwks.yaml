@@ -1,12 +1,18 @@
-{{- if and .Values.collector.enabled .Values.collector.api.enabled .Values.collector.api.auth.jwks.value }}
-# Public JWK set that verifies the API tokens. It holds public keys only.
+{{- if .Values.collector.enabled }}
+{{- range $k := list "externalApi" "publicApi" }}
+{{- $api := index $.Values.collector $k }}
+{{- if and $api.enabled $api.auth.jwks.value }}
+---
+# Public JWK set that verifies the tokens of the {{ $k | kebabcase | replace "-" " " }}. It holds public keys only.
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "cost-collector.collector.apiJwksConfigMapName" . }}
+  name: {{ include "cost-collector.collector.jwtConfigMapName" (dict "ctx" $ "name" (printf "%s-jwks" ($k | kebabcase))) }}
   namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "cost-collector.labels" (dict "ctx" . "component" "collector") | nindent 4 }}
+    {{- include "cost-collector.labels" (dict "ctx" $ "component" "collector") | nindent 4 }}
 data:
-  {{ .Values.collector.api.auth.jwks.key }}: {{ .Values.collector.api.auth.jwks.value | quote }}
+  {{ $api.auth.jwks.key }}: {{ $api.auth.jwks.value | quote }}
+{{- end }}
+{{- end }}
 {{- end }}

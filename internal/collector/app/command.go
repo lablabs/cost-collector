@@ -54,8 +54,10 @@ func NewRootCommand() *cobra.Command {
 			"Without --nats-enabled, the server has no client port and no auth callout.\n" +
 			"With --nats-enabled, open the client and WebSocket listeners, the auth callout and the ingest stream.\n" +
 			"Then /readyz returns 503 until the ingest stream exists. /readyz never waits for the job runner.\n" +
-			"With --api-enabled, serve the public API under /api/v1 and its documents under /api/docs/.\n" +
-			"/readyz never waits for the API key source.\n\n" +
+			"With --external-api-enabled, serve the external API (Grafana, services) under /api/v1/external/.\n" +
+			"With --public-api-enabled, serve the public API (UI) under /api/v1/public/.\n" +
+			"Each API has its own token verifier. With one of them, serve the documents under /api/docs/.\n" +
+			"/readyz never waits for the API key sources.\n\n" +
 			cliutil.EnvUsage(EnvPrefix, "listen-address"),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -347,6 +349,18 @@ func (r *natsRuntime) shutdown(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// newAPIMount returns the verifier of one HTTP API, or nil when the API is off.
+func newAPIMount(ctx context.Context, log logr.Logger, a APIOptions) (*api.Mount, error) {
+	if !a.Enabled {
+		return nil, nil
+	}
+	v, ready, err := newVerifierFrom(ctx, log, a.Auth)
+	if err != nil {
+		return nil, err
+	}
+	return &api.Mount{Verifier: v, Ready: ready}, nil
+}
+
 // serve runs the HTTP server, the gRPC listeners, the embedded NATS server and the job runner until ctx is done
 // or one of them fails. The first error stops all; job runner errors and fatal errors of a private NATS server do not.
 // Then it shuts all down gracefully.
@@ -359,12 +373,12 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		return err
 	}
 
-	var apiVerifier identity.Verifier
-	var apiReady func() bool
-	if o.API.Enabled {
-		if apiVerifier, apiReady, err = newVerifierFrom(ctx, log, o.API.Auth); err != nil {
-			return err
-		}
+	var apiCfg api.HandlerConfig
+	if apiCfg.External, err = newAPIMount(ctx, log, o.ExternalAPI); err != nil {
+		return err
+	}
+	if apiCfg.Public, err = newAPIMount(ctx, log, o.PublicAPI); err != nil {
+		return err
 	}
 
 	// serve never migrates. Run "cost-collector migrate up" before it.
@@ -407,10 +421,15 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", readyHandler(ready))
-	// The API key source is not part of /readyz: an outage of its key server must not stop the agent traffic.
-	if apiVerifier != nil {
-		mux.Handle("/api/", api.NewHandler(api.HandlerConfig{Verifier: apiVerifier, Ready: apiReady}))
-		log.Info("public API enabled", "basePath", "/api/v1")
+	// The API key sources are not part of /readyz: an outage of their key servers must not stop the agent traffic.
+	if apiCfg.External != nil || apiCfg.Public != nil {
+		mux.Handle("/api/", api.NewHandler(apiCfg))
+		if apiCfg.External != nil {
+			log.Info("external API enabled", "basePath", api.ExternalBasePath)
+		}
+		if apiCfg.Public != nil {
+			log.Info("public API enabled", "basePath", api.PublicBasePath)
+		}
 	}
 
 	srv := &http.Server{

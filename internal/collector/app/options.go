@@ -29,7 +29,8 @@ type Options struct {
 	NATS            NATSOptions
 	ClickHouse      store.Options
 	Auth            AuthOptions
-	API             APIOptions
+	ExternalAPI     APIOptions
+	PublicAPI       APIOptions
 	Pricing         PricingOptions
 
 	grpcSpecs []ingest.ListenSpec
@@ -62,7 +63,7 @@ type AuthOptions struct {
 	Algorithms                                  []string
 	ClockSkew                                   time.Duration
 
-	prefix      string // flag prefix: "auth" or "api-auth"
+	prefix      string // flag prefix: "auth", "auth-external-api" or "auth-public-api"
 	neededBy    string // text in the errors that names the consumer of the verifier
 	multiTenant bool   // the tenant claim can hold many tenant IDs
 
@@ -79,7 +80,7 @@ const (
 // agentAuthNeededBy names the consumers of the agent verifier in error texts.
 const agentAuthNeededBy = "a gRPC listener with auth=token or --nats-enabled"
 
-// APIOptions holds the settings of the public HTTP API.
+// APIOptions holds the settings of one HTTP API: the external API or the public API.
 type APIOptions struct {
 	Enabled bool
 	Auth    AuthOptions
@@ -94,7 +95,10 @@ func NewOptions() *Options {
 		ShutdownTimeout: 15 * time.Second,
 		ClickHouse:      store.NewOptions(),
 		Auth:            newAuthOptions("auth", "cost-agent", agentAuthNeededBy, firstLoadAgentMsg, "", false),
-		API:             APIOptions{Auth: newAuthOptions("api-auth", "cost-reader", "--api-enabled", firstLoadAPIMsg, "api-auth", true)},
+		ExternalAPI: APIOptions{Auth: newAuthOptions("auth-external-api", "cost-reader", "--external-api-enabled",
+			firstLoadAPIMsg, "auth-external-api", true)},
+		PublicAPI: APIOptions{Auth: newAuthOptions("auth-public-api", "cost-user", "--public-api-enabled",
+			firstLoadAPIMsg, "auth-public-api", true)},
 		NATS: NATSOptions{
 			ClientListen:   ":4222",
 			ClusterName:    "cost",
@@ -130,8 +134,12 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 	o.addNATSFlags(fs)
 	o.ClickHouse.AddFlags(fs)
 	o.Auth.addFlags(fs)
-	fs.BoolVar(&o.API.Enabled, "api-enabled", o.API.Enabled, "Mount the public API under /api/. It needs the --api-auth-jwks-* flags.")
-	o.API.Auth.addFlags(fs)
+	fs.BoolVar(&o.ExternalAPI.Enabled, "external-api-enabled", o.ExternalAPI.Enabled,
+		"Mount the external API (Grafana, services) under /api/v1/external/. It needs the --auth-external-api-jwks-* flags.")
+	o.ExternalAPI.Auth.addFlags(fs)
+	fs.BoolVar(&o.PublicAPI.Enabled, "public-api-enabled", o.PublicAPI.Enabled,
+		"Mount the public API (UI) under /api/v1/public/. It needs the --auth-public-api-jwks-* flags.")
+	o.PublicAPI.Auth.addFlags(fs)
 	o.addPricingFlags(fs)
 }
 
@@ -154,7 +162,7 @@ func newAuthOptions(prefix, requiredRole, neededBy, firstLoadMsg, logName string
 	}
 }
 
-// flag returns the name of a flag of this verifier with the dashes, for example --api-auth-issuer.
+// flag returns the name of a flag of this verifier with the dashes, for example --auth-public-api-issuer.
 func (a *AuthOptions) flag(name string) string { return "--" + a.prefix + "-" + name }
 
 // addFlags registers the flags of the token verifier.
@@ -211,6 +219,36 @@ func (a *AuthOptions) validate(needed bool) []error {
 	}
 	if err := a.config().Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("invalid %s settings: %w", a.flag("*"), err))
+	}
+	return errs
+}
+
+// sameTokens reports whether a token that passes a also passes b: same JWK set source, issuer, audience and role.
+func (a *AuthOptions) sameTokens(b *AuthOptions) bool {
+	return a.JWKSFile == b.JWKSFile && a.JWKSURL == b.JWKSURL &&
+		a.Issuer == b.Issuer && a.Audience == b.Audience && a.RequiredRole == b.RequiredRole
+}
+
+// validateTokenSeparation returns an error for each pair of enabled verifiers that accept the same tokens.
+// One difference in the JWK set source, the issuer, the audience or the role keeps the tokens apart.
+func (o *Options) validateTokenSeparation() []error {
+	type verifier struct {
+		on   bool
+		opts *AuthOptions
+	}
+	vs := []verifier{
+		{o.verifierNeeded(), &o.Auth},
+		{o.ExternalAPI.Enabled, &o.ExternalAPI.Auth},
+		{o.PublicAPI.Enabled, &o.PublicAPI.Auth},
+	}
+	var errs []error
+	for i, a := range vs {
+		for _, b := range vs[i+1:] {
+			if a.on && b.on && a.opts.sameTokens(b.opts) {
+				errs = append(errs, fmt.Errorf("%s and %s accept the same tokens: "+
+					"set a different JWK set, issuer, audience or required role in one of them", a.opts.flag("*"), b.opts.flag("*")))
+			}
+		}
 	}
 	return errs
 }
@@ -331,10 +369,9 @@ func (o *Options) Validate() error {
 	errs = append(errs, o.NATS.validate()...)
 	errs = append(errs, o.ClickHouse.Validate()...)
 	errs = append(errs, o.Auth.validate(o.verifierNeeded())...)
-	errs = append(errs, o.API.Auth.validate(o.API.Enabled)...)
-	if o.API.Enabled && o.verifierNeeded() && o.API.Auth.RequiredRole == o.Auth.RequiredRole {
-		errs = append(errs, errors.New("--api-auth-required-role must differ from --auth-required-role"))
-	}
+	errs = append(errs, o.ExternalAPI.Auth.validate(o.ExternalAPI.Enabled)...)
+	errs = append(errs, o.PublicAPI.Auth.validate(o.PublicAPI.Enabled)...)
+	errs = append(errs, o.validateTokenSeparation()...)
 	errs = append(errs, o.Pricing.validate(o.ClickHouse)...)
 	return errors.Join(errs...)
 }

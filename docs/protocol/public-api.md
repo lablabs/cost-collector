@@ -1,43 +1,60 @@
-# Public API
+# HTTP APIs: external and public
 
-Status: base implemented, 2026-12-04.
+Status: base implemented, 2026-12-04. Split into two APIs, 2026-12-07.
 
-`cost-collector` serves a public HTTP API for clients such as Grafana and the platform.
+`cost-collector` serves two HTTP APIs on the `--listen-address` port:
+
+| API | Path | Callers | Enable flag | Auth flags | Chart values | Default role |
+|---|---|---|---|---|---|---|
+| External API | `/api/v1/external/` | Grafana, scripts, services | `--external-api-enabled` | `--auth-external-api-*` | `collector.externalApi.*` | `cost-reader` |
+| Public API | `/api/v1/public/` | the platform UI, browsers | `--public-api-enabled` | `--auth-public-api-*` | `collector.publicApi.*` | `cost-user` |
+
 The base has authentication, tenant checks, the error format and a Swagger UI.
-The only endpoint today is `GET /api/v1/whoami`.
-Cost endpoints come later. The design is in [the public API design](../superpowers/specs/2026-12-04-public-api-design.md).
+The only endpoints today are `GET /api/v1/external/whoami` and `GET /api/v1/public/whoami`.
+Cost endpoints come later. The designs are in [the public API design](../superpowers/specs/2026-12-04-public-api-design.md) and [the token design](../superpowers/specs/2026-12-07-token-types-design.md).
 
-The API is off by default. `--api-enabled` mounts it under `/api/` on the `--listen-address` port.
-The API always checks the token of each request. It has no mode without auth.
+Both APIs are off by default. Each API always checks the token of each request. It has no mode without auth.
+The collector does not issue tokens, rotate keys or revoke tokens. It loads the public JWK sets and verifies the tokens.
 
 ## Flags
 
-Each flag has an env variable `COST_COLLECTOR_<FLAG>`. See the `--api-*` rows in the [README](../../README.md#cost-collector).
-The chart values are `collector.api.*`. See the [README](../../README.md#helm-values).
+Each flag has an env variable `COST_COLLECTOR_<FLAG>`, for example `COST_COLLECTOR_AUTH_EXTERNAL_API_JWKS_URL`.
+See the rows in the [README](../../README.md#cost-collector). For the chart values, see the [README](../../README.md#helm-values).
 
-The `--api-auth-*` flags work like the `--auth-*` flags in [auth.md](auth.md).
-The API has its own JWK set and its own verifier.
-The API verifier does not change the agent verifier.
+The `--auth-external-api-*` and `--auth-public-api-*` flags work like the `--auth-*` flags of the agents in [auth.md](auth.md).
+Each API has its own JWK set source, refresh period and claim rules, and its own verifier.
+The three verifiers do not change each other. They can load the same JWK set URL.
 
 ## Token rules
 
-The API checks the same things as the agent verifier: signature, `alg`, `kid`, `exp`, `nbf`, `iat`, `iss` and `aud`. See [auth.md](auth.md#token-format).
+Each API checks the same things as the agent verifier: signature, `alg`, `kid`, `exp`, `nbf`, `iat`, `iss` and `aud`. See [auth.md](auth.md#token-format).
 Two rules differ:
 
 | Claim | Rule |
 |---|---|
-| role claim | Name from `--api-auth-role-claim` (default `role`). It must contain the value of `--api-auth-required-role` (default `cost-reader`). |
-| tenant claim | Name from `--api-auth-tenant-claim` (default `tenant_id`). A string or an array of strings. Each value is a tenant that the token may read. |
+| role claim | Name from `--auth-<api>-role-claim` (default `role`). It must contain the value of `--auth-<api>-required-role`. |
+| tenant claim | Name from `--auth-<api>-tenant-claim` (default `tenant_id`). A string or an array of strings. Each value is a tenant that the token may read. |
 
 An API token has more than one tenant when the claim is an array.
 The `--auth-*` verifier of the agents stays single-tenant. Its tenant claim must be a string.
 
-When the agent verifier is in use, `--api-auth-required-role` must differ from `--auth-required-role`.
-So an agent token cannot call the API, and an API token cannot send agent data.
+## Token separation
+
+A token must pass only one verifier: the agent verifier, the external API verifier or the public API verifier.
+At start, the collector compares each pair of enabled verifiers. Start fails when both verifiers of a pair have all of these:
+
+- the same JWK set source (the same file or the same URL),
+- the same issuer, or both empty,
+- the same audience, or both empty,
+- the same required role.
+
+One difference is enough. The default roles (`cost-agent`, `cost-reader`, `cost-user`) are different, so one shared JWK set works with the defaults.
+The agent verifier counts only when it is in use: with `--nats-enabled` or a gRPC listener with `auth=token`.
+The chart runs the same check at render time.
 
 ## Tenant path rule
 
-Each endpoint with tenant data uses the path `/api/v1/tenants/{tenant}/...`.
+Each endpoint with tenant data uses the path `/api/v1/external/tenants/{tenant}/...` or `/api/v1/public/tenants/{tenant}/...`.
 The `RequireTenant` middleware compares `{tenant}` with the tenants of the token.
 If `{tenant}` is not in the token, the API answers `403` with `tenant not allowed`.
 The handler never reads a tenant from the query string or the body.
@@ -73,17 +90,17 @@ Each error answer has the content type `application/json` and this body:
 | `401` | `missing bearer token` | The request has no token. The answer has `WWW-Authenticate: Bearer`. |
 | `401` | `invalid token` | The verifier rejected the token. The API gives no reason. The collector logs the reason. |
 | `403` | `tenant not allowed` | `{tenant}` is not in the token. |
-| `404` | `not found` | The path is not an API route. |
-| `503` | `auth keys not loaded` | The API has no JWK set yet. |
+| `404` | `not found` | The path is not an API route, or its API is off. |
+| `503` | `auth keys not loaded` | The verifier of the API has no JWK set yet. |
 
 A request without a token gets `401`, also when no keys are loaded. The `503` check runs after the check for a token.
 The answer for `invalid token` also has the header `WWW-Authenticate: Bearer error="invalid_token"`.
 
-A URL source (`--api-auth-jwks-url`) can fail at start. The collector then still starts.
+A URL source (`--auth-<api>-jwks-url`) can fail at start. The collector then still starts.
 The API answers `503` until the first load works.
 The collector logs `first load of the JWK set failed; the API answers 503 until a load works`.
 A later failed reload logs `JWK set load failed, the last good set stays in use`. The API keeps the last good set.
-A file source (`--api-auth-jwks-file`) must load at start. If the first read fails, the collector does not start.
+A file source (`--auth-<api>-jwks-file`) must load at start. If the first read fails, the collector does not start.
 A key source failure does not change `/readyz`. The same pod serves the ingest API, so the pod must stay in the gRPC and NATS Services.
 
 ## Swagger UI
@@ -98,8 +115,8 @@ The Swagger UI sends the token in the `Authorization` header. Use the Authorize 
 ## Add an endpoint
 
 1. Write a failing test in `internal/collector/api`.
-2. Write the handler. Register it in `NewHandler` (`router.go`) behind `Authenticate`. Add `RequireTenant` for a path with `{tenant}`.
-3. Add swag annotations on the handler: `@Summary`, `@Security BearerAuth`, `@Produce`, `@Success`, `@Failure` and `@Router`. The base path is `/api/v1`, so write `@Router /whoami [get]`.
+2. Write the handler. Register it in `externalRoutes`, `publicRoutes` or both (`router.go`). Each function adds the base path and the `Authenticate` middleware of its API. Add `RequireTenant` for a path with `{tenant}`.
+3. Add swag annotations on the handler: `@Summary`, `@Security BearerAuth`, `@Produce`, `@Success`, `@Failure` and `@Router`. The base path is `/api/v1`, so write `@Router /external/whoami [get]`. Add one `@Router` line for each API that serves the handler.
 4. Use `ErrorResponse` for each error answer.
 5. Run `mise run generate`. It runs `swag fmt` and `swag init`, and writes `internal/collector/api/docs`.
 6. Commit the generated files with the code. Do not edit them by hand. `mise run generate:check` fails in CI when they differ.
@@ -117,14 +134,14 @@ cost-collector jwks generate --alg ES256 --kid dev-1 \
 cost-collector token sign --jwks private.jwks.json \
   --tenant-id a --tenant-id b --role cost-reader > api-token
 
-# 3. Run the collector with the API.
+# 3. Run the collector with the external API.
 cost-collector serve \
-  --api-enabled \
-  --api-auth-jwks-file public.jwks.json
+  --external-api-enabled \
+  --auth-external-api-jwks-file public.jwks.json
 
-# 4. Call the API.
+# 4. Call the external API.
 curl -H "Authorization: Bearer $(cat api-token)" \
-  http://127.0.0.1:8080/api/v1/whoami
+  http://127.0.0.1:8080/api/v1/external/whoami
 ```
 
 The answer has this shape:
