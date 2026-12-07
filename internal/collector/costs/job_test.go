@@ -1,0 +1,135 @@
+package costs
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/go-logr/logr"
+)
+
+type computeCall struct{ from, to, at time.Time }
+
+type fakeStore struct {
+	last, earliest   time.Time
+	hasLast, hasEarl bool
+	lateFrom, lateTo time.Time
+	hasLate          bool
+	sinceArg         time.Time
+	calls            []computeCall
+	err              error
+}
+
+func (f *fakeStore) ComputeNodeCost(_ context.Context, from, to, at time.Time) (int64, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	f.calls = append(f.calls, computeCall{from, to, at})
+	return 1, nil
+}
+func (f *fakeStore) LastComputedAt(context.Context) (time.Time, bool, error) {
+	return f.last, f.hasLast, f.err
+}
+func (f *fakeStore) EarliestUsage(context.Context) (time.Time, bool, error) {
+	return f.earliest, f.hasEarl, f.err
+}
+func (f *fakeStore) WindowsReceivedSince(_ context.Context, since time.Time) (time.Time, time.Time, bool, error) {
+	f.sinceArg = since
+	return f.lateFrom, f.lateTo, f.hasLate, f.err
+}
+
+func ts(s string) time.Time {
+	t, err := time.Parse("2006-01-02 15:04", s)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+func runJob(t *testing.T, f *fakeStore, now string) error {
+	t.Helper()
+	j := NewNodeCostJob(JobConfig{RecomputePeriod: 2 * time.Hour}, f, func() time.Time { return ts(now) }, logr.Discard())
+	return j.Run(context.Background())
+}
+
+func TestJobBackfill(t *testing.T) {
+	f := &fakeStore{earliest: ts("2026-12-04 20:48"), hasEarl: true}
+	if err := runJob(t, f, "2026-12-07 10:05"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) < 3 {
+		t.Fatalf("calls = %d, want at least 3", len(f.calls))
+	}
+	if !f.calls[0].from.Equal(ts("2026-12-04 20:45")) {
+		t.Fatalf("first from = %v", f.calls[0].from)
+	}
+	for i, c := range f.calls {
+		if c.to.Sub(c.from) > 24*time.Hour {
+			t.Fatalf("call %d longer than 24h", i)
+		}
+		if i > 0 && !c.from.Equal(f.calls[i-1].to) {
+			t.Fatalf("call %d: gap or overlap", i)
+		}
+		if !c.at.Equal(ts("2026-12-07 10:05")) {
+			t.Fatalf("call %d computedAt = %v", i, c.at)
+		}
+	}
+	if last := f.calls[len(f.calls)-1]; !last.to.Equal(ts("2026-12-07 10:15")) {
+		t.Fatalf("last to = %v", last.to)
+	}
+}
+
+func TestJobNoData(t *testing.T) {
+	f := &fakeStore{}
+	if err := runJob(t, f, "2026-12-07 10:05"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("calls = %v", f.calls)
+	}
+}
+
+func TestJobRecent(t *testing.T) {
+	f := &fakeStore{last: ts("2026-12-07 10:05"), hasLast: true, earliest: ts("2026-12-01 00:00"), hasEarl: true}
+	if err := runJob(t, f, "2026-12-07 10:20"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 1 {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	if c := f.calls[0]; !c.from.Equal(ts("2026-12-07 08:15")) || !c.to.Equal(ts("2026-12-07 10:30")) {
+		t.Fatalf("call = %v", c)
+	}
+	if !f.sinceArg.Equal(ts("2026-12-07 10:00")) {
+		t.Fatalf("since = %v, want last-5m", f.sinceArg)
+	}
+}
+
+func TestJobLateReports(t *testing.T) {
+	f := &fakeStore{
+		last: ts("2026-12-07 10:05"), hasLast: true, earliest: ts("2026-12-01 00:00"), hasEarl: true,
+		lateFrom: ts("2026-12-06 09:00"), lateTo: ts("2026-12-06 09:30"), hasLate: true,
+	}
+	if err := runJob(t, f, "2026-12-07 10:20"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 2 {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	late := f.calls[1]
+	if !late.from.Equal(ts("2026-12-06 09:00")) || !late.to.Equal(ts("2026-12-06 09:30")) {
+		t.Fatalf("late call = %v", late)
+	}
+	if !late.at.Equal(f.calls[0].at) {
+		t.Fatal("computedAt differs between calls")
+	}
+}
+
+func TestJobErrorReturned(t *testing.T) {
+	boom := errors.New("boom")
+	f := &fakeStore{err: boom}
+	if err := runJob(t, f, "2026-12-07 10:05"); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+}
