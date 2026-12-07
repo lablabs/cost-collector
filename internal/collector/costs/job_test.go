@@ -34,6 +34,10 @@ func (f *fakeStore) ComputeNodeCost(_ context.Context, from, to, at time.Time) (
 		return 0, errors.New("compute failed")
 	}
 	f.calls = append(f.calls, computeCall{from, to, at})
+	if !f.hasFirstComp || from.Before(f.firstComp) {
+		f.firstComp, f.hasFirstComp = from, true
+	}
+	f.last, f.hasLast = at, true
 	return 1, nil
 }
 func (f *fakeStore) LastComputedAt(context.Context) (time.Time, bool, error) {
@@ -72,22 +76,22 @@ func TestJobBackfill(t *testing.T) {
 	if len(f.calls) < 3 {
 		t.Fatalf("calls = %d, want at least 3", len(f.calls))
 	}
-	if !f.calls[0].from.Equal(ts("2026-12-04 20:45")) {
-		t.Fatalf("first from = %v", f.calls[0].from)
+	if first := f.calls[len(f.calls)-1]; !first.from.Equal(ts("2026-12-04 20:45")) {
+		t.Fatalf("oldest from = %v", first.from)
 	}
 	for i, c := range f.calls {
 		if c.to.Sub(c.from) > 24*time.Hour {
 			t.Fatalf("call %d longer than 24h", i)
 		}
-		if i > 0 && !c.from.Equal(f.calls[i-1].to) {
+		if i > 0 && !c.to.Equal(f.calls[i-1].from) {
 			t.Fatalf("call %d: gap or overlap", i)
 		}
 		if !c.at.Equal(ts("2026-12-07 10:05")) {
 			t.Fatalf("call %d computedAt = %v", i, c.at)
 		}
 	}
-	if last := f.calls[len(f.calls)-1]; !last.to.Equal(ts("2026-12-07 10:15")) {
-		t.Fatalf("last to = %v", last.to)
+	if newest := f.calls[0]; !newest.to.Equal(ts("2026-12-07 10:15")) {
+		t.Fatalf("newest to = %v", newest.to)
 	}
 }
 
@@ -157,7 +161,7 @@ func TestJobBackfillResumes(t *testing.T) {
 	if len(f.calls) != 3 {
 		t.Fatalf("calls = %v, want 2 gap chunks and the recent range", f.calls)
 	}
-	if !f.calls[0].from.Equal(ts("2026-12-04 20:45")) || !f.calls[1].to.Equal(ts("2026-12-06 00:00")) || !f.calls[0].to.Equal(f.calls[1].from) {
+	if !f.calls[1].from.Equal(ts("2026-12-04 20:45")) || !f.calls[0].to.Equal(ts("2026-12-06 00:00")) || !f.calls[1].to.Equal(f.calls[0].from) {
 		t.Fatalf("gap calls = %v", f.calls[:2])
 	}
 	if !f.calls[2].from.Equal(ts("2026-12-07 08:15")) {
@@ -201,5 +205,37 @@ func TestJobChunkError(t *testing.T) {
 	}
 	if len(f.calls) != 1 || f.attempts != 2 {
 		t.Fatalf("calls = %v attempts = %d, want stop at the second chunk", f.calls, f.attempts)
+	}
+}
+
+func TestJobBackfillResumesAfterChunkFailure(t *testing.T) {
+	f := &fakeStore{earliest: ts("2026-12-04 20:48"), hasEarl: true, failOnCall: 2}
+	if err := runJob(t, f, "2026-12-07 10:05"); err == nil {
+		t.Fatal("run 1: want error")
+	}
+	if len(f.calls) != 1 || !f.calls[0].to.Equal(ts("2026-12-07 10:15")) {
+		t.Fatalf("run 1 calls = %v, want only the newest chunk", f.calls)
+	}
+	written := f.calls[0].from
+	f.calls, f.failOnCall = nil, 0
+
+	if err := runJob(t, f, "2026-12-07 10:20"); err != nil {
+		t.Fatal(err)
+	}
+	// The gap [earliest, written) in newest-first chunks, then the recent range.
+	if len(f.calls) < 2 {
+		t.Fatalf("run 2 calls = %v", f.calls)
+	}
+	if !f.calls[0].to.Equal(written) {
+		t.Fatalf("gap ends at %v, want %v", f.calls[0].to, written)
+	}
+	gapLast := f.calls[len(f.calls)-2]
+	if !gapLast.from.Equal(ts("2026-12-04 20:45")) {
+		t.Fatalf("gap starts at %v", gapLast.from)
+	}
+	for i := 1; i < len(f.calls)-1; i++ {
+		if !f.calls[i].to.Equal(f.calls[i-1].from) {
+			t.Fatalf("gap or overlap at call %d: %v", i, f.calls)
+		}
 	}
 }

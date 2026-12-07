@@ -82,7 +82,7 @@ func (j *NodeCostJob) Run(ctx context.Context) error {
 	// Order matters: max(computed_at) moves only with the recent range, so it runs last.
 	if !hasLast {
 		from := floor(earliest)
-		rows, err := j.compute(ctx, from, to, computedAt)
+		rows, err := j.backfill(ctx, from, to, computedAt)
 		if err != nil {
 			return err
 		}
@@ -92,13 +92,17 @@ func (j *NodeCostJob) Run(ctx context.Context) error {
 
 	var rows int64
 	attrs := []any{}
-	firstComputed, _, err := j.st.EarliestComputed(ctx)
+	firstComputed, hasFirst, err := j.st.EarliestComputed(ctx)
 	if err != nil {
 		return fmt.Errorf("earliest computed: %w", err)
 	}
-	if gapTo := floor(firstComputed); earliest.Before(gapTo) {
+	gapTo := to
+	if hasFirst {
+		gapTo = floor(firstComputed)
+	}
+	if earliest.Before(gapTo) {
 		from := floor(earliest)
-		n, err := j.compute(ctx, from, gapTo, computedAt)
+		n, err := j.backfill(ctx, from, gapTo, computedAt)
 		if err != nil {
 			return err
 		}
@@ -129,6 +133,25 @@ func (j *NodeCostJob) Run(ctx context.Context) error {
 	attrs = append(attrs, "recentFrom", recentFrom, "to", to, "rows", rows)
 	j.log.Info("node cost computed", attrs...)
 	return nil
+}
+
+// backfill runs ComputeNodeCost over [from, to) newest chunk first.
+// Then min(window_start) of node_cost moves back only as the gap is filled, so a failed run can resume.
+func (j *NodeCostJob) backfill(ctx context.Context, from, to, computedAt time.Time) (int64, error) {
+	var total int64
+	for to.After(from) {
+		start := to.Add(-maxChunk)
+		if start.Before(from) {
+			start = from
+		}
+		n, err := j.st.ComputeNodeCost(ctx, start, to, computedAt)
+		if err != nil {
+			return total, fmt.Errorf("compute node cost [%s, %s): %w", start.Format(time.RFC3339), to.Format(time.RFC3339), err)
+		}
+		total += n
+		to = start
+	}
+	return total, nil
 }
 
 // compute runs ComputeNodeCost over [from, to) in steps of at most maxChunk and returns the row count.
