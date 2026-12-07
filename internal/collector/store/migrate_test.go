@@ -27,7 +27,7 @@ func setLockTiming(t *testing.T, poll, wait, stale time.Duration) {
 }
 
 // migrationCount is the number of embedded migration files.
-const migrationCount = 3
+const migrationCount = 4
 
 func TestUp_CreatesTables(t *testing.T) {
 	c := testConfig(t)
@@ -40,7 +40,7 @@ func TestUp_CreatesTables(t *testing.T) {
 		t.Errorf("applied = %d, want %d", applied, migrationCount)
 	}
 	got := strings.Join(tableNames(t, adminDB(t), c.Database), ",")
-	want := "ec2_ondemand_prices,ec2_spot_prices,goose_db_version,namespace_info,node_usage,pod_usage,report_log"
+	want := "ec2_ondemand_prices,ec2_spot_prices,goose_db_version,namespace_info,node_cost,node_usage,pod_usage,report_log"
 	if got != want {
 		t.Errorf("tables = %s, want %s", got, want)
 	}
@@ -182,6 +182,52 @@ func TestUp_Concurrent(t *testing.T) {
 	}
 }
 
+func TestUp_NodeCostTable(t *testing.T) {
+	c := testConfig(t)
+	m := newTestMigrator(t, c)
+	if _, err := m.Up(context.Background()); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	db := adminDB(t)
+	rows, err := db.QueryContext(context.Background(),
+		"SELECT name, type FROM system.columns WHERE database = ? AND table = 'node_cost' ORDER BY position", c.Database)
+	if err != nil {
+		t.Fatalf("columns: %v", err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var name, typ string
+		if err := rows.Scan(&name, &typ); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		got = append(got, name+" "+typ)
+	}
+	want := []string{
+		"tenant_id LowCardinality(String)", "cluster_id LowCardinality(String)",
+		"window_start DateTime('UTC')", "window_end DateTime('UTC')",
+		"node_uid String", "node_name String",
+		"region LowCardinality(String)", "az_id LowCardinality(String)",
+		"instance_type LowCardinality(String)", "capacity_type LowCardinality(String)",
+		"price_source LowCardinality(String)", "price_per_hour Decimal(18, 8)",
+		"run_seconds UInt32", "cost Decimal(18, 8)",
+		"model_version LowCardinality(String)", "computed_at DateTime64(3, 'UTC')",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("columns = %v, want %v", got, want)
+	}
+	var engine, sortingKey, partitionKey string
+	err = db.QueryRowContext(context.Background(),
+		"SELECT engine, sorting_key, partition_key FROM system.tables WHERE database = ? AND name = 'node_cost'",
+		c.Database).Scan(&engine, &sortingKey, &partitionKey)
+	if err != nil {
+		t.Fatalf("table: %v", err)
+	}
+	if engine != "ReplacingMergeTree" || sortingKey != "tenant_id, cluster_id, window_start, node_uid" || partitionKey != "toYYYYMM(window_start)" {
+		t.Errorf("engine/sorting/partition = %s / %s / %s", engine, sortingKey, partitionKey)
+	}
+}
+
 func TestDownUp(t *testing.T) {
 	c := testConfig(t)
 	m := newTestMigrator(t, c)
@@ -192,12 +238,12 @@ func TestDownUp(t *testing.T) {
 	if err := m.Down(ctx); err != nil {
 		t.Fatalf("Down: %v", err)
 	}
-	// Down undoes only the last file (0003): one change for each file.
+	// Down undoes only the last file (0004): one change for each file.
 	db := adminDB(t)
-	if hasTable(t, db, c.Database, "ec2_ondemand_prices") {
-		t.Errorf("ec2_ondemand_prices exists after Down")
+	if hasTable(t, db, c.Database, "node_cost") {
+		t.Errorf("node_cost exists after Down")
 	}
-	if !hasTable(t, db, c.Database, "ec2_spot_prices") || !hasTable(t, db, c.Database, "pod_usage") {
+	if !hasTable(t, db, c.Database, "ec2_ondemand_prices") || !hasTable(t, db, c.Database, "ec2_spot_prices") || !hasTable(t, db, c.Database, "pod_usage") {
 		t.Errorf("Down removed the tables of an earlier file")
 	}
 	applied, err := m.Up(ctx)
@@ -207,7 +253,7 @@ func TestDownUp(t *testing.T) {
 	if applied != 1 {
 		t.Errorf("applied = %d, want 1", applied)
 	}
-	for _, table := range []string{"pod_usage", "node_usage", "namespace_info", "report_log", "ec2_spot_prices", "ec2_ondemand_prices"} {
+	for _, table := range []string{"pod_usage", "node_usage", "namespace_info", "report_log", "ec2_spot_prices", "ec2_ondemand_prices", "node_cost"} {
 		if !hasTable(t, db, c.Database, table) {
 			t.Errorf("%s does not exist after Down and Up", table)
 		}
