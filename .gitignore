@@ -23,3 +23,6 @@ go.work.sum
 
 # Local notes (not shared)
 .local.md
+
+# Local Grafana test files: dashboard copy, setup script and the cost-reader token
+/report/grafana/
