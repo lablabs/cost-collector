@@ -96,6 +96,49 @@
         "hide": 0
       },
       {
+        "name": "namespace",
+        "label": "Namespace",
+        "description": "Namespaces of the application panel and of the Application label list. The node pool panel ignores this filter.",
+        "type": "query",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "${DS_INFINITY}"
+        },
+        "query": {
+          "queryType": "infinity",
+          "query": "",
+          "infinityQuery": {
+            "refId": "variable",
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "url": "/api/v1/external/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
+            "url_options": {
+              "method": "GET",
+              "data": ""
+            },
+            "parser": "backend",
+            "root_selector": "data",
+            "columns": [
+              {
+                "selector": "value",
+                "text": "value",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "definition": "/api/v1/external/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ",",
+        "current": {},
+        "options": [],
+        "hide": 0
+      },
+      {
         "name": "interval",
         "label": "Interval",
         "type": "custom",
@@ -135,39 +178,49 @@
       {
         "name": "app_label",
         "label": "Application label",
-        "type": "custom",
-        "description": "Pod label that names the application. Type another key to use it.",
-        "query": "app.kubernetes.io/name,app.kubernetes.io/part-of,app.kubernetes.io/instance,app",
+        "description": "Pod label that names the application. The list has the pod label keys of the selected clusters and namespaces, sorted by the share of the pod run time that has the key. Type another key to use it.",
+        "type": "query",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "${DS_INFINITY}"
+        },
+        "query": {
+          "queryType": "infinity",
+          "query": "",
+          "infinityQuery": {
+            "refId": "variable",
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "url": "/api/v1/external/allocation/label-keys?from=${__from}&to=${__to}&cluster=${cluster:csv}&namespace=${namespace:csv}",
+            "url_options": {
+              "method": "GET",
+              "data": ""
+            },
+            "parser": "backend",
+            "root_selector": "data",
+            "columns": [
+              {
+                "selector": "key",
+                "text": "key",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "definition": "/api/v1/external/allocation/label-keys?from=${__from}&to=${__to}&cluster=${cluster:csv}&namespace=${namespace:csv}",
+        "refresh": 2,
+        "sort": 0,
         "multi": false,
         "includeAll": false,
-        "hide": 0,
+        "allValue": null,
         "current": {
           "selected": true,
           "text": "app.kubernetes.io/name",
           "value": "app.kubernetes.io/name"
         },
-        "options": [
-          {
-            "selected": true,
-            "text": "app.kubernetes.io/name",
-            "value": "app.kubernetes.io/name"
-          },
-          {
-            "selected": false,
-            "text": "app.kubernetes.io/part-of",
-            "value": "app.kubernetes.io/part-of"
-          },
-          {
-            "selected": false,
-            "text": "app.kubernetes.io/instance",
-            "value": "app.kubernetes.io/instance"
-          },
-          {
-            "selected": false,
-            "text": "app",
-            "value": "app"
-          }
-        ],
+        "options": [],
+        "hide": 0,
         "allowCustomValue": true
       }
     ]
@@ -176,7 +229,7 @@
     {
       "type": "timeseries",
       "title": "Application cost per ${interval}",
-      "description": "Cost of each application in each interval, stacked. The application is the value of the pod label in the variable Application label. The cost of a node in a report window is split between its pods by run time. (no label) is the cost of the pods without this label. (unallocated) is the node cost that no pod pays. Total (line) is the sum of all series in the interval. It is the same as the Total of the node pool panel, because the pods and (unallocated) together pay the full node cost.",
+      "description": "Cost of each application in each interval, stacked. The application is the value of the pod label in the variable Application label. The cost of a node in a report window is split between its pods by run time. (no label) is the cost of the pods without this label. (unallocated) is the node cost that no pod pays. Total (line) is the sum of all series in the interval. With all namespaces, it is the same as the Total of the node pool panel, because the pods and (unallocated) together pay the full node cost. With a namespace filter, the panel shows only the pods of these namespaces, so the Total is lower.",
       "targets": [
         {
           "refId": "A",
@@ -187,7 +240,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&step=${interval}&format=wide&metric=cost&aggregate=label:${app_label}",
+          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&namespace=${namespace:csv}&step=${interval}&format=wide&metric=cost&aggregate=label:${app_label}",
           "url_options": {
             "method": "GET",
             "data": ""
@@ -320,7 +373,7 @@
     {
       "type": "timeseries",
       "title": "Node pool cost per ${interval}",
-      "description": "Estimated EC2 cost of the nodes in each interval, stacked by cluster and node pool. The node pool is the node label karpenter.sh/nodepool, else eks.amazonaws.com/nodegroup; (no node pool) is a node without these labels. A spot node uses the spot price of its instance type and AZ at the window start; other nodes use the on-demand price (Linux, shared tenancy). The cost is the price per hour times the node run time, including the time that no pod uses. Total (line) is the EC2 cost of all node pools in the interval; the legend Total of a series is its cost in the time range.",
+      "description": "Estimated EC2 cost of the nodes in each interval, stacked by cluster and node pool. The node pool is the node label karpenter.sh/nodepool, else eks.amazonaws.com/nodegroup; (no node pool) is a node without these labels. A spot node uses the spot price of its instance type and AZ at the window start; other nodes use the on-demand price (Linux, shared tenancy). The cost is the price per hour times the node run time, including the time that no pod uses. This panel ignores the namespace filter. Total (line) is the EC2 cost of all node pools in the interval; the legend Total of a series is its cost in the time range.",
       "targets": [
         {
           "refId": "A",
