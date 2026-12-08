@@ -74,6 +74,7 @@ type ValuesQuery struct {
 	From, To time.Time
 	Field    GroupKey // Kind "label" with empty Key lists label keys
 	Clusters []string
+	Filter   Filter // pod-data keys; on namespace_label fields only cluster and namespace
 }
 
 // allocationSQL holds the statements of one allocation request and their parameters.
@@ -412,10 +413,19 @@ func buildValues(db string, q ValuesQuery) (string, map[string]any, error) {
 		return "", nil, fmt.Errorf("unknown field kind %q", q.Field.Kind)
 	}
 	filter := rangeFilter(alias, q.Tenants, q.Clusters, q.From, q.To, params)
+	sel, err := filterSQL("vf", q.Filter, params, func(name string, g GroupKey) (string, error) {
+		if table == "namespace_info" {
+			return namespaceInfoExpr(g)
+		}
+		return podDataExpr(alias, name, g, params)
+	})
+	if err != nil {
+		return "", nil, err
+	}
 	sql := fmt.Sprintf(`SELECT DISTINCT toString(%s) AS v
 FROM %s.%s AS %s FINAL
-WHERE %s AND v != ''
-ORDER BY v`, expr, db, table, alias, filter)
+WHERE %s AND %s AND v != ''
+ORDER BY v`, expr, db, table, alias, filter, sel)
 	return sql, params, nil
 }
 

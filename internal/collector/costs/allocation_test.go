@@ -238,3 +238,45 @@ func TestNodeOnlyWithPodFilter(t *testing.T) {
 		t.Fatal("NodeOnly = true with a pod clause")
 	}
 }
+
+func TestBuildValuesBindsFilter(t *testing.T) {
+	from := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	f := Filter{
+		{Key: GroupKey{Kind: GroupLabel, Key: "env-secret"}, Op: FilterEq, Values: []string{"prod-secret"}},
+		{Key: GroupKey{Kind: GroupCluster}, Op: FilterNe, Values: []string{"cl-secret"}},
+	}
+	sql, params, err := buildValues("db", ValuesQuery{Tenants: []string{"t"}, From: from, To: from.Add(time.Hour), Field: GroupKey{Kind: GroupNamespace}, Filter: f})
+	if err != nil {
+		t.Fatalf("buildValues: %v", err)
+	}
+	wantBound(t, []string{sql}, params, "env-secret", "prod-secret", "cl-secret")
+
+	nsf := Filter{
+		{Key: GroupKey{Kind: GroupNamespace}, Op: FilterEq, Values: []string{"ns-secret"}},
+		{Key: GroupKey{Kind: GroupCluster}, Op: FilterEq, Values: []string{"cl-secret"}},
+	}
+	sql, params, err = buildValues("db", ValuesQuery{Tenants: []string{"t"}, From: from, To: from.Add(time.Hour), Field: GroupKey{Kind: GroupNamespaceLabel, Key: "owner"}, Filter: nsf})
+	if err != nil {
+		t.Fatalf("buildValues namespace_label: %v", err)
+	}
+	wantBound(t, []string{sql}, params, "ns-secret", "cl-secret")
+	if !strings.Contains(sql, "i.namespace") {
+		t.Errorf("namespace clause must read namespace_info:\n%s", sql)
+	}
+}
+
+func TestBuildValuesRejectsFilterKey(t *testing.T) {
+	from := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	for name, q := range map[string]ValuesQuery{
+		"node key": {Field: GroupKey{Kind: GroupNamespace}, Filter: Filter{{Key: GroupKey{Kind: GroupNodePool}, Op: FilterEq, Values: []string{"a"}}}},
+		"namespace_label key": {Field: GroupKey{Kind: GroupNamespace},
+			Filter: Filter{{Key: GroupKey{Kind: GroupNamespaceLabel, Key: "o"}, Op: FilterEq, Values: []string{"a"}}}},
+		"label on namespace_info": {Field: GroupKey{Kind: GroupNamespaceLabel, Key: "o"},
+			Filter: Filter{{Key: GroupKey{Kind: GroupLabel, Key: "env"}, Op: FilterEq, Values: []string{"a"}}}},
+	} {
+		q.Tenants, q.From, q.To = []string{"t"}, from, from.Add(time.Hour)
+		if _, _, err := buildValues("db", q); err == nil {
+			t.Errorf("%s: error = nil", name)
+		}
+	}
+}

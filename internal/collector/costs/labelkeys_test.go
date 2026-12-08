@@ -39,3 +39,21 @@ func TestBuildLabelKeysRejectsBadInput(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildLabelKeysBindsFilter(t *testing.T) {
+	from := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	q := LabelKeysQuery{Tenants: []string{"t"}, From: from, To: from.Add(time.Hour),
+		Filter: Filter{{Key: GroupKey{Kind: GroupLabel, Key: "env-secret"}, Op: FilterEq, Values: []string{"prod-secret"}}}}
+	sql, params, err := buildLabelKeys("db", q)
+	if err != nil {
+		t.Fatalf("buildLabelKeys: %v", err)
+	}
+	wantBound(t, []string{sql}, params, "env-secret", "prod-secret")
+	if strings.Count(sql, "IN {vf0:Array(String)}") != 2 {
+		t.Errorf("the filter must be in the key query and in the total:\n%s", sql)
+	}
+	q.Filter = Filter{{Key: GroupKey{Kind: GroupNodePool}, Op: FilterEq, Values: []string{"a"}}}
+	if _, _, err := buildLabelKeys("db", q); err == nil {
+		t.Error("node_pool clause: error = nil")
+	}
+}

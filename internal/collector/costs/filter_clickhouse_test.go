@@ -3,7 +3,9 @@
 package costs
 
 import (
+	"context"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -130,5 +132,31 @@ func TestAllocationClusterFilter(t *testing.T) {
 	res = allocate(t, s, func(q *AllocationQuery) { q.Filter = Filter{eq(GroupCluster, "", "c1")} })
 	if u, n := unallocated(res); n != 1 || !near(u, 0.30) {
 		t.Fatalf("unallocated %v in %d rows, want 0.30 in 1: cluster is a node clause", u, n)
+	}
+}
+
+func TestValuesFilter(t *testing.T) {
+	s, db := newTestStore(t)
+	seedExample(t, db, "t1", nil)
+	got, err := s.Values(context.Background(), ValuesQuery{Tenants: []string{"t1"}, From: exStart, To: exStart.Add(time.Hour),
+		Field: GroupKey{Kind: GroupNamespace}, Filter: Filter{eq(GroupLabel, "app", "A")}})
+	if err != nil {
+		t.Fatalf("Values: %v", err)
+	}
+	if !reflect.DeepEqual(got, []string{"team-a"}) {
+		t.Fatalf("values %v, want [team-a]", got)
+	}
+}
+
+func TestLabelKeysFilter(t *testing.T) {
+	s, db := newTestStore(t)
+	seedExample(t, db, "t1", nil)
+	keys := labelKeys(t, s, func(q *LabelKeysQuery) { q.Filter = Filter{eq(GroupNamespace, "", "kube-system")} })
+	if len(keys) != 0 {
+		t.Fatalf("keys %v, want none: the kube-system pods have no labels", keys)
+	}
+	keys = labelKeys(t, s, func(q *LabelKeysQuery) { q.Filter = Filter{eq(GroupLabel, "app", "A")} })
+	if len(keys) != 1 || keys[0].Key != "app" || !near(keys[0].CostShare, 1) {
+		t.Fatalf("keys %v, want app with share 1 of the filtered pods", keys)
 	}
 }

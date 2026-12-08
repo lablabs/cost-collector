@@ -12,6 +12,7 @@ type LabelKeysQuery struct {
 	From, To   time.Time
 	Clusters   []string // empty = all
 	Namespaces []string // empty = all
+	Filter     Filter   // pod-data keys: cluster, namespace, workload, label
 }
 
 // LabelKey is one pod label key and the share of the pod run time of the pods that have it.
@@ -29,13 +30,19 @@ const (
 )
 
 // labelKeysFilter returns the row filter of a label keys query on the pod_usage alias a.
-func labelKeysFilter(a string, q LabelKeysQuery, params map[string]any) string {
+func labelKeysFilter(a string, q LabelKeysQuery, params map[string]any) (string, error) {
 	f := rangeFilter(a, q.Tenants, q.Clusters, q.From, q.To, params)
 	if len(q.Namespaces) > 0 {
 		params["namespaces"] = q.Namespaces
 		f += fmt.Sprintf(" AND %s.namespace IN {namespaces:Array(String)}", a)
 	}
-	return f
+	sel, err := filterSQL("vf", q.Filter, params, func(name string, g GroupKey) (string, error) {
+		return podDataExpr(a, name, g, params)
+	})
+	if err != nil {
+		return "", err
+	}
+	return f + " AND " + sel, nil
 }
 
 // buildLabelKeys returns the statement that lists the pod label keys by run time share, and its parameters.
@@ -44,8 +51,14 @@ func buildLabelKeys(db string, q LabelKeysQuery) (string, map[string]any, error)
 		return "", nil, err
 	}
 	params := map[string]any{}
-	keyFilter := labelKeysFilter("pu", q, params)
-	totalFilter := labelKeysFilter("t", q, params)
+	keyFilter, err := labelKeysFilter("pu", q, params)
+	if err != nil {
+		return "", nil, err
+	}
+	totalFilter, err := labelKeysFilter("t", q, params)
+	if err != nil {
+		return "", nil, err
+	}
 	sql := fmt.Sprintf(`SELECT k AS label_key,
 	sum(pu.run_seconds) / greatest((SELECT sum(t.run_seconds) FROM %[1]s.pod_usage AS t FINAL WHERE %[2]s), 1) AS share
 FROM %[1]s.pod_usage AS pu FINAL

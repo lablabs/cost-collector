@@ -96,3 +96,34 @@ func filterSQL(pre string, f Filter, params map[string]any, expr func(name strin
 	}
 	return cond, nil
 }
+
+// podDataExpr returns the Nullable(String) expression of a pod-data key (cluster, namespace, workload, label) on the pod_usage alias a.
+// The values and label keys queries take only these keys.
+func podDataExpr(a, name string, g GroupKey, params map[string]any) (string, error) {
+	switch g.Kind {
+	case GroupCluster:
+		return fmt.Sprintf("toNullable(toString(%s.cluster_id))", a), nil
+	case GroupNamespace:
+		return fmt.Sprintf("toNullable(toString(%s.namespace))", a), nil
+	case GroupWorkload:
+		return fmt.Sprintf("toNullable(concat(%[1]s.workload_kind, '/', %[1]s.workload_name))", a), nil
+	case GroupLabel:
+		if g.Key == "" {
+			return "", errors.New("filter label needs a key")
+		}
+		params[name] = g.Key
+		return fmt.Sprintf("if(mapContains(%[1]s.labels, {%[2]s:String}), %[1]s.labels[{%[2]s:String}], NULL)", a, name), nil
+	}
+	return "", fmt.Errorf("filter key %s is not supported here", g.Kind)
+}
+
+// namespaceInfoExpr returns the Nullable(String) expression of a key on the namespace_info alias i; only cluster and namespace.
+func namespaceInfoExpr(g GroupKey) (string, error) {
+	switch g.Kind {
+	case GroupCluster:
+		return "toNullable(toString(i.cluster_id))", nil
+	case GroupNamespace:
+		return "toNullable(toString(i.namespace))", nil
+	}
+	return "", fmt.Errorf("filter key %s is not supported on namespace labels", g.Kind)
+}
