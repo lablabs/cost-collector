@@ -24,6 +24,13 @@ type fakeCosts struct {
 	valuesQ    costs.ValuesQuery
 	values     []string
 	names      map[string]string
+	keysQ      costs.LabelKeysQuery
+	keys       []costs.LabelKey
+}
+
+func (f *fakeCosts) LabelKeys(_ context.Context, q costs.LabelKeysQuery) ([]costs.LabelKey, error) {
+	f.keysQ = q
+	return f.keys, f.err
 }
 
 func (f *fakeCosts) ClusterNames(_ context.Context, _ []string) (map[string]string, error) {
@@ -131,7 +138,7 @@ func TestHandlerWideWithoutStep(t *testing.T) {
 }
 
 func TestHandlerNoStore(t *testing.T) {
-	for _, p := range []string{"/api/v1/external/allocation" + rangeQuery, "/api/v1/external/allocation/values" + rangeQuery + "&field=namespace"} {
+	for _, p := range []string{"/api/v1/external/allocation" + rangeQuery, "/api/v1/external/allocation/values" + rangeQuery + "&field=namespace", "/api/v1/external/allocation/label-keys" + rangeQuery} {
 		rec := get(costHandler(nil, logr.Discard()), p, "one")
 		if rec.Code != 503 || strings.TrimSpace(rec.Body.String()) != `{"error":"storage not configured"}` {
 			t.Fatalf("%s: status %d: %s", p, rec.Code, rec.Body)

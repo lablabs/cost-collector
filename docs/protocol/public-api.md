@@ -117,7 +117,7 @@ The Swagger UI sends the token in the `Authorization` header. Use the Authorize 
 
 The external API serves the cost allocation of [the cost model](cost-model.md). The role is `cost-reader`.
 The routes are in `externalRoutes`. They need the external API (`--external-api-enabled`) and ClickHouse (`--clickhouse-url`).
-Without ClickHouse, both endpoints answer `503` with `storage not configured`.
+Without ClickHouse, all cost endpoints answer `503` with `storage not configured`.
 
 ### Tenant rule of the cost endpoints
 
@@ -196,6 +196,22 @@ This endpoint gives the values of a group field, for Grafana variables.
 | `cluster` | Optional filter. Repeat the parameter or use a comma list. |
 
 The answer is `{"data": [{"value": "..."}]}`, sorted. For `field=cluster`, each item also has `text`: the cluster name, or the ID without a name. A Grafana variable shows `text` and sends `value`.
+
+### `GET /api/v1/external/allocation/label-keys`
+
+This endpoint lists the pod label keys, for the Grafana variable of the group label.
+
+| Parameter | Values |
+|---|---|
+| `from`, `to` | Required. Same format as above. |
+| `cluster` | Optional filter. Repeat the parameter or use a comma list. |
+| `namespace` | Optional filter. Repeat the parameter or use a comma list. An empty list (`namespace=,`) means all namespaces. |
+
+The answer is `{"data": [{"key": "app.kubernetes.io/name", "cost_share": 0.62}]}`.
+`cost_share` is the pod run time of the pods with the key, divided by the pod run time of all pods in the filter. It uses run time, not cost, so it does not need the node prices.
+The list is sorted by `cost_share` (highest first), then by key.
+The list leaves out a key with a value on almost every pod: more than 10 pods, and more distinct values than 90% of these pods. Such a key cannot group cost.
+The agent leaves out the noise keys before it sends them (`--pod-label-exclude`, see `README.md`).
 
 ### Node keys
 

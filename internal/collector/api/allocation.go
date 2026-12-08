@@ -15,6 +15,7 @@ type CostReader interface {
 	Allocation(ctx context.Context, q costs.AllocationQuery) (costs.AllocationResult, error)
 	Values(ctx context.Context, q costs.ValuesQuery) ([]string, error)
 	ClusterNames(ctx context.Context, tenants []string) (map[string]string, error)
+	LabelKeys(ctx context.Context, q costs.LabelKeysQuery) ([]costs.LabelKey, error)
 }
 
 // ValueItem is one item of the values answer. Text is set for the field cluster: the cluster name, or the ID without a name.

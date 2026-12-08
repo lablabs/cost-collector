@@ -59,6 +59,7 @@ func externalRoutes(mux *http.ServeMux, base string, auth func(http.Handler) htt
 	mux.Handle("GET "+base+"/whoami", auth(http.HandlerFunc(whoami)))
 	mux.Handle("GET "+base+"/allocation", auth(http.HandlerFunc(h.allocation)))
 	mux.Handle("GET "+base+"/allocation/values", auth(http.HandlerFunc(h.values)))
+	mux.Handle("GET "+base+"/allocation/label-keys", auth(http.HandlerFunc(h.labelKeys)))
 }
 
 // publicRoutes registers the routes of the public API under base. Each route uses auth.
