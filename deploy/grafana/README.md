@@ -97,15 +97,21 @@ Each panel has a description (the `i` icon next to the title).
 
 | Variable | Values | Meaning |
 |---|---|---|
-| `cluster` | From the collector (`field=cluster`), multi-select with All | Clusters to show. The value is the cluster ID. |
+| `cluster` | From the collector (`field=cluster`), multi-select with All | Clusters to show. The list shows the cluster name (`text`), and the query sends the cluster ID (`value`). |
 | `interval` | `1m`, `15m`, `1h`, `1d` | Bucket size of the time series. The API raises it to the largest report window in the range, and today to a multiple of 15m. So `1m` gives 15m buckets until the API accepts 1m steps. |
 | `app_label` | `app.kubernetes.io/name`, `app.kubernetes.io/part-of`, `app.kubernetes.io/instance`, `app`, or a typed key | The pod label that names the application. |
 
 | Panel | Query |
 |---|---|
 | Application cost per interval | wide, `metric=cost`, `aggregate=label:${app_label}`. `(no label)` is the cost of the pods without the label. `(unallocated)` is the node cost that no pod pays. |
-| EC2 cost per interval | wide, `metric=cost`, `aggregate=cluster`. The node cost: spot price for spot nodes, on-demand price for other nodes. `(no pod)` is the node cost that no pod pays. The legend Total is the EC2 cost of the time range. |
+| Node pool cost per interval | wide, `metric=cost`, `aggregate=cluster,node_pool`. The EC2 node cost (spot price for spot nodes, on-demand price for other nodes) per cluster and node pool. The pool is `karpenter.sh/nodepool`, else `eks.amazonaws.com/nodegroup`. `(no node pool)` is the nodes without these labels. The line `Total` is the sum of all pools. |
 
 The time series panels align the buckets to UTC multiples of the interval. The first bucket can start before the time range, so the legend Total can include a little time before the range.
 
-Planned next: real 1m steps and cluster names in the cluster list. They need API changes.
+## Cluster names
+
+The agent flag `--cluster-name` sets the name (chart value `agent.clusterName`). The collector stores it in `report_log.cluster_name`.
+The API takes the newest name of each cluster ID. It puts the name in the `text` of `/allocation/values?field=cluster` and in the wide series names.
+When two clusters have the same name, the series name gets the first 8 characters of the ID. A cluster without a name shows its ID.
+
+Planned next: real 1m steps. They need an API change.

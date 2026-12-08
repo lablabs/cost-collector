@@ -50,7 +50,7 @@
       {
         "name": "cluster",
         "label": "Cluster",
-        "description": "Clusters to show. The agent sends the cluster ID (the UID of the kube-system namespace).",
+        "description": "Clusters to show. The list shows the cluster name (agent flag --cluster-name) and sends the cluster ID.",
         "type": "query",
         "datasource": {
           "type": "yesoreyeram-infinity-datasource",
@@ -73,8 +73,13 @@
             "root_selector": "data",
             "columns": [
               {
+                "selector": "text",
+                "text": "__text",
+                "type": "string"
+              },
+              {
                 "selector": "value",
-                "text": "value",
+                "text": "__value",
                 "type": "string"
               }
             ]
@@ -268,8 +273,8 @@
     },
     {
       "type": "timeseries",
-      "title": "EC2 cost per ${interval}",
-      "description": "Estimated EC2 cost of the nodes in each interval, stacked by cluster. A spot node uses the spot price of its instance type and AZ at the window start. Other nodes, and spot nodes without a spot price, use the on-demand price (Linux, shared tenancy). The cost is the price per hour times the node run time. (no pod) is the part of the node cost that no pod pays. The legend Total is the EC2 cost of the time range.",
+      "title": "Node pool cost per ${interval}",
+      "description": "Estimated EC2 cost of the nodes in each interval, stacked by cluster and node pool. The node pool is the node label karpenter.sh/nodepool, else eks.amazonaws.com/nodegroup; (no node pool) is a node without these labels. A spot node uses the spot price of its instance type and AZ at the window start; other nodes use the on-demand price (Linux, shared tenancy). The cost is the price per hour times the node run time, including the time that no pod uses. Total (line) is the EC2 cost of all node pools in the interval; the legend Total of a series is its cost in the time range.",
       "targets": [
         {
           "refId": "A",
@@ -280,7 +285,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&step=${interval}&format=wide&metric=cost&aggregate=cluster",
+          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&step=${interval}&format=wide&metric=cost&aggregate=cluster,node_pool",
           "url_options": {
             "method": "GET",
             "data": ""
@@ -306,8 +311,19 @@
         {
           "id": "renameByRegex",
           "options": {
-            "regex": "^__unallocated__$",
-            "renamePattern": "(no pod)"
+            "regex": "(.*)__none__(.*)",
+            "renamePattern": "$1(no node pool)$2"
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "reduceRow",
+            "reduce": {
+              "reducer": "sum"
+            },
+            "alias": "Total",
+            "replaceFields": false
           }
         }
       ],
@@ -327,7 +343,42 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -350,7 +401,7 @@
         "x": 0,
         "y": 12,
         "w": 24,
-        "h": 10
+        "h": 11
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
