@@ -50,6 +50,7 @@ Everything runs through **mise** from the repo root. There is no Makefile. `mise
 - `mise run lint` runs golangci-lint, `helm lint` and `buf lint`.
 - `mise run generate` makes the Go code and `docs/protocol/api.md` from the proto files (buf), and the Swagger document from the API annotations (swag). `mise run generate:check` fails when the committed files differ.
 - `mise run helm:template` renders the chart with each `charts/cost-collector/ci` values file into `build/helm`.
+- `mise run grafana:provision` installs or replaces the dashboards of `deploy/grafana/dashboards/` and their Infinity data source in `$GRAFANA_URL` (login and token from `.envrc`). See `deploy/grafana/README.md`.
 
 The e2e tests read agent records from the JSON pod logs (`kubectl logs`). They reach the collector through the API server service proxy (`kubectl get --raw .../services/http:<svc>:http/proxy/...`; NATS `/jsz` on the port `monitor`). The API server service proxy strips `Authorization`. So token routes (the public API) use a curl pod: `curlInCluster` in `test/e2e/helpers_test.go`. Use these patterns for new e2e checks; they need no port-forward.
 

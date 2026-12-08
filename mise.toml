@@ -635,6 +635,10 @@ run = "deploy/eks.sh template platform-agent"
 description = "Install cost-agent in $EKS_PLATFORM_AGENT_NAMESPACE with the platform token (EKS_PLATFORM_TOKEN), sending to wss://$EKS_NATS_HOST"
 run = "deploy/eks.sh install platform-agent"
 
+[tasks."grafana:provision"]
+description = "Install or replace the dashboards of deploy/grafana/dashboards and their Infinity data source in $GRAFANA_URL (login and token from .envrc)"
+run = "deploy/grafana/provision.sh"
+
 [tasks."eks:platform:uninstall:agent"]
 description = "Remove only the platform agent and its namespace $EKS_PLATFORM_AGENT_NAMESPACE"
 run = "deploy/eks.sh uninstall platform-agent"

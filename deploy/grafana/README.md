@@ -61,3 +61,60 @@ The wide panels let Grafana convert the `time` field.
 
 - The dashboard is tested on Grafana 12.4.5 with Infinity 4.1.8, against the test cluster data (3 days, 60 nodes).
 - The panel queries need the API to answer for the time range. A range longer than 11,000 buckets at the selected `step` gives an error. Use a larger `step`.
+
+# Provisioned dashboards (`dashboards/`)
+
+`provision.sh` installs each dashboard of `dashboards/` into a Grafana. Run it again after each change to a JSON file: it replaces the dashboards.
+`cost-allocation.json` is not in `dashboards/`, so the script does not change it.
+
+```bash
+mise run grafana:provision      # or: deploy/grafana/provision.sh
+```
+
+The script does these steps. Each step is safe to repeat.
+
+1. It checks the login and the Infinity plugin. A wrong login gives HTTP 401, a missing plugin gives HTTP 404.
+2. It creates or updates the Infinity data source `EKS Cost Collector` (uid `eks-cost-collector-infinity`) with the collector URL, the allowed host and the secure header `Authorization: Bearer <token>`.
+3. It creates the folder `Cost Collector` (uid `cost-collector`) when it is missing.
+4. It imports each `dashboards/*.json` into the folder with overwrite. It sets the input `DS_INFINITY` to the data source. The fixed `uid` of a dashboard makes the import replace the old version.
+
+## Settings
+
+The script reads these environment variables. When `GRAFANA_PASSWORD` is not set, it reads the `GRAFANA_*` variables of `.envrc` in the repository root.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `GRAFANA_URL` | Grafana address | `https://host.example.com` |
+| `GRAFANA_USER` | Grafana admin user | `admin` |
+| `GRAFANA_PASSWORD` | Grafana admin password | required |
+| `GRAFANA_COLLECTOR_URL` | Collector HTTP address that Grafana can reach, for example `http://cost-collector-collector.cost-collector.svc.cluster.local:8080` | required |
+| `GRAFANA_COLLECTOR_TOKEN` | Cost-reader token of the external API. Grafana stores it encrypted. | required |
+
+## EKS Cost Collector v1 (`dashboards/eks-cost-collector-v1.json`)
+
+Uid `eks-cost-collector-v1`. The dashboard is a first version; the panels change as we iterate.
+
+| Variable | Values | Meaning |
+|---|---|---|
+| `cluster` | From the collector (`field=cluster`), multi-select with All | Clusters to show. |
+| `namespace` | From the collector (`field=namespace`), multi-select with All | Namespaces of the application panels. |
+| `interval` | `1m`, `15m`, `1h`, `1d` | Bucket size of the time series. The API raises it to the largest report window in the range, and today to a multiple of 15m. So `1m` gives 15m buckets until the API accepts 1m steps. |
+| `app_label` | `app.kubernetes.io/name`, `app.kubernetes.io/part-of`, `app.kubernetes.io/instance`, `app`, or a typed key | The pod label that names the application. |
+| `exclude_daemonsets` | `all`, `none`, `kube-system` | The DaemonSet rule. |
+
+| Row | Panel | Query |
+|---|---|---|
+| Overview | Total cost, Allocated to pods, Unallocated | long, total, `aggregate=cluster`. Total cost is the EC2 cost of the nodes in the time range. |
+| Overview | Pods without node cost | `gaps.pods_without_node`. The node cost job prices new windows on its schedule (`--cost-schedule`), so the newest windows count here until the next run. |
+| EC2 nodes | EC2 cost per interval by cluster | wide, `metric=cost`, `aggregate=cluster`. `(unallocated)` is the node cost that no pod pays. |
+| Applications | Cost per interval by namespace | wide, `metric=cost`, `aggregate=namespace` |
+| Applications | Cost per interval by application | wide, `metric=cost`, `aggregate=label:${app_label}`. `(no label)` is the cost of the pods without the label. |
+| Applications | Applications in the time range | long, `aggregate=label:${app_label},namespace,workload` |
+| Applications | Top 15 applications | long, `aggregate=label:${app_label}` |
+
+A label key with dots or a slash cannot be a column selector: Infinity reads the dots as a path.
+The two long panels with the label use a JSONata root selector with `$lookup($v, "label:${app_label}")`. It reads the key as one name.
+
+The time series panels align the buckets to UTC multiples of the interval. The first bucket can start before the time range, so the sum of a series can be a little larger than the Total cost stat.
+
+Planned next: the EC2 cost by capacity type (spot, on-demand) and by node pool, real 1m steps, and cluster names in the cluster list. They need API changes.
