@@ -47,7 +47,7 @@ func TestAllocationPodFilterAfterSplit(t *testing.T) {
 func TestAllocationNodeFilterBeforeSplit(t *testing.T) {
 	s, db := newTestStore(t)
 	seedExample(t, db, "t1", nil)
-	seedExampleNodeLabels(t, db, "t1")
+	seedExampleNodeLabels(t, db)
 	seedEmptyNode(t, db, "big")
 	seedNodeCost(t, db, nodeCostRow{"t1", "c1", exStart, "e", "ondemand", 0.20}) // empty node without a pool
 	res := allocate(t, s, func(q *AllocationQuery) { q.Filter = Filter{eq(GroupNodePool, "", "big")} })
@@ -64,7 +64,7 @@ func TestAllocationNodeFilterBeforeSplit(t *testing.T) {
 func TestAllocationNodeFilterKeepsGaps(t *testing.T) {
 	s, db := newTestStore(t)
 	seedExample(t, db, "t1", nil)
-	seedExampleNodeLabels(t, db, "t1")
+	seedExampleNodeLabels(t, db)
 	res := allocate(t, s, func(q *AllocationQuery) { q.Filter = Filter{eq(GroupNodePool, "", "big")} })
 	if res.Gaps.PodsWithoutNode != 0 {
 		t.Fatalf("pods without node = %d, want 0: the pods of node y have a node", res.Gaps.PodsWithoutNode)
@@ -74,7 +74,7 @@ func TestAllocationNodeFilterKeepsGaps(t *testing.T) {
 func TestAllocationPodFilterNodeAggregate(t *testing.T) {
 	s, db := newTestStore(t)
 	seedExample(t, db, "t1", nil)
-	seedExampleNodeLabels(t, db, "t1")
+	seedExampleNodeLabels(t, db)
 	res := allocate(t, s, func(q *AllocationQuery) {
 		q.Aggregate = []GroupKey{{Kind: GroupNodePool}}
 		q.Filter = Filter{eq(GroupLabel, "app", "A")}
@@ -90,7 +90,7 @@ func TestAllocationPodFilterNodeAggregate(t *testing.T) {
 func TestNodeCostFilter(t *testing.T) {
 	s, db := newTestStore(t)
 	seedExample(t, db, "t1", nil)
-	seedExampleNodeLabels(t, db, "t1")
+	seedExampleNodeLabels(t, db)
 	seedEmptyNode(t, db, "")
 	res := allocate(t, s, func(q *AllocationQuery) {
 		q.Aggregate = []GroupKey{{Kind: GroupNodePool}}

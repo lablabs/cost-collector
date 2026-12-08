@@ -21,13 +21,14 @@ type LabelKeysResponse struct {
 // labelKeys lists the pod label keys of the tenants of the token, sorted by run time share.
 //
 //	@Summary		Pod label keys by run time share
-//	@Description	Lists the pod label keys in the range, sorted by cost_share: the share of the pod run time of the pods that have the key. Keys with a value on almost every pod (more than 10 pods, more distinct values than 90% of them, and more distinct values than workloads) are left out.
+//	@Description	Lists the pod label keys in the range, sorted by cost_share: the share of the pod run time of the pods that have the key. Keys with a value on almost every pod (more than 10 pods, more distinct values than 90% of them, and more distinct values than workloads) are left out. Filter syntax (OpenCost filter v2 subset): key:"v1","v2" matches one of the values, key!:"v" matches none; join clauses with + (AND); "" matches a missing value; "*" matches every value (for Grafana All). Repeated filter parameters combine by AND. Keys: cluster, namespace, workload, label[k]; other keys give 400. The cost_share is relative to the filtered pods. Example: filter=label[example.com/environment]:"prod"
 //	@Security		BearerAuth
 //	@Produce		json
 //	@Param			from				query		string		true	"Start of the range: epoch milliseconds or RFC3339"
 //	@Param			to					query		string		true	"End of the range (exclusive): epoch milliseconds or RFC3339"
 //	@Param			cluster				query		[]string	false	"Only these clusters; repeat or use a comma list"	collectionFormat(multi)
 //	@Param			namespace			query		[]string	false	"Only these namespaces; repeat or use a comma list"	collectionFormat(multi)
+//	@Param			filter				query		string		false	"Filter clauses joined with +; keys: cluster, namespace, workload, label[key]; see the description for the syntax"
 //	@Success		200					{object}	LabelKeysResponse
 //	@Failure		400,401,403,500,503	{object}	ErrorResponse
 //	@Router			/external/allocation/label-keys [get]
@@ -67,5 +68,12 @@ func parseLabelKeysParams(v url.Values) (costs.LabelKeysQuery, error) {
 	if err != nil {
 		return costs.LabelKeysQuery{}, err
 	}
-	return costs.LabelKeysQuery{From: from, To: to, Clusters: splitList(v["cluster"]), Namespaces: splitList(v["namespace"])}, nil
+	filter, err := parseFilter(filterParam(v))
+	if err != nil {
+		return costs.LabelKeysQuery{}, err
+	}
+	if err := checkFilterKeys(filter, podDataFilterKeys...); err != nil {
+		return costs.LabelKeysQuery{}, err
+	}
+	return costs.LabelKeysQuery{From: from, To: to, Clusters: splitList(v["cluster"]), Namespaces: splitList(v["namespace"]), Filter: filter}, nil
 }

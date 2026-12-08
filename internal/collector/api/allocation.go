@@ -64,7 +64,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 // allocation answers the allocation query for the tenants of the token.
 //
 //	@Summary		Cost allocation of pods to groups
-//	@Description	Splits the node cost over the pods by their run time and sums it by the aggregate keys. Pod keys: namespace, workload, label:<key>, namespace_label:<key>. Node keys: node_pool (node label karpenter.sh/nodepool, else eks.amazonaws.com/nodegroup, else karpenter.sh/provisioner-name), node_label:<key>, instance_type, capacity_type, price_source, node. With only node keys (and cluster) and no namespace filter, the answer is the node cost of each group: rows of kind node with node_hours. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used.
+//	@Description	Splits the node cost over the pods by their run time and sums it by the aggregate keys. Pod keys: namespace, workload, label:<key>, namespace_label:<key>. Node keys: node_pool (node label karpenter.sh/nodepool, else eks.amazonaws.com/nodegroup, else karpenter.sh/provisioner-name), node_label:<key>, instance_type, capacity_type, price_source, node. With only node keys (and cluster) and no namespace filter, the answer is the node cost of each group: rows of kind node with node_hours. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used. Filter syntax (OpenCost filter v2 subset): key:"v1","v2" matches one of the values, key!:"v" matches none; join clauses with + (AND); "" matches a missing value; "*" matches every value (for Grafana All). Repeated filter parameters combine by AND. Pod clauses (namespace, workload, label[k], namespace_label[k]) filter after the split: each pod keeps its share, and the answer has no unallocated row. Node clauses (cluster, node_pool, node_label[k], instance_type, capacity_type, price_source, node) select the nodes before the split: the unallocated row of the selected nodes stays. Example: filter=label[example.com/environment]:"prod"+node_pool!:""
 //	@Security		BearerAuth
 //	@Produce		json
 //	@Param			from				query		string		true	"Start of the range: epoch milliseconds or RFC3339"
@@ -73,9 +73,10 @@ func writeJSON(w http.ResponseWriter, v any) {
 //	@Param			aggregate			query		string		false	"Comma list of cluster, namespace, workload, label:<key>, namespace_label:<key>, node_pool, node_label:<key>, instance_type, capacity_type, price_source, node"	default(cluster)
 //	@Param			cluster				query		[]string	false	"Only these clusters; repeat or use a comma list"																												collectionFormat(multi)
 //	@Param			namespace			query		[]string	false	"Only these namespaces; repeat or use a comma list"																												collectionFormat(multi)
-//	@Param			exclude_daemonsets	query		string		false	"all, none or a comma list of namespaces"																														default(all)
-//	@Param			format				query		string		false	"long or wide; wide needs step"																																	Enums(long, wide)			default(long)
-//	@Param			metric				query		string		false	"Value of the wide format"																																		Enums(cost_per_hour, cost)	default(cost_per_hour)
+//	@Param			filter				query		string		false	"Filter clauses joined with +; keys: cluster, namespace, workload, label[key], namespace_label[key], node_pool, node_label[key], instance_type, capacity_type, price_source, node; see the description for the syntax"
+//	@Param			exclude_daemonsets	query		string		false	"all, none or a comma list of namespaces"	default(all)
+//	@Param			format				query		string		false	"long or wide; wide needs step"				Enums(long, wide)			default(long)
+//	@Param			metric				query		string		false	"Value of the wide format"					Enums(cost_per_hour, cost)	default(cost_per_hour)
 //	@Success		200					{object}	allocationResponse
 //	@Failure		400,401,403,500,503	{object}	ErrorResponse
 //	@Router			/external/allocation [get]
@@ -131,16 +132,18 @@ func (h costHandlers) allocation(w http.ResponseWriter, r *http.Request) {
 
 // values lists the values of one group field for the tenants of the token.
 //
-//	@Summary	Values of a group field
-//	@Security	BearerAuth
-//	@Produce	json
-//	@Param		from				query		string		true	"Start of the range: epoch milliseconds or RFC3339"
-//	@Param		to					query		string		true	"End of the range (exclusive): epoch milliseconds or RFC3339"
-//	@Param		field				query		string		true	"cluster, namespace, workload, label, label:<key>, namespace_label or namespace_label:<key>; label without key lists the label keys; for cluster, text is the cluster name"
-//	@Param		cluster				query		[]string	false	"Only these clusters; repeat or use a comma list"	collectionFormat(multi)
-//	@Success	200					{object}	ValuesResponse
-//	@Failure	400,401,403,500,503	{object}	ErrorResponse
-//	@Router		/external/allocation/values [get]
+//	@Summary		Values of a group field
+//	@Description	Lists the distinct non-empty values of one group field in the range. Filter syntax (OpenCost filter v2 subset): key:"v1","v2" matches one of the values, key!:"v" matches none; join clauses with + (AND); "" matches a missing value; "*" matches every value (for Grafana All). Repeated filter parameters combine by AND. Keys: cluster, namespace, workload, label[k]; for a namespace_label field only cluster and namespace. Other keys give 400. Example: field=label:example.com/team&filter=label[example.com/environment]:"prod"
+//	@Security		BearerAuth
+//	@Produce		json
+//	@Param			from				query		string		true	"Start of the range: epoch milliseconds or RFC3339"
+//	@Param			to					query		string		true	"End of the range (exclusive): epoch milliseconds or RFC3339"
+//	@Param			field				query		string		true	"cluster, namespace, workload, label, label:<key>, namespace_label or namespace_label:<key>; label without key lists the label keys; for cluster, text is the cluster name"
+//	@Param			cluster				query		[]string	false	"Only these clusters; repeat or use a comma list"	collectionFormat(multi)
+//	@Param			filter				query		string		false	"Filter clauses joined with +; keys: cluster, namespace, workload, label[key]; for a namespace_label field only cluster and namespace; see the description for the syntax"
+//	@Success		200					{object}	ValuesResponse
+//	@Failure		400,401,403,500,503	{object}	ErrorResponse
+//	@Router			/external/allocation/values [get]
 func (h costHandlers) values(w http.ResponseWriter, r *http.Request) {
 	tenantIDs, ok := tenants(w, r)
 	if !ok {

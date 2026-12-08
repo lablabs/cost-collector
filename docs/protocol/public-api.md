@@ -135,6 +135,7 @@ Each row has the field `tenant`.
 | `step` | Go duration or Grafana interval (`15m`, `1h`, `1d`, `1w`). The API rounds it up to a multiple of 15m, and to at least the largest report window of the range. The largest step is 366d. | none: one total for each group |
 | `aggregate` | Comma list of keys. Pod keys: `cluster`, `namespace`, `workload`, `label:<key>`, `namespace_label:<key>`. Node keys: `node_pool`, `node_label:<key>`, `instance_type`, `capacity_type`, `price_source`, `node`. A key must not repeat. See [Node keys](#node-keys). | `cluster` |
 | `cluster`, `namespace` | Filters. Repeat the parameter or use a comma list. | all |
+| `filter` | Filter clauses. All keys. See [Filter syntax](#filter-syntax). | none |
 | `exclude_daemonsets` | `all`, `none` or a comma list of namespaces | `all` |
 | `format` | `long` or `wide`. `wide` needs `step`. | `long` |
 | `metric` | `cost_per_hour` or `cost`. Used by `wide` only. | `cost_per_hour` |
@@ -194,6 +195,7 @@ This endpoint gives the values of a group field, for Grafana variables.
 | `field` | Required. `cluster`, `namespace`, `workload`, `label:<key>` or `namespace_label:<key>`. `label` or `namespace_label` without a key lists the label keys. A node key gets `400`. |
 | `from`, `to` | Required. Same format as above. |
 | `cluster` | Optional filter. Repeat the parameter or use a comma list. |
+| `filter` | Optional. Keys `cluster`, `namespace`, `workload`, `label[<k>]`. For a `namespace_label` field only `cluster` and `namespace`. Other keys get `400`. See [Filter syntax](#filter-syntax). |
 
 The answer is `{"data": [{"value": "..."}]}`, sorted. For `field=cluster`, each item also has `text`: the cluster name, or the ID without a name. A Grafana variable shows `text` and sends `value`.
 
@@ -206,12 +208,54 @@ This endpoint lists the pod label keys, for the Grafana variable of the group la
 | `from`, `to` | Required. Same format as above. |
 | `cluster` | Optional filter. Repeat the parameter or use a comma list. |
 | `namespace` | Optional filter. Repeat the parameter or use a comma list. An empty list (`namespace=,`) means all namespaces. |
+| `filter` | Optional. Keys `cluster`, `namespace`, `workload`, `label[<k>]`. Other keys get `400`. See [Filter syntax](#filter-syntax). |
 
 The answer is `{"data": [{"key": "app.kubernetes.io/name", "cost_share": 0.62}]}`.
 `cost_share` is the pod run time of the pods with the key, divided by the pod run time of all pods in the filter. It uses run time, not cost, so it does not need the node prices.
 The list is sorted by `cost_share` (highest first), then by key.
 The list leaves out a key with a value on almost every pod: more than 10 pods, more distinct values than 90% of these pods, and more distinct values than workloads. Such a key cannot group cost. The workload rule keeps a key like `app.kubernetes.io/name` when each workload has one pod.
 The agent leaves out the noise keys before it sends them (`--pod-label-exclude`, see `README.md`).
+
+### Filter syntax
+
+The `filter` parameter uses a subset of the OpenCost filter v2 syntax.
+
+```
+filter  = clause { "+" clause }        "+" is AND
+clause  = key op value { "," value }   "," between values is OR
+op      = ":"  (equals one of)  |  "!:"  (equals none of)
+value   = '"' text '"'                 \" and \\ are the escapes in the quotes
+```
+
+| Key | Kind |
+|---|---|
+| `namespace`, `workload`, `label[<k>]`, `namespace_label[<k>]` | pod key |
+| `cluster`, `node_pool`, `node_label[<k>]`, `instance_type`, `capacity_type`, `price_source`, `node` | node key |
+
+- `<k>` is the Kubernetes key as it is, for example `label[app.kubernetes.io/name]`.
+- `""` matches a missing or empty value.
+- `"*"` matches every value, also a missing one. This is not OpenCost syntax; it is for the Grafana All value. `!:"*"` gets `400`.
+- Spaces around `+`, `,` and the operator are allowed. URL-encode the parameter (`+` is `%2B`, `"` is `%22`).
+- A repeated `filter` parameter combines by AND. `cluster` and `namespace` combine with `filter` by AND.
+- The limits are 20 clauses and 100 values.
+- Not supported (`400`): the operators `~:`, `<~:`, `~>:` and their `!` forms, `|` and parentheses.
+
+On `/allocation`:
+
+- **Pod clauses** filter **after** the split, like `namespace`. Each pod keeps its share of the node cost. The answer has no `unallocated` row, because that cost belongs to no selected pod.
+- **Node clauses** select the nodes **before** the split. The pod shares do not change. The answer keeps the `unallocated` row of the selected nodes, so `sum(allocation) + sum(unallocated)` is the cost of the selected nodes.
+- With only node keys in `aggregate` and only node clauses, the answer is the node cost of the selected nodes. A pod clause makes it a pod split (`kind` `allocation`).
+- `gaps.pods_without_node` does not count the pods of nodes that a node clause removes.
+
+Examples (URL encoding left out):
+
+| Need | Parameters |
+|---|---|
+| Production only, by team | `aggregate=label:example.com/team&filter=label[example.com/environment]:"prod"` |
+| Node pools without the nodes that have no pool | `aggregate=cluster,node_pool&filter=node_pool!:""` |
+| Pods without a team label | `aggregate=namespace,workload&filter=label[example.com/team]:""` |
+| Production on spot nodes | `filter=label[example.com/environment]:"prod"+capacity_type:"spot"` |
+| Teams that run production pods (Grafana variable) | `/allocation/values?field=label:example.com/team&filter=label[example.com/environment]:"prod"` |
 
 ### Node keys
 
@@ -232,7 +276,7 @@ All errors use the format `{"error":"..."}`.
 
 | Status | Cause |
 |---|---|
-| `400` | A parameter is wrong. The message names it. Examples: `from must be before to`, `format=wide needs step`, `tenant is not a parameter; the token selects the tenants`, `unknown key "x"; use cluster, namespace, workload, label:<key> or namespace_label:<key>`, `step 15m gives 12000 buckets per group; the limit is 11000; use a step of at least 20m`. |
+| `400` | A parameter is wrong. The message names it. Examples: `from must be before to`, `format=wide needs step`, `tenant is not a parameter; the token selects the tenants`, `unknown key "x"; use cluster, namespace, workload, label:<key> or namespace_label:<key>`, `step 15m gives 12000 buckets per group; the limit is 11000; use a step of at least 20m`, `filter: expected a quoted value at position 10`, `filter key "node_pool" is not supported on this endpoint yet`. |
 | `401` | No token or an invalid token. |
 | `403` | `no tenant in token`. |
 | `500` | `internal error`. The collector logs the cause. |

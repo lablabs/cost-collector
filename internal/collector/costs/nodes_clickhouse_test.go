@@ -158,15 +158,15 @@ func TestClusterNamesNewestWins(t *testing.T) {
 	}
 }
 
-// seedExampleNodeLabels inserts node_usage rows of the worked example: node x in pool "big", node y in pool "small".
-func seedExampleNodeLabels(t *testing.T, db, tenant string) {
+// seedExampleNodeLabels inserts node_usage rows of the worked example for tenant t1: node x in pool "big", node y in pool "small".
+func seedExampleNodeLabels(t *testing.T, db string) {
 	t.Helper()
 	for _, w := range windows() {
 		for node, pool := range map[string]string{"x": "big", "y": "small"} {
 			adminExec(t, fmt.Sprintf(`INSERT INTO %s.node_usage
 				(tenant_id, cluster_id, window_start, window_end, node_uid, node_name, labels, run_seconds, computed_at)
-				VALUES ('%s', 'c1', '%s', '%s', '%s', 'name-%s', %s, 900, '%s')`,
-				db, tenant, chTime(w), chTime(w.Add(15*time.Minute)), node, node, chMap(map[string]string{"karpenter.sh/nodepool": pool}), chTime(w)))
+				VALUES ('t1', 'c1', '%s', '%s', '%s', 'name-%s', %s, 900, '%s')`,
+				db, chTime(w), chTime(w.Add(15*time.Minute)), node, node, chMap(map[string]string{"karpenter.sh/nodepool": pool}), chTime(w)))
 		}
 	}
 }
@@ -174,7 +174,7 @@ func seedExampleNodeLabels(t *testing.T, db, tenant string) {
 func TestAllocationNodePoolIsNodeCost(t *testing.T) {
 	s, db := newTestStore(t)
 	seedExample(t, db, "t1", nil)
-	seedExampleNodeLabels(t, db, "t1")
+	seedExampleNodeLabels(t, db)
 	res := allocate(t, s, func(q *AllocationQuery) { q.Aggregate = []GroupKey{{Kind: "node_pool"}} })
 	// Only node keys: the rows are the node cost (node x $1.00/h, node y $0.40/h), kind node.
 	wantNodeCosts(t, nodeCostsBy(t, res), map[string]float64{"big": 1.00, "small": 0.40})
@@ -183,7 +183,7 @@ func TestAllocationNodePoolIsNodeCost(t *testing.T) {
 func TestAllocationNodePoolAndPodLabel(t *testing.T) {
 	s, db := newTestStore(t)
 	seedExample(t, db, "t1", nil)
-	seedExampleNodeLabels(t, db, "t1")
+	seedExampleNodeLabels(t, db)
 	res := allocate(t, s, func(q *AllocationQuery) {
 		q.Aggregate = []GroupKey{{Kind: "node_pool"}, {Kind: "label", Key: "app"}}
 	})

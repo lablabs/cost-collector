@@ -263,3 +263,11 @@ func TestPublicHasNoCostRoutes(t *testing.T) {
 		t.Fatalf("status %d", rec.Code)
 	}
 }
+
+func TestHandlerBadFilter(t *testing.T) {
+	h := costHandler(&fakeCosts{}, logr.Discard())
+	rec := get(h, "/api/v1/external/allocation"+rangeQuery+"&filter=namespace:a", "one")
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"error":"filter: expected a quoted value at position 10"`) {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+}

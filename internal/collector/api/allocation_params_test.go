@@ -250,3 +250,61 @@ func TestParseStepBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestParseAllocationParamsFilter(t *testing.T) {
+	p, err := parseAllocationParams(q(base + "&filter=" + url.QueryEscape(`label[env]:"prod"+node_pool:"big"`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := costs.Filter{
+		{Key: costs.GroupKey{Kind: "label", Key: "env"}, Op: ":", Values: []string{"prod"}},
+		{Key: costs.GroupKey{Kind: "node_pool"}, Op: ":", Values: []string{"big"}},
+	}
+	if !reflect.DeepEqual(p.Query.Filter, want) {
+		t.Fatalf("filter %#v", p.Query.Filter)
+	}
+	if _, err := parseAllocationParams(q(base + "&filter=" + url.QueryEscape(`namespace:a`))); err == nil || !strings.Contains(err.Error(), "quoted value") {
+		t.Fatalf("bad filter: %v", err)
+	}
+}
+
+func TestParseValuesParamsFilter(t *testing.T) {
+	v, err := parseValuesParams(q(base + "&field=label:team&filter=" + url.QueryEscape(`label[env]:"prod"+cluster:"c1"`)))
+	if err != nil || len(v.Filter) != 2 {
+		t.Fatalf("filter %v, err %v", v.Filter, err)
+	}
+	for in, want := range map[string]string{
+		"field=label:team&filter=" + url.QueryEscape(`node_pool:"big"`):           `filter key "node_pool" is not supported on this endpoint yet`,
+		"field=namespace&filter=" + url.QueryEscape(`namespace_label[owner]:"a"`): `filter key "namespace_label[owner]" is not supported on this endpoint yet`,
+		"field=namespace_label:owner&filter=" + url.QueryEscape(`label[env]:"a"`): `filter key "label[env]" is not supported on this endpoint yet`,
+		"field=namespace_label:owner&filter=" + url.QueryEscape(`workload:"a"`):   `filter key "workload" is not supported on this endpoint yet`,
+	} {
+		if _, err := parseValuesParams(q(base + "&" + in)); err == nil || err.Error() != want {
+			t.Errorf("%s: error %v, want %s", in, err, want)
+		}
+	}
+	if v, err := parseValuesParams(q(base + "&field=namespace_label:owner&filter=" + url.QueryEscape(`namespace:"a"+cluster:"c"`))); err != nil || len(v.Filter) != 2 {
+		t.Fatalf("namespace_label with namespace and cluster: %v %v", v.Filter, err)
+	}
+}
+
+func TestParseLabelKeysParamsFilter(t *testing.T) {
+	k, err := parseLabelKeysParams(q(base + "&filter=" + url.QueryEscape(`label[env]:"prod"`)))
+	if err != nil || len(k.Filter) != 1 {
+		t.Fatalf("filter %v, err %v", k.Filter, err)
+	}
+	if _, err := parseLabelKeysParams(q(base + "&filter=" + url.QueryEscape(`namespace_label[owner]:"a"`))); err == nil ||
+		err.Error() != `filter key "namespace_label[owner]" is not supported on this endpoint yet` {
+		t.Fatalf("error %v", err)
+	}
+}
+
+func TestParseAllocationParamsRepeatedFilter(t *testing.T) {
+	p, err := parseAllocationParams(q(base + "&filter=" + url.QueryEscape(`namespace:"a"`) + "&filter=&filter=" + url.QueryEscape(`node_pool:"b"`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Query.Filter) != 2 || p.Query.Filter[1].Key.Kind != "node_pool" {
+		t.Fatalf("filter %#v, want both clauses (AND)", p.Query.Filter)
+	}
+}

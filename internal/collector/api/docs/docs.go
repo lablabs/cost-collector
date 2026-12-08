@@ -22,7 +22,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Splits the node cost over the pods by their run time and sums it by the aggregate keys. Pod keys: namespace, workload, label:\u003ckey\u003e, namespace_label:\u003ckey\u003e. Node keys: node_pool (node label karpenter.sh/nodepool, else eks.amazonaws.com/nodegroup, else karpenter.sh/provisioner-name), node_label:\u003ckey\u003e, instance_type, capacity_type, price_source, node. With only node keys (and cluster) and no namespace filter, the answer is the node cost of each group: rows of kind node with node_hours. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used.",
+                "description": "Splits the node cost over the pods by their run time and sums it by the aggregate keys. Pod keys: namespace, workload, label:\u003ckey\u003e, namespace_label:\u003ckey\u003e. Node keys: node_pool (node label karpenter.sh/nodepool, else eks.amazonaws.com/nodegroup, else karpenter.sh/provisioner-name), node_label:\u003ckey\u003e, instance_type, capacity_type, price_source, node. With only node keys (and cluster) and no namespace filter, the answer is the node cost of each group: rows of kind node with node_hours. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used. Filter syntax (OpenCost filter v2 subset): key:\"v1\",\"v2\" matches one of the values, key!:\"v\" matches none; join clauses with + (AND); \"\" matches a missing value; \"*\" matches every value (for Grafana All). Repeated filter parameters combine by AND. Pod clauses (namespace, workload, label[k], namespace_label[k]) filter after the split: each pod keeps its share, and the answer has no unallocated row. Node clauses (cluster, node_pool, node_label[k], instance_type, capacity_type, price_source, node) select the nodes before the split: the unallocated row of the selected nodes stays. Example: filter=label[example.com/environment]:\"prod\"+node_pool!:\"\"",
                 "produces": [
                     "application/json"
                 ],
@@ -73,6 +73,12 @@ const docTemplate = `{
                         "collectionFormat": "multi",
                         "description": "Only these namespaces; repeat or use a comma list",
                         "name": "namespace",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter clauses joined with +; keys: cluster, namespace, workload, label[key], namespace_label[key], node_pool, node_label[key], instance_type, capacity_type, price_source, node; see the description for the syntax",
+                        "name": "filter",
                         "in": "query"
                     },
                     {
@@ -152,7 +158,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists the pod label keys in the range, sorted by cost_share: the share of the pod run time of the pods that have the key. Keys with a value on almost every pod (more than 10 pods, more distinct values than 90% of them, and more distinct values than workloads) are left out.",
+                "description": "Lists the pod label keys in the range, sorted by cost_share: the share of the pod run time of the pods that have the key. Keys with a value on almost every pod (more than 10 pods, more distinct values than 90% of them, and more distinct values than workloads) are left out. Filter syntax (OpenCost filter v2 subset): key:\"v1\",\"v2\" matches one of the values, key!:\"v\" matches none; join clauses with + (AND); \"\" matches a missing value; \"*\" matches every value (for Grafana All). Repeated filter parameters combine by AND. Keys: cluster, namespace, workload, label[k]; other keys give 400. The cost_share is relative to the filtered pods. Example: filter=label[example.com/environment]:\"prod\"",
                 "produces": [
                     "application/json"
                 ],
@@ -190,6 +196,12 @@ const docTemplate = `{
                         "collectionFormat": "multi",
                         "description": "Only these namespaces; repeat or use a comma list",
                         "name": "namespace",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter clauses joined with +; keys: cluster, namespace, workload, label[key]; see the description for the syntax",
+                        "name": "filter",
                         "in": "query"
                     }
                 ],
@@ -240,6 +252,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "Lists the distinct non-empty values of one group field in the range. Filter syntax (OpenCost filter v2 subset): key:\"v1\",\"v2\" matches one of the values, key!:\"v\" matches none; join clauses with + (AND); \"\" matches a missing value; \"*\" matches every value (for Grafana All). Repeated filter parameters combine by AND. Keys: cluster, namespace, workload, label[k]; for a namespace_label field only cluster and namespace. Other keys give 400. Example: field=label:example.com/team\u0026filter=label[example.com/environment]:\"prod\"",
                 "produces": [
                     "application/json"
                 ],
@@ -274,6 +287,12 @@ const docTemplate = `{
                         "collectionFormat": "multi",
                         "description": "Only these clusters; repeat or use a comma list",
                         "name": "cluster",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter clauses joined with +; keys: cluster, namespace, workload, label[key]; for a namespace_label field only cluster and namespace; see the description for the syntax",
+                        "name": "filter",
                         "in": "query"
                     }
                 ],

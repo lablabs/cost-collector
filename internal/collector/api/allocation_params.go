@@ -63,6 +63,10 @@ func parseAllocationParams(v url.Values) (allocationParams, error) {
 	if err != nil {
 		return p, err
 	}
+	filter, err := parseFilter(filterParam(v))
+	if err != nil {
+		return p, err
+	}
 	p.Format = valueOr(v.Get("format"), "long")
 	if p.Format != "long" && p.Format != "wide" {
 		return p, fmt.Errorf("format %q is not long or wide", p.Format)
@@ -77,6 +81,7 @@ func parseAllocationParams(v url.Values) (allocationParams, error) {
 		Clusters:          splitList(v["cluster"]),
 		Namespaces:        splitList(v["namespace"]),
 		ExcludeDaemonSets: exclude,
+		Filter:            filter,
 	}
 	return p, nil
 }
@@ -102,7 +107,18 @@ func parseValuesParams(v url.Values) (costs.ValuesQuery, error) {
 	if costs.NodeOnly(costs.AllocationQuery{Aggregate: []costs.GroupKey{key}}) {
 		return q, fmt.Errorf("field %q is a node key; use cluster, namespace, workload, label or namespace_label", field)
 	}
-	return costs.ValuesQuery{From: from, To: to, Field: key, Clusters: splitList(v["cluster"])}, nil
+	filter, err := parseFilter(filterParam(v))
+	if err != nil {
+		return q, err
+	}
+	allowed := podDataFilterKeys
+	if key.Kind == costs.GroupNamespaceLabel {
+		allowed = []string{costs.GroupCluster, costs.GroupNamespace}
+	}
+	if err := checkFilterKeys(filter, allowed...); err != nil {
+		return q, err
+	}
+	return costs.ValuesQuery{From: from, To: to, Field: key, Clusters: splitList(v["cluster"]), Filter: filter}, nil
 }
 
 // roundStep rounds step up to a multiple of 15m and to at least maxWindow; a zero step stays zero (totals).

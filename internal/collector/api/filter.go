@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -21,6 +22,9 @@ var filterKeyKinds = map[string]bool{
 	costs.GroupNodePool: false, costs.GroupNodeLabel: true, costs.GroupInstanceType: false,
 	costs.GroupCapacityType: false, costs.GroupPriceSource: false, costs.GroupNode: false,
 }
+
+// podDataFilterKeys are the filter keys of the values and label keys endpoints: the columns of pod_usage.
+var podDataFilterKeys = []string{costs.GroupCluster, costs.GroupNamespace, costs.GroupWorkload, costs.GroupLabel}
 
 // filterKeysHelp lists the filter keys in the error of an unknown key.
 const filterKeysHelp = "use cluster, namespace, workload, label[<key>], namespace_label[<key>], node_pool, node_label[<key>], instance_type, capacity_type, price_source or node"
@@ -197,4 +201,15 @@ func checkFilterKeys(f costs.Filter, allowed ...string) error {
 		}
 	}
 	return nil
+}
+
+// filterParam joins the non-empty filter parameters with "+": repeated parameters combine by AND.
+func filterParam(v url.Values) string {
+	var parts []string
+	for _, s := range v["filter"] {
+		if strings.TrimSpace(s) != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "+")
 }

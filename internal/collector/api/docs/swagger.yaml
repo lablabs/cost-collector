@@ -93,7 +93,14 @@ paths:
         the answer is the node cost of each group: rows of kind node with node_hours.
         The tenants come from the token. The step is rounded up to a multiple of 15m
         and to the largest node cost window of the range; the rows report the step
-        used.'
+        used. Filter syntax (OpenCost filter v2 subset): key:"v1","v2" matches one
+        of the values, key!:"v" matches none; join clauses with + (AND); "" matches
+        a missing value; "*" matches every value (for Grafana All). Repeated filter
+        parameters combine by AND. Pod clauses (namespace, workload, label[k], namespace_label[k])
+        filter after the split: each pod keeps its share, and the answer has no unallocated
+        row. Node clauses (cluster, node_pool, node_label[k], instance_type, capacity_type,
+        price_source, node) select the nodes before the split: the unallocated row
+        of the selected nodes stays. Example: filter=label[example.com/environment]:"prod"+node_pool!:""'
       parameters:
       - description: 'Start of the range: epoch milliseconds or RFC3339'
         in: query
@@ -131,6 +138,12 @@ paths:
           type: string
         name: namespace
         type: array
+      - description: 'Filter clauses joined with +; keys: cluster, namespace, workload,
+          label[key], namespace_label[key], node_pool, node_label[key], instance_type,
+          capacity_type, price_source, node; see the description for the syntax'
+        in: query
+        name: filter
+        type: string
       - default: all
         description: all, none or a comma list of namespaces
         in: query
@@ -187,7 +200,12 @@ paths:
       description: 'Lists the pod label keys in the range, sorted by cost_share: the
         share of the pod run time of the pods that have the key. Keys with a value
         on almost every pod (more than 10 pods, more distinct values than 90% of them,
-        and more distinct values than workloads) are left out.'
+        and more distinct values than workloads) are left out. Filter syntax (OpenCost
+        filter v2 subset): key:"v1","v2" matches one of the values, key!:"v" matches
+        none; join clauses with + (AND); "" matches a missing value; "*" matches every
+        value (for Grafana All). Repeated filter parameters combine by AND. Keys:
+        cluster, namespace, workload, label[k]; other keys give 400. The cost_share
+        is relative to the filtered pods. Example: filter=label[example.com/environment]:"prod"'
       parameters:
       - description: 'Start of the range: epoch milliseconds or RFC3339'
         in: query
@@ -213,6 +231,11 @@ paths:
           type: string
         name: namespace
         type: array
+      - description: 'Filter clauses joined with +; keys: cluster, namespace, workload,
+          label[key]; see the description for the syntax'
+        in: query
+        name: filter
+        type: string
       produces:
       - application/json
       responses:
@@ -245,6 +268,13 @@ paths:
       summary: Pod label keys by run time share
   /external/allocation/values:
     get:
+      description: 'Lists the distinct non-empty values of one group field in the
+        range. Filter syntax (OpenCost filter v2 subset): key:"v1","v2" matches one
+        of the values, key!:"v" matches none; join clauses with + (AND); "" matches
+        a missing value; "*" matches every value (for Grafana All). Repeated filter
+        parameters combine by AND. Keys: cluster, namespace, workload, label[k]; for
+        a namespace_label field only cluster and namespace. Other keys give 400. Example:
+        field=label:example.com/team&filter=label[example.com/environment]:"prod"'
       parameters:
       - description: 'Start of the range: epoch milliseconds or RFC3339'
         in: query
@@ -270,6 +300,12 @@ paths:
           type: string
         name: cluster
         type: array
+      - description: 'Filter clauses joined with +; keys: cluster, namespace, workload,
+          label[key]; for a namespace_label field only cluster and namespace; see
+          the description for the syntax'
+        in: query
+        name: filter
+        type: string
       produces:
       - application/json
       responses:

@@ -66,6 +66,7 @@ The node keys (`node_pool`, `node_label:<key>`, `instance_type`, `capacity_type`
 
 The `namespace` filter removes pods after the split. It does not change the split. So a namespace has the same cost in every panel.
 A response with a namespace filter has no `unallocated` row.
+The pod clauses of the `filter` parameter work the same way. The node clauses select the nodes before the split: the invariant then holds for the selected nodes (see `public-api.md`, "Filter syntax").
 
 ### Worked example
 
