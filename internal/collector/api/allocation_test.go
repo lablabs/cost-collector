@@ -23,6 +23,11 @@ type fakeCosts struct {
 	err        error
 	valuesQ    costs.ValuesQuery
 	values     []string
+	names      map[string]string
+}
+
+func (f *fakeCosts) ClusterNames(_ context.Context, _ []string) (map[string]string, error) {
+	return f.names, f.err
 }
 
 func (f *fakeCosts) Allocation(_ context.Context, q costs.AllocationQuery) (costs.AllocationResult, error) {

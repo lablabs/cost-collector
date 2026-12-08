@@ -53,6 +53,7 @@ type longRow struct {
 	Kind        string
 	Tenant      string
 	Cluster     string
+	ClusterName string
 	Keys        []costs.GroupKey
 	Groups      []*string
 	Cost        float64
@@ -60,6 +61,7 @@ type longRow struct {
 	PodHours    float64
 	Complete    bool
 	totals      bool
+	nodes       bool // a node cost row: node_hours instead of pod_hours, no pod fields
 }
 
 // MarshalJSON writes the row with one field per aggregate key, named as the key.
@@ -94,6 +96,7 @@ func (r longRow) MarshalJSON() ([]byte, error) {
 		{"kind", r.Kind, false},
 		{"tenant", r.Tenant, false},
 		{"cluster", r.Cluster, false},
+		{"cluster_name", r.ClusterName, false},
 	}
 	for _, f := range fields {
 		if f.skip {
@@ -111,13 +114,18 @@ func (r longRow) MarshalJSON() ([]byte, error) {
 			return nil, err
 		}
 	}
-	for _, f := range []struct {
+	type field struct {
 		name string
 		v    any
-	}{
+	}
+	tail := []field{
 		{"cost", r.Cost}, {"cost_per_hour", r.CostPerHour}, {"pod_hours", r.PodHours}, {"complete", r.Complete},
 		{"cpu_cost", nil}, {"ram_cost", nil}, {"idle_cost", nil}, {"efficiency", nil},
-	} {
+	}
+	if r.nodes {
+		tail = []field{{"cost", r.Cost}, {"cost_per_hour", r.CostPerHour}, {"node_hours", r.PodHours}, {"complete", r.Complete}}
+	}
+	for _, f := range tail {
 		if err := put(f.name, f.v); err != nil {
 			return nil, err
 		}
@@ -180,9 +188,13 @@ func shapeAllocation(p allocationParams, res costs.AllocationResult) (allocation
 	if p.Format == "wide" && q.Step == 0 {
 		return allocationResponse{}, errors.New("format=wide needs step")
 	}
+	basis := "pod_run_time"
+	if p.Nodes {
+		basis = "node_run_time"
+	}
 	resp := allocationResponse{
 		Model: modelInfo{
-			Version: "v1", Basis: "pod_run_time", ExcludeDaemonSets: excludeInfo(q.ExcludeDaemonSets),
+			Version: "v1", Basis: basis, ExcludeDaemonSets: excludeInfo(q.ExcludeDaemonSets),
 			Idle: "not_provided", Currency: "USD",
 		},
 		Gaps: gapsInfo{UnpricedNodes: res.Gaps.UnpricedNodes, PodsWithoutNode: res.Gaps.PodsWithoutNode},
@@ -256,8 +268,8 @@ func buildLongRows(p allocationParams, res costs.AllocationResult) []longRow {
 	for _, s := range order {
 		mk := func(bucket time.Time, c cell) longRow {
 			row := longRow{
-				Kind: s.kind, Tenant: s.tenant, Cluster: s.cluster, Keys: q.Aggregate, Groups: s.groups,
-				Cost: c.cost, PodHours: c.podHours,
+				Kind: s.kind, Tenant: s.tenant, Cluster: s.cluster, ClusterName: clusterName(p.Names, s.tenant, s.cluster),
+				Keys: q.Aggregate, Groups: s.groups, Cost: c.cost, PodHours: c.podHours, nodes: p.Nodes,
 			}
 			if hours > 0 {
 				row.CostPerHour = c.cost / hours
@@ -331,11 +343,12 @@ func wideData(p allocationParams, rows []longRow) []map[string]any {
 		tenants[r.Tenant] = true
 	}
 	prefix := len(tenants) > 1
+	display := clusterDisplay(p.Names, rows)
 	out := []map[string]any{}
 	byTime := map[int64]map[string]any{}
 	names := map[string]bool{}
 	for _, r := range rows {
-		name := seriesName(r, prefix)
+		name := seriesName(r, prefix, display)
 		names[name] = true
 		ms := r.Time.UnixMilli()
 		obj, ok := byTime[ms]
@@ -361,17 +374,52 @@ func wideData(p allocationParams, rows []longRow) []map[string]any {
 	return out
 }
 
+// clusterName returns the name of a cluster, or its ID when the agent sends no name.
+func clusterName(names map[string]string, tenant, cluster string) string {
+	if n := names[tenant+"/"+cluster]; n != "" {
+		return n
+	}
+	return cluster
+}
+
+// clusterDisplay returns the series name of each cluster of the rows, by tenant + "/" + cluster ID.
+// It is the cluster name; when two clusters of the rows share a name, the name gets the first 8 characters of the ID.
+func clusterDisplay(names map[string]string, rows []longRow) map[string]string {
+	ids := map[string]map[string]bool{} // name -> tenant/cluster keys
+	for _, r := range rows {
+		n := clusterName(names, r.Tenant, r.Cluster)
+		if ids[n] == nil {
+			ids[n] = map[string]bool{}
+		}
+		ids[n][r.Tenant+"/"+r.Cluster] = true
+	}
+	out := map[string]string{}
+	for _, r := range rows {
+		k := r.Tenant + "/" + r.Cluster
+		n := clusterName(names, r.Tenant, r.Cluster)
+		if len(ids[n]) > 1 && n != r.Cluster {
+			n += " (" + r.Cluster[:min(8, len(r.Cluster))] + ")"
+		}
+		out[k] = n
+	}
+	return out
+}
+
 // seriesName returns the wide series name of a row: the group values joined with "/", with the tenant first when prefix is set.
-func seriesName(r longRow, prefix bool) string {
+// A cluster group value is the display name of the cluster.
+func seriesName(r longRow, prefix bool, display map[string]string) string {
 	var name string
 	if r.Kind == costs.KindUnallocated {
 		name = unallocatedSeries
 	} else {
 		parts := make([]string, len(r.Groups))
 		for i, g := range r.Groups {
-			if g == nil {
+			switch {
+			case g == nil:
 				parts[i] = noValueSeries
-			} else {
+			case r.Keys[i].Kind == costs.GroupCluster && display[r.Tenant+"/"+*g] != "":
+				parts[i] = display[r.Tenant+"/"+*g]
+			default:
 				parts[i] = *g
 			}
 		}

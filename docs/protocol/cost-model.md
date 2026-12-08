@@ -60,6 +60,7 @@ The setting is a request parameter, so no stored copy exists for each rule.
 
 The groups are `cluster`, `namespace`, `workload` (`<kind>/<name>`), `label:<key>` (pod label) and `namespace_label:<key>`.
 A pod without the label is in the group with the value `null`.
+The node keys (`node_pool`, `node_label:<key>`, `instance_type`, `capacity_type`, `price_source`, `node`) group by the node of the pod. An unallocated row has the node keys of its node. With only node keys, the answer is the node cost without the split (see [public-api.md](public-api.md#node-keys)).
 
 **Invariant:** for the same cluster filter, `sum(allocation) + sum(unallocated) = sum(node_cost)`. This holds for every grouping and every DaemonSet setting.
 

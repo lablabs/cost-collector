@@ -25,6 +25,8 @@ type allocationParams struct {
 	Query  costs.AllocationQuery // Tenants is filled by the handler
 	Format string                // long | wide
 	Metric string                // cost_per_hour | cost
+	Names  map[string]string     // cluster name by tenant + "/" + cluster ID; filled by the handler
+	Nodes  bool                  // the rows are node costs: they have node_hours and no pod fields
 }
 
 // errTenantParam is the error for a tenant parameter: the token selects the tenants.
@@ -96,6 +98,9 @@ func parseValuesParams(v url.Values) (costs.ValuesQuery, error) {
 	key, err := parseGroupKey(field, true)
 	if err != nil {
 		return q, err
+	}
+	if costs.NodeOnly(costs.AllocationQuery{Aggregate: []costs.GroupKey{key}}) {
+		return q, fmt.Errorf("field %q is a node key; use cluster, namespace, workload, label or namespace_label", field)
 	}
 	return costs.ValuesQuery{From: from, To: to, Field: key, Clusters: splitList(v["cluster"])}, nil
 }
@@ -239,7 +244,7 @@ func parseAggregate(s string) ([]costs.GroupKey, error) {
 	return keys, nil
 }
 
-// parseGroupKey reads one key: cluster, namespace, workload, label:<key> or namespace_label:<key>.
+// parseGroupKey reads one key: a pod key (cluster, namespace, workload, label:<key>, namespace_label:<key>) or a node key.
 // With bareLabel, label and namespace_label without a key are allowed (they list the label keys).
 func parseGroupKey(s string, bareLabel bool) (costs.GroupKey, error) {
 	kind, key, hasKey := strings.Cut(s, ":")
@@ -254,8 +259,18 @@ func parseGroupKey(s string, bareLabel bool) (costs.GroupKey, error) {
 			return costs.GroupKey{}, fmt.Errorf("key %q needs a label key", s)
 		}
 		return costs.GroupKey{Kind: kind, Key: key}, nil
+	case costs.GroupNodePool, costs.GroupInstanceType, costs.GroupCapacityType, costs.GroupPriceSource, costs.GroupNode:
+		if hasKey {
+			return costs.GroupKey{}, fmt.Errorf("key %q takes no label key", s)
+		}
+		return costs.GroupKey{Kind: kind}, nil
+	case costs.GroupNodeLabel:
+		if key == "" {
+			return costs.GroupKey{}, fmt.Errorf("key %q needs a label key", s)
+		}
+		return costs.GroupKey{Kind: kind, Key: key}, nil
 	}
-	return costs.GroupKey{}, fmt.Errorf("unknown key %q; use cluster, namespace, workload, label:<key> or namespace_label:<key>", s)
+	return costs.GroupKey{}, fmt.Errorf("unknown key %q; use cluster, namespace, workload, label:<key>, namespace_label:<key>, node_pool, node_label:<key>, instance_type, capacity_type, price_source or node", s)
 }
 
 // parseExcludeDaemonSets reads exclude_daemonsets: all (default), none or a comma list of namespaces.

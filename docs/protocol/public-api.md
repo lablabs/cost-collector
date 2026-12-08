@@ -133,7 +133,7 @@ Each row has the field `tenant`.
 |---|---|---|
 | `from`, `to` | Epoch milliseconds (Grafana `${__from}`, `${__to}`) or RFC3339. `from` must be before `to`. | required |
 | `step` | Go duration or Grafana interval (`15m`, `1h`, `1d`, `1w`). The API rounds it up to a multiple of 15m, and to at least the largest report window of the range. The largest step is 366d. | none: one total for each group |
-| `aggregate` | Comma list of `cluster`, `namespace`, `workload`, `label:<key>`, `namespace_label:<key>`. A key must not repeat. | `cluster` |
+| `aggregate` | Comma list of keys. Pod keys: `cluster`, `namespace`, `workload`, `label:<key>`, `namespace_label:<key>`. Node keys: `node_pool`, `node_label:<key>`, `instance_type`, `capacity_type`, `price_source`, `node`. A key must not repeat. See [Node keys](#node-keys). | `cluster` |
 | `cluster`, `namespace` | Filters. Repeat the parameter or use a comma list. | all |
 | `exclude_daemonsets` | `all`, `none` or a comma list of namespaces | `all` |
 | `format` | `long` or `wide`. `wide` needs `step`. | `long` |
@@ -163,8 +163,10 @@ Long format:
 }
 ```
 
-- A group field has the name of its aggregate key: `namespace`, `workload`, `label:app`, `namespace_label:team`. The `cluster` field is always present.
-- `kind` is `allocation` or `unallocated`. An `unallocated` row has no pod. Its group fields are `null`.
+- A group field has the name of its aggregate key: `namespace`, `workload`, `label:app`, `namespace_label:team`, `node_pool`. The `cluster` field is always present.
+- `cluster_name` is the newest cluster name that the agent sent (`--cluster-name`). Without a name, it is the cluster ID.
+- `kind` is `allocation`, `unallocated` or `node`. An `unallocated` row has no pod. Its pod group fields are `null`; its node group fields have the values of its node.
+- A `node` row is the node cost of a group (see [Node keys](#node-keys)). It has `node_hours` instead of `pod_hours`, and no `cpu_cost`, `ram_cost`, `idle_cost` or `efficiency`.
 - A total (no `step`) has no `time` and no `step`. It has `start` and `end`.
 - `exclude_daemonsets` in `model` is `"all"`, `"none"` or the list of namespaces.
 - `cpu_cost`, `ram_cost`, `idle_cost` and `efficiency` are `null` in v1.
@@ -177,6 +179,7 @@ The object has `time` (epoch milliseconds) and one field for each series. The va
 ```
 
 - The series name is the group value. With more than one aggregate key, the name joins the values with `/`.
+- A `cluster` group value is the cluster name. When two clusters in the answer have the same name, the name gets the first 8 characters of the cluster ID: `prod (3f2a9c1e)`. A cluster without a name keeps its ID.
 - Series with the same name add up (for example one namespace in two clusters).
 - A group value that is `null` has the name `__none__`. The unallocated cost has the name `__unallocated__`. A group value `time` has the name `__time__`, because `time` is the time field.
 - With more than one tenant in the answer, each name starts with `<tenant>/`.
@@ -188,11 +191,24 @@ This endpoint gives the values of a group field, for Grafana variables.
 
 | Parameter | Values |
 |---|---|
-| `field` | Required. `cluster`, `namespace`, `workload`, `label:<key>` or `namespace_label:<key>`. `label` or `namespace_label` without a key lists the label keys. |
+| `field` | Required. `cluster`, `namespace`, `workload`, `label:<key>` or `namespace_label:<key>`. `label` or `namespace_label` without a key lists the label keys. A node key gets `400`. |
 | `from`, `to` | Required. Same format as above. |
 | `cluster` | Optional filter. Repeat the parameter or use a comma list. |
 
-The answer is `{"data": [{"value": "..."}]}`, sorted.
+The answer is `{"data": [{"value": "..."}]}`, sorted. For `field=cluster`, each item also has `text`: the cluster name, or the ID without a name. A Grafana variable shows `text` and sends `value`.
+
+### Node keys
+
+The node keys group by the node of the cost:
+
+| Key | Value |
+|---|---|
+| `node_pool` | The node label `karpenter.sh/nodepool`, else `eks.amazonaws.com/nodegroup`, else `karpenter.sh/provisioner-name`. `null` without these labels. |
+| `node_label:<key>` | Any node label. |
+| `instance_type`, `capacity_type`, `price_source`, `node` | Columns of `node_cost`: the EC2 instance type, `spot` or `on-demand`, the price source, the node name. |
+
+- **Only node keys** (with or without `cluster`) and no `namespace` filter: the API reads `node_cost` without the pod split. The rows have `kind` `node`, and `model.basis` is `node_run_time`. The cost of a group is the full node cost (EC2 cost) of its nodes. Example: `aggregate=cluster,node_pool`.
+- **Node keys and pod keys together**: the API splits the node cost to the pods. A pod row gets the node keys of its node. An `unallocated` row gets the node keys of its node. So `sum(allocation) + sum(unallocated)` of a node pool is the cost of the pool. Example: `aggregate=node_pool,label:app` gives the cost of each application in each node pool.
 
 ### Errors of the cost endpoints
 

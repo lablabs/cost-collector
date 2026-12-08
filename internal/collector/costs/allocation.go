@@ -25,7 +25,7 @@ const (
 	KindUnallocated = "unallocated"
 )
 
-// GroupKey is one aggregate key: Kind is cluster, namespace, workload, label or namespace_label; Key is the label key.
+// GroupKey is one aggregate key: Kind is a pod kind (cluster, namespace, workload, label, namespace_label) or a node kind (see isNodeKind); Key is the label key.
 type GroupKey struct{ Kind, Key string }
 
 // DaemonSetRule says which DaemonSet pods the split leaves out.
@@ -48,12 +48,12 @@ type AllocationQuery struct {
 // AllocationRow is the cost of one group in one bucket.
 type AllocationRow struct {
 	Bucket   time.Time // zero when Step is 0
-	Kind     string    // allocation | unallocated
+	Kind     string    // allocation | unallocated | node
 	Tenant   string
 	Cluster  string
 	Groups   []*string // one value per Aggregate key; nil = null
 	Cost     float64
-	PodHours float64
+	PodHours float64 // node hours for the kind node
 }
 
 // Gaps counts the data that the split cannot charge.
@@ -170,9 +170,22 @@ func buildAllocation(db string, q AllocationQuery) (allocationSQL, error) {
 	ncFilter := rangeFilter("n", q.Tenants, q.Clusters, q.From, q.To, params)
 	nsFilter := rangeFilter("i", q.Tenants, q.Clusters, q.From, q.To, params)
 
-	var podGroups, outGroups, unallocGroups []string
-	needNS := false
+	var podGroups, outGroups, unallocGroups, unallocNodeGroups, ncGroups []string
+	needNS, needNodeLabels := false, false
 	for i, g := range q.Aggregate {
+		if isNodeKind(g.Kind) {
+			// A node key is a column of nc: the pod rows and the unallocated rows read it from their node.
+			e, labels, err := nodeGroupExpr(i, g, params)
+			if err != nil {
+				return allocationSQL{}, err
+			}
+			needNodeLabels = needNodeLabels || labels
+			ncGroups = append(ncGroups, fmt.Sprintf("%s AS ng%d", e, i))
+			outGroups = append(outGroups, fmt.Sprintf("nc.ng%d", i))
+			unallocGroups = append(unallocGroups, fmt.Sprintf("nc.ng%d", i))
+			unallocNodeGroups = append(unallocNodeGroups, fmt.Sprintf("nc.ng%d", i))
+			continue
+		}
 		e, err := groupExpr(i, g, params)
 		if err != nil {
 			return allocationSQL{}, err
@@ -185,6 +198,11 @@ func buildAllocation(db string, q AllocationQuery) (allocationSQL, error) {
 		} else {
 			unallocGroups = append(unallocGroups, "CAST(NULL AS Nullable(String))")
 		}
+	}
+
+	ncJoin := ""
+	if needNodeLabels {
+		ncJoin = nodeLabelJoin(db, rangeFilter("u", q.Tenants, q.Clusters, q.From, q.To, params))
 	}
 
 	nsJoin := ""
@@ -242,11 +260,11 @@ w AS
 nc AS
 (
     SELECT n.tenant_id AS tenant_id, n.cluster_id AS cluster_id, n.window_start AS window_start,
-           n.window_end AS window_end, n.node_uid AS node_uid, n.price_source AS price_source, toFloat64(n.cost) AS cost
-    FROM %[1]s.node_cost AS n FINAL
+           n.window_end AS window_end, n.node_uid AS node_uid, n.price_source AS price_source, toFloat64(n.cost) AS cost%[7]s
+    FROM %[1]s.node_cost AS n FINAL%[8]s
     WHERE %[6]s
 )
-`, db, countedExpr(q.ExcludeDaemonSets, params), sep(podGroups), nsJoin, podFilter, ncFilter)
+`, db, countedExpr(q.ExcludeDaemonSets, params), sep(podGroups), nsJoin, podFilter, ncFilter, sep(ncGroups), ncJoin)
 
 	groupBy := "bucket, tenant, cluster" + sep(outGroups)
 	main := ctes + fmt.Sprintf(`SELECT %[1]s AS bucket, '%[2]s' AS kind, toString(p.tenant_id) AS tenant, toString(p.cluster_id) AS cluster%[3]s,
@@ -264,7 +282,7 @@ SELECT %[1]s AS bucket, '%[2]s' AS kind, toString(nc.tenant_id) AS tenant, toStr
 FROM nc
 LEFT JOIN w ON %[4]s
 WHERE ifNull(w.total, 0) = 0
-GROUP BY bucket, tenant, cluster`, bucket("nc.window_start"), KindUnallocated, sep(unallocGroups), join("nc", "w"))
+GROUP BY bucket, tenant, cluster%[5]s`, bucket("nc.window_start"), KindUnallocated, sep(unallocGroups), join("nc", "w"), sep(unallocNodeGroups))
 	}
 
 	gaps := ctes + fmt.Sprintf(`SELECT
@@ -272,13 +290,7 @@ GROUP BY bucket, tenant, cluster`, bucket("nc.window_start"), KindUnallocated, s
     (SELECT uniqExact(p.tenant_id, p.cluster_id, p.pod_uid) FROM p LEFT ANTI JOIN nc ON %s
      WHERE p.node_uid != ''%s)`, join("p", "nc"), strings.ReplaceAll(nsWhere, "\nWHERE", " AND"))
 
-	until := fmt.Sprintf(`SELECT toString(n.tenant_id), toString(n.cluster_id), max(n.window_end),
-       max(dateDiff('second', n.window_start, n.window_end))
-FROM %s.node_cost AS n FINAL
-WHERE %s
-GROUP BY n.tenant_id, n.cluster_id`, db, ncFilter)
-
-	return allocationSQL{main: main, gaps: gaps, until: until, params: params}, nil
+	return allocationSQL{main: main, gaps: gaps, until: untilSQL(db, ncFilter), params: params}, nil
 }
 
 // namedArgs converts the parameters to named query arguments.
@@ -292,7 +304,11 @@ func namedArgs(params map[string]any) []any {
 
 // Allocation splits the node costs between the pods and sums them by the aggregate keys.
 // The rules are in "Step 2. Split by pod run time" and "Step 3. Group and sum" of the spec.
+// A query with only node keys (NodeOnly) reads the node cost directly: its rows have the kind "node".
 func (s *Store) Allocation(ctx context.Context, q AllocationQuery) (AllocationResult, error) {
+	if NodeOnly(q) {
+		return s.NodeCost(ctx, NodeCostQuery{Tenants: q.Tenants, From: q.From, To: q.To, Step: q.Step, Aggregate: q.Aggregate, Clusters: q.Clusters})
+	}
 	b, err := buildAllocation(s.cfg.Database, q)
 	if err != nil {
 		return AllocationResult{}, err
@@ -336,25 +352,8 @@ func (s *Store) Allocation(ctx context.Context, q AllocationQuery) (AllocationRe
 	}
 	res.Gaps = Gaps{UnpricedNodes: int64(unpriced), PodsWithoutNode: int64(withoutNode)}
 
-	urows, err := conn.Query(ctx, b.until, args...)
-	if err != nil {
-		return AllocationResult{}, fmt.Errorf("query data until: %w", err)
-	}
-	defer func() { _ = urows.Close() }()
-	for urows.Next() {
-		var tenant, cluster string
-		var end time.Time
-		var window int64
-		if err := urows.Scan(&tenant, &cluster, &end, &window); err != nil {
-			return AllocationResult{}, fmt.Errorf("scan data until: %w", err)
-		}
-		res.DataUntil[tenant+"/"+cluster] = end.UTC()
-		if w := time.Duration(window) * time.Second; w > res.MaxWindow {
-			res.MaxWindow = w
-		}
-	}
-	if err := urows.Err(); err != nil {
-		return AllocationResult{}, fmt.Errorf("read data until: %w", err)
+	if err := readUntil(ctx, conn, b.until, args, &res); err != nil {
+		return AllocationResult{}, err
 	}
 	return res, nil
 }

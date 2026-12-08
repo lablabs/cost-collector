@@ -14,11 +14,13 @@ import (
 type CostReader interface {
 	Allocation(ctx context.Context, q costs.AllocationQuery) (costs.AllocationResult, error)
 	Values(ctx context.Context, q costs.ValuesQuery) ([]string, error)
+	ClusterNames(ctx context.Context, tenants []string) (map[string]string, error)
 }
 
-// ValueItem is one item of the values answer.
+// ValueItem is one item of the values answer. Text is set for the field cluster: the cluster name, or the ID without a name.
 type ValueItem struct {
 	Value string `json:"value"`
+	Text  string `json:"text,omitempty"`
 }
 
 // ValuesResponse is the JSON body of the values endpoint.
@@ -61,18 +63,18 @@ func writeJSON(w http.ResponseWriter, v any) {
 // allocation answers the allocation query for the tenants of the token.
 //
 //	@Summary		Cost allocation of pods to groups
-//	@Description	Splits the node cost over the pods by their run time and sums it by the aggregate keys. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used.
+//	@Description	Splits the node cost over the pods by their run time and sums it by the aggregate keys. Pod keys: namespace, workload, label:<key>, namespace_label:<key>. Node keys: node_pool (node label karpenter.sh/nodepool, else eks.amazonaws.com/nodegroup, else karpenter.sh/provisioner-name), node_label:<key>, instance_type, capacity_type, price_source, node. With only node keys (and cluster) and no namespace filter, the answer is the node cost of each group: rows of kind node with node_hours. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used.
 //	@Security		BearerAuth
 //	@Produce		json
 //	@Param			from				query		string		true	"Start of the range: epoch milliseconds or RFC3339"
 //	@Param			to					query		string		true	"End of the range (exclusive): epoch milliseconds or RFC3339"
 //	@Param			step				query		string		false	"Bucket size, for example 15m, 1h, 1d or 1w; empty gives one total per group"
-//	@Param			aggregate			query		string		false	"Comma list of cluster, namespace, workload, label:<key>, namespace_label:<key>"	default(cluster)
-//	@Param			cluster				query		[]string	false	"Only these clusters; repeat or use a comma list"									collectionFormat(multi)
-//	@Param			namespace			query		[]string	false	"Only these namespaces; repeat or use a comma list"									collectionFormat(multi)
-//	@Param			exclude_daemonsets	query		string		false	"all, none or a comma list of namespaces"											default(all)
-//	@Param			format				query		string		false	"long or wide; wide needs step"														Enums(long, wide)			default(long)
-//	@Param			metric				query		string		false	"Value of the wide format"															Enums(cost_per_hour, cost)	default(cost_per_hour)
+//	@Param			aggregate			query		string		false	"Comma list of cluster, namespace, workload, label:<key>, namespace_label:<key>, node_pool, node_label:<key>, instance_type, capacity_type, price_source, node"	default(cluster)
+//	@Param			cluster				query		[]string	false	"Only these clusters; repeat or use a comma list"																												collectionFormat(multi)
+//	@Param			namespace			query		[]string	false	"Only these namespaces; repeat or use a comma list"																												collectionFormat(multi)
+//	@Param			exclude_daemonsets	query		string		false	"all, none or a comma list of namespaces"																														default(all)
+//	@Param			format				query		string		false	"long or wide; wide needs step"																																	Enums(long, wide)			default(long)
+//	@Param			metric				query		string		false	"Value of the wide format"																																		Enums(cost_per_hour, cost)	default(cost_per_hour)
 //	@Success		200					{object}	allocationResponse
 //	@Failure		400,401,403,500,503	{object}	ErrorResponse
 //	@Router			/external/allocation [get]
@@ -116,6 +118,8 @@ func (h costHandlers) allocation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	p.Names = h.clusterNames(r, tenantIDs)
+	p.Nodes = costs.NodeOnly(p.Query)
 	resp, err := shapeAllocation(p, res)
 	if err != nil {
 		h.storeError(w, "allocation shape failed", err)
@@ -131,7 +135,7 @@ func (h costHandlers) allocation(w http.ResponseWriter, r *http.Request) {
 //	@Produce	json
 //	@Param		from				query		string		true	"Start of the range: epoch milliseconds or RFC3339"
 //	@Param		to					query		string		true	"End of the range (exclusive): epoch milliseconds or RFC3339"
-//	@Param		field				query		string		true	"cluster, namespace, workload, label, label:<key>, namespace_label or namespace_label:<key>; label without key lists the label keys"
+//	@Param		field				query		string		true	"cluster, namespace, workload, label, label:<key>, namespace_label or namespace_label:<key>; label without key lists the label keys; for cluster, text is the cluster name"
 //	@Param		cluster				query		[]string	false	"Only these clusters; repeat or use a comma list"	collectionFormat(multi)
 //	@Success	200					{object}	ValuesResponse
 //	@Failure	400,401,403,500,503	{object}	ErrorResponse
@@ -156,9 +160,16 @@ func (h costHandlers) values(w http.ResponseWriter, r *http.Request) {
 		h.storeError(w, "values query failed", err)
 		return
 	}
+	var names map[string]string
+	if q.Field.Kind == costs.GroupCluster {
+		names = h.clusterNames(r, tenantIDs)
+	}
 	items := make([]ValueItem, len(vals))
 	for i, v := range vals {
 		items[i] = ValueItem{Value: v}
+		if q.Field.Kind == costs.GroupCluster {
+			items[i].Text = nameOfCluster(names, v)
+		}
 	}
 	writeJSON(w, ValuesResponse{Data: items})
 }

@@ -15,7 +15,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Splits the node cost over the pods by their run time and sums it by the aggregate keys. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used.",
+                "description": "Splits the node cost over the pods by their run time and sums it by the aggregate keys. Pod keys: namespace, workload, label:\u003ckey\u003e, namespace_label:\u003ckey\u003e. Node keys: node_pool (node label karpenter.sh/nodepool, else eks.amazonaws.com/nodegroup, else karpenter.sh/provisioner-name), node_label:\u003ckey\u003e, instance_type, capacity_type, price_source, node. With only node keys (and cluster) and no namespace filter, the answer is the node cost of each group: rows of kind node with node_hours. The tenants come from the token. The step is rounded up to a multiple of 15m and to the largest node cost window of the range; the rows report the step used.",
                 "produces": [
                     "application/json"
                 ],
@@ -44,7 +44,7 @@
                     {
                         "type": "string",
                         "default": "cluster",
-                        "description": "Comma list of cluster, namespace, workload, label:\u003ckey\u003e, namespace_label:\u003ckey\u003e",
+                        "description": "Comma list of cluster, namespace, workload, label:\u003ckey\u003e, namespace_label:\u003ckey\u003e, node_pool, node_label:\u003ckey\u003e, instance_type, capacity_type, price_source, node",
                         "name": "aggregate",
                         "in": "query"
                     },
@@ -166,7 +166,7 @@
                     },
                     {
                         "type": "string",
-                        "description": "cluster, namespace, workload, label, label:\u003ckey\u003e, namespace_label or namespace_label:\u003ckey\u003e; label without key lists the label keys",
+                        "description": "cluster, namespace, workload, label, label:\u003ckey\u003e, namespace_label or namespace_label:\u003ckey\u003e; label without key lists the label keys; for cluster, text is the cluster name",
                         "name": "field",
                         "in": "query",
                         "required": true
@@ -301,6 +301,9 @@
         "api.ValueItem": {
             "type": "object",
             "properties": {
+                "text": {
+                    "type": "string"
+                },
                 "value": {
                     "type": "string"
                 }
