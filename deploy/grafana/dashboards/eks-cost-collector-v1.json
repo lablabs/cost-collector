@@ -429,7 +429,7 @@
       "options": {
         "legend": {
           "displayMode": "table",
-          "placement": "bottom",
+          "placement": "right",
           "calcs": [
             "sum",
             "mean"
@@ -447,7 +447,7 @@
         "x": 0,
         "y": 12,
         "w": 24,
-        "h": 11
+        "h": 12
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
