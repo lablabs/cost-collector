@@ -594,6 +594,9 @@ only in remote-grpc and remote-nats.
     {{- with .Values.agent.clusterName }}
     - "--cluster-name={{ . }}"
     {{- end }}
+    {{- if kindIs "slice" .Values.agent.podLabelExclude }}
+    - "--pod-label-exclude={{ join "," .Values.agent.podLabelExclude }}"
+    {{- end }}
     {{- range .Values.agent.extraArgs }}
     - {{ . | quote }}
     {{- end }}

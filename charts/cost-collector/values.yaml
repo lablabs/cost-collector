@@ -74,6 +74,10 @@ agent:
   # Display name of the cluster. Empty means no --cluster-name flag.
   clusterName: ""
 
+  # Glob patterns of the pod label keys that the agent does not send (--pod-label-exclude).
+  # null: the default list of the binary (*-hash, job-name, ...). A list replaces it; [] sends all labels.
+  podLabelExclude: null
+
   transport:
     # gRPC target of the collector (remote-grpc only), for example dns:///cost.example.com:443.
     collectorEndpoint: ""

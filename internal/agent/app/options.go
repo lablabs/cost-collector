@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/lablabs/cost-collector/internal/agent/controller"
+	"github.com/lablabs/cost-collector/internal/agent/ledger"
 )
 
 const (
@@ -61,6 +63,8 @@ type Options struct {
 	ReportWindow time.Duration
 	// ReportBackfillWindows is the number of complete windows that the agent reports at start.
 	ReportBackfillWindows int
+	// PodLabelExclude holds the glob patterns of the pod label keys that the agent does not send.
+	PodLabelExclude []string
 	// Zap holds the controller-runtime log settings (--zap-* flags).
 	Zap zap.Options
 }
@@ -76,6 +80,7 @@ func NewOptions() *Options {
 		TokenTenantClaim:      "tenant_id",
 		ReportWindow:          15 * time.Minute,
 		ReportBackfillWindows: 1,
+		PodLabelExclude:       slices.Clone(ledger.DefaultPodLabelExclude),
 	}
 }
 
@@ -96,6 +101,7 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster. The cluster ID comes from the kube-system namespace UID.")
 	fs.DurationVar(&o.ReportWindow, "report-window", o.ReportWindow, "Length of one report window. At least 1s, and it must divide one hour exactly, for example 5m, 15m or 60m. The agent sends a report at each window end.")
 	fs.IntVar(&o.ReportBackfillWindows, "report-backfill-windows", o.ReportBackfillWindows, "Number of complete windows before the start that the agent reports from the live objects, 0 to 8.")
+	fs.StringSliceVar(&o.PodLabelExclude, "pod-label-exclude", o.PodLabelExclude, "Glob patterns of the pod label keys that the agent does not send: * matches any characters (also /), ? matches one character. A value replaces the default list; an empty value sends all labels.")
 
 	// controller-runtime binds its flags to a stdlib FlagSet. Copy them into pflag.
 	// Use a new FlagSet, not flag.CommandLine: in tests that one also holds the -test.* flags.
@@ -119,6 +125,9 @@ func (o *Options) Validate() error {
 	}
 	if o.TokenTenantClaim == "" {
 		errs = append(errs, errors.New("--token-tenant-claim must not be empty"))
+	}
+	if _, err := ledger.NewLabelFilter(o.PodLabelExclude); err != nil {
+		errs = append(errs, fmt.Errorf("--pod-label-exclude: %w; remove the empty item", err))
 	}
 	switch o.Transport {
 	case "none":

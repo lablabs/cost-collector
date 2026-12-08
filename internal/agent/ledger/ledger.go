@@ -33,6 +33,7 @@ type Ledger struct {
 	pods       map[string]PodEntry
 	nodes      map[string]NodeEntry
 	namespaces map[string]NamespaceEntry
+	podLabels  LabelFilter
 }
 
 // BuildParams holds the window and the header values of one report.
@@ -43,13 +44,17 @@ type BuildParams struct {
 	MaxChunkBytes                                                int // <= 0 means 512 KiB
 }
 
-// New returns an empty Ledger.
-func New() *Ledger {
-	return &Ledger{
+// New returns an empty Ledger with the options opts.
+func New(opts ...Option) *Ledger {
+	l := &Ledger{
 		pods:       map[string]PodEntry{},
 		nodes:      map[string]NodeEntry{},
 		namespaces: map[string]NamespaceEntry{},
 	}
+	for _, o := range opts {
+		o(l)
+	}
+	return l
 }
 
 // WindowStart returns the start of the window of length w that holds t, aligned to the Unix epoch in UTC.
@@ -62,9 +67,9 @@ func WindowStart(t time.Time, w time.Duration) time.Time {
 	return time.Unix(0, n-r).UTC()
 }
 
-// UpsertPod stores a copy of e; an earlier stored end time is kept.
+// UpsertPod stores a copy of e with the labels that the pod label filter keeps; an earlier stored end time is kept.
 func (l *Ledger) UpsertPod(e PodEntry) {
-	e.Labels = maps.Clone(e.Labels)
+	e.Labels = l.podLabels.Apply(e.Labels)
 	e.Requests = maps.Clone(e.Requests)
 	e.Limits = maps.Clone(e.Limits)
 	l.mu.Lock()

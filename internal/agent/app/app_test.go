@@ -3,9 +3,14 @@ package app
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/pflag"
+
+	"github.com/lablabs/cost-collector/internal/agent/ledger"
 )
 
 // execute runs the root command with args and returns its output and error.
@@ -274,5 +279,46 @@ func TestReportWindowEnv(t *testing.T) {
 	}
 	if got != 30*time.Minute {
 		t.Fatalf("report-window = %s, want 30m0s", got)
+	}
+}
+
+func TestPodLabelExcludeDefault(t *testing.T) {
+	o := NewOptions()
+	if !slices.Equal(o.PodLabelExclude, ledger.DefaultPodLabelExclude) {
+		t.Fatalf("PodLabelExclude = %v, want %v", o.PodLabelExclude, ledger.DefaultPodLabelExclude)
+	}
+}
+
+func TestPodLabelExcludeFlag(t *testing.T) {
+	tests := []struct {
+		args    []string
+		want    []string
+		wantErr bool
+	}{
+		{[]string{"--pod-label-exclude="}, []string{}, false},
+		{[]string{"--pod-label-exclude=a,b"}, []string{"a", "b"}, false},
+		{[]string{"--pod-label-exclude=a", "--pod-label-exclude=b"}, []string{"a", "b"}, false},
+		{[]string{"--pod-label-exclude=a,,b"}, nil, true},
+	}
+	for _, tt := range tests {
+		o := NewOptions()
+		fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
+		o.AddFlags(fs)
+		if err := fs.Parse(tt.args); err != nil {
+			t.Fatalf("%v: parse: %v", tt.args, err)
+		}
+		err := o.Validate()
+		if tt.wantErr {
+			if err == nil || !strings.Contains(err.Error(), "--pod-label-exclude") {
+				t.Errorf("%v: Validate() = %v, want error that contains --pod-label-exclude", tt.args, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%v: Validate() = %v, want nil", tt.args, err)
+		}
+		if len(o.PodLabelExclude) != len(tt.want) || !slices.Equal(o.PodLabelExclude, tt.want) {
+			t.Errorf("%v: PodLabelExclude = %q, want %q", tt.args, o.PodLabelExclude, tt.want)
+		}
 	}
 }

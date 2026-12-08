@@ -66,7 +66,11 @@ func run(ctx context.Context, o *Options) error {
 	// Without a transport, nothing reads or prunes the ledger, so the reconcilers get no ledger.
 	var l *ledger.Ledger
 	if o.Transport != "none" {
-		l = ledger.New()
+		f, err := ledger.NewLabelFilter(o.PodLabelExclude)
+		if err != nil {
+			return fmt.Errorf("pod label filter: %w", err)
+		}
+		l = ledger.New(ledger.WithPodLabelFilter(f))
 	}
 	if err := controller.NewPodReconciler(mgr.GetClient(), l, recordLog).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up pod reconciler: %w", err)
