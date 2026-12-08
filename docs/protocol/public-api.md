@@ -210,7 +210,7 @@ This endpoint lists the pod label keys, for the Grafana variable of the group la
 The answer is `{"data": [{"key": "app.kubernetes.io/name", "cost_share": 0.62}]}`.
 `cost_share` is the pod run time of the pods with the key, divided by the pod run time of all pods in the filter. It uses run time, not cost, so it does not need the node prices.
 The list is sorted by `cost_share` (highest first), then by key.
-The list leaves out a key with a value on almost every pod: more than 10 pods, and more distinct values than 90% of these pods. Such a key cannot group cost.
+The list leaves out a key with a value on almost every pod: more than 10 pods, more distinct values than 90% of these pods, and more distinct values than workloads. Such a key cannot group cost. The workload rule keeps a key like `app.kubernetes.io/name` when each workload has one pod.
 The agent leaves out the noise keys before it sends them (`--pod-label-exclude`, see `README.md`).
 
 ### Node keys

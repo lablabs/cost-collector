@@ -21,7 +21,7 @@ type LabelKeysResponse struct {
 // labelKeys lists the pod label keys of the tenants of the token, sorted by run time share.
 //
 //	@Summary		Pod label keys by run time share
-//	@Description	Lists the pod label keys in the range, sorted by cost_share: the share of the pod run time of the pods that have the key. Keys with a value on almost every pod (more than 10 pods and more distinct values than 90% of them) are left out.
+//	@Description	Lists the pod label keys in the range, sorted by cost_share: the share of the pod run time of the pods that have the key. Keys with a value on almost every pod (more than 10 pods, more distinct values than 90% of them, and more distinct values than workloads) are left out.
 //	@Security		BearerAuth
 //	@Produce		json
 //	@Param			from				query		string		true	"Start of the range: epoch milliseconds or RFC3339"

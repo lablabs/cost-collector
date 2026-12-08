@@ -40,7 +40,18 @@ func TestLabelKeys(t *testing.T) {
 	}
 	seedPods(t, db, rows...)
 
-	got := labelKeys(t, s, nil)
+	// 12 single-replica Deployments: one value per pod, but also one value per workload, so the key stays.
+	var single []podRow
+	for i := 0; i < 12; i++ {
+		r := pod("t1", fmt.Sprintf("s%d", i), "apps", map[string]string{"svc": fmt.Sprint(i)})
+		r.workload = fmt.Sprintf("svc-%d", i)
+		single = append(single, r)
+	}
+	seedPods(t, db, single...)
+	got := labelKeys(t, s, func(q *LabelKeysQuery) { q.Namespaces = []string{"apps"} })
+	wantKeys(t, got, []LabelKey{{Key: "svc", CostShare: 1}})
+
+	got = labelKeys(t, s, func(q *LabelKeysQuery) { q.Namespaces = []string{"shop", "infra", "batch"} })
 	total := 15.0 * 600
 	want := []LabelKey{{Key: "team", CostShare: 1200 / total}, {Key: "app", CostShare: 600 / total}}
 	wantKeys(t, got, want)

@@ -20,8 +20,9 @@ type LabelKey struct {
 	CostShare float64
 }
 
-// Thresholds of a key that has a value per pod: it is hidden when it has more than minPerPodKeyPods pods
-// and more distinct values than perPodValueRatio times its pods.
+// Thresholds of a key that has a value per pod: it is hidden when it has more than minPerPodKeyPods pods,
+// more distinct values than perPodValueRatio times its pods, and more distinct values than workloads.
+// The workload rule keeps a key with one value per workload when each workload has one pod.
 const (
 	minPerPodKeyPods = 10
 	perPodValueRatio = 0.9
@@ -51,13 +52,14 @@ FROM %[1]s.pod_usage AS pu FINAL
 ARRAY JOIN mapKeys(pu.labels) AS k, mapValues(pu.labels) AS v
 WHERE %[3]s
 GROUP BY k
-HAVING NOT (uniqExact(pu.pod_uid) > %[4]d AND uniqExact(v) > %[5]v * uniqExact(pu.pod_uid))
+HAVING NOT (uniqExact(pu.pod_uid) > %[4]d AND uniqExact(v) > %[5]v * uniqExact(pu.pod_uid)
+	AND uniqExact(v) > uniqExact(pu.namespace, pu.workload_kind, pu.workload_name))
 ORDER BY share DESC, label_key`, db, totalFilter, keyFilter, minPerPodKeyPods, perPodValueRatio)
 	return sql, params, nil
 }
 
 // LabelKeys returns the pod label keys of the selected pods, sorted by the share of the pod run time
-// of the pods that have the key. It leaves out keys with a value on almost every pod.
+// of the pods that have the key. It leaves out keys with a value on almost every pod and more values than workloads.
 func (s *Store) LabelKeys(ctx context.Context, q LabelKeysQuery) ([]LabelKey, error) {
 	sql, params, err := buildLabelKeys(s.cfg.Database, q)
 	if err != nil {

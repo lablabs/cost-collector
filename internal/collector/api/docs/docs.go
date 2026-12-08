@@ -152,7 +152,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists the pod label keys in the range, sorted by cost_share: the share of the pod run time of the pods that have the key. Keys with a value on almost every pod (more than 10 pods and more distinct values than 90% of them) are left out.",
+                "description": "Lists the pod label keys in the range, sorted by cost_share: the share of the pod run time of the pods that have the key. Keys with a value on almost every pod (more than 10 pods, more distinct values than 90% of them, and more distinct values than workloads) are left out.",
                 "produces": [
                     "application/json"
                 ],
