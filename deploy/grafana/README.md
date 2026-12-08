@@ -101,17 +101,11 @@ Each panel has a description (the `i` icon next to the title).
 | `interval` | `1m`, `15m`, `1h`, `1d` | Bucket size of the time series. The API raises it to the largest report window in the range, and today to a multiple of 15m. So `1m` gives 15m buckets until the API accepts 1m steps. |
 | `app_label` | `app.kubernetes.io/name`, `app.kubernetes.io/part-of`, `app.kubernetes.io/instance`, `app`, or a typed key | The pod label that names the application. |
 
-| Row | Panel | Query |
-|---|---|---|
-| Application cost | Application cost per interval | wide, `metric=cost`, `aggregate=label:${app_label}`. `(no label)` is the cost of the pods without the label. |
-| Application cost | Application cost in the time range | long, `aggregate=label:${app_label}` |
-| EC2 instances | EC2 total cost, EC2 average cost per hour | long, total, `aggregate=cluster`. The sum of the node cost: spot price for spot nodes, on-demand price for other nodes. |
-| EC2 instances | EC2 cost by node pool | Planned. It needs the node cost endpoint of the API. |
-| EC2 instances | EC2 cost per interval | wide, `metric=cost`, `aggregate=cluster`. `(no pod)` is the node cost that no pod pays. |
+| Panel | Query |
+|---|---|
+| Application cost per interval | wide, `metric=cost`, `aggregate=label:${app_label}`. `(no label)` is the cost of the pods without the label. `(unallocated)` is the node cost that no pod pays. |
+| EC2 cost per interval | wide, `metric=cost`, `aggregate=cluster`. The node cost: spot price for spot nodes, on-demand price for other nodes. `(no pod)` is the node cost that no pod pays. The legend Total is the EC2 cost of the time range. |
 
-A label key with dots or a slash cannot be a column selector: Infinity reads the dots as a path.
-The table uses a JSONata root selector with `$lookup($v, "label:${app_label}")`. It reads the key as one name.
+The time series panels align the buckets to UTC multiples of the interval. The first bucket can start before the time range, so the legend Total can include a little time before the range.
 
-The time series panels align the buckets to UTC multiples of the interval. The first bucket can start before the time range, so the sum of a series can be a little larger than the EC2 total cost.
-
-Planned next: the EC2 cost by node pool and by capacity type (spot, on-demand), real 1m steps, and cluster names in the cluster list. They need API changes.
+Planned next: real 1m steps and cluster names in the cluster list. They need API changes.

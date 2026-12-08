@@ -169,22 +169,9 @@
   },
   "panels": [
     {
-      "type": "row",
-      "title": "Application cost",
-      "collapsed": false,
-      "panels": [],
-      "id": 1,
-      "gridPos": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 1
-      }
-    },
-    {
       "type": "timeseries",
       "title": "Application cost per ${interval}",
-      "description": "Cost of each application in each interval. The application is the value of the pod label in the variable Application label. The cost of a node in a report window is split between its pods by run time. (no label) is the cost of the pods without this label.",
+      "description": "Cost of each application in each interval, stacked. The application is the value of the pod label in the variable Application label. The cost of a node in a report window is split between its pods by run time. (no label) is the cost of the pods without this label. (unallocated) is the node cost that no pod pays.",
       "targets": [
         {
           "refId": "A",
@@ -267,296 +254,12 @@
           "sort": "desc"
         }
       },
-      "id": 2,
+      "id": 1,
       "gridPos": {
         "x": 0,
-        "y": 1,
+        "y": 0,
         "w": 24,
-        "h": 10
-      },
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "${DS_INFINITY}"
-      }
-    },
-    {
-      "type": "table",
-      "title": "Application cost in the time range",
-      "description": "Total cost of each application in the selected time range, sorted by cost. Cost per hour is the cost divided by the hours of the time range. Pod hours is the run time of all pods of the application. Total is the sum of all applications.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "${DS_INFINITY}"
-          },
-          "type": "json",
-          "source": "url",
-          "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&format=long&aggregate=label:${app_label}",
-          "url_options": {
-            "method": "GET",
-            "data": ""
-          },
-          "parser": "backend",
-          "root_selector": "$map(data[kind=\"allocation\"], function($v){ {\"Application\": ($lookup($v, \"label:${app_label}\") ? $lookup($v, \"label:${app_label}\") : \"(no label)\"), \"Cost\": $v.cost, \"Cost per hour\": $v.cost_per_hour, \"Pod hours\": $v.pod_hours} })",
-          "columns": []
-        }
-      ],
-      "transformations": [
-        {
-          "id": "sortBy",
-          "options": {
-            "sort": [
-              {
-                "field": "Cost",
-                "desc": true
-              }
-            ]
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 3
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Cost"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "basic"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Cost per hour"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Pod hours"
-            },
-            "properties": [
-              {
-                "id": "decimals",
-                "value": 1
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "showHeader": true,
-        "sortBy": [
-          {
-            "displayName": "Cost",
-            "desc": true
-          }
-        ],
-        "footer": {
-          "show": true,
-          "reducer": [
-            "sum"
-          ],
-          "fields": [
-            "Cost"
-          ]
-        }
-      },
-      "id": 3,
-      "gridPos": {
-        "x": 0,
-        "y": 11,
-        "w": 24,
-        "h": 10
-      },
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "${DS_INFINITY}"
-      }
-    },
-    {
-      "type": "row",
-      "title": "EC2 instances",
-      "collapsed": false,
-      "panels": [],
-      "id": 4,
-      "gridPos": {
-        "x": 0,
-        "y": 21,
-        "w": 24,
-        "h": 1
-      }
-    },
-    {
-      "type": "stat",
-      "title": "EC2 total cost",
-      "description": "Estimated EC2 cost of all nodes of the selected clusters in the time range. A spot node uses the spot price of its instance type and AZ at the window start. Other nodes, and spot nodes without a spot price, use the on-demand price (Linux, shared tenancy). The cost is the price per hour times the node run time.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "${DS_INFINITY}"
-          },
-          "type": "json",
-          "source": "url",
-          "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&format=long&aggregate=cluster",
-          "url_options": {
-            "method": "GET",
-            "data": ""
-          },
-          "parser": "backend",
-          "root_selector": "data",
-          "columns": [
-            {
-              "selector": "cost",
-              "text": "value",
-              "type": "number"
-            }
-          ]
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "decimals": 2,
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "blue"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "sum"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "auto",
-        "orientation": "auto"
-      },
-      "id": 5,
-      "gridPos": {
-        "x": 0,
-        "y": 22,
-        "w": 8,
-        "h": 5
-      },
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "${DS_INFINITY}"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "EC2 average cost per hour",
-      "description": "EC2 total cost divided by the hours of the time range. It is the average price per hour of all nodes that ran.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "${DS_INFINITY}"
-          },
-          "type": "json",
-          "source": "url",
-          "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&format=long&aggregate=cluster",
-          "url_options": {
-            "method": "GET",
-            "data": ""
-          },
-          "parser": "backend",
-          "root_selector": "data",
-          "columns": [
-            {
-              "selector": "cost_per_hour",
-              "text": "value",
-              "type": "number"
-            }
-          ]
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "decimals": 2,
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "blue"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "sum"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "auto",
-        "orientation": "auto"
-      },
-      "id": 6,
-      "gridPos": {
-        "x": 8,
-        "y": 22,
-        "w": 8,
-        "h": 5
-      },
-      "datasource": {
-        "type": "yesoreyeram-infinity-datasource",
-        "uid": "${DS_INFINITY}"
-      }
-    },
-    {
-      "type": "text",
-      "title": "EC2 cost by node pool",
-      "description": "Planned: EC2 cost for each node pool (Karpenter NodePool or EKS node group) and for spot and on-demand. It needs the node cost endpoint of the API.",
-      "options": {
-        "mode": "markdown",
-        "content": "Planned. The EC2 cost **by node pool** and by **spot / on-demand** needs the node cost endpoint of the collector API (next step)."
-      },
-      "id": 7,
-      "gridPos": {
-        "x": 16,
-        "y": 22,
-        "w": 8,
-        "h": 5
+        "h": 12
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -566,7 +269,7 @@
     {
       "type": "timeseries",
       "title": "EC2 cost per ${interval}",
-      "description": "Estimated EC2 cost of the nodes in each interval, stacked by cluster. Spot nodes use the spot price, other nodes the on-demand price. (no pod) is the part of the node cost that no pod pays, for example an empty node. The sum of a bar is the EC2 cost of the interval.",
+      "description": "Estimated EC2 cost of the nodes in each interval, stacked by cluster. A spot node uses the spot price of its instance type and AZ at the window start. Other nodes, and spot nodes without a spot price, use the on-demand price (Linux, shared tenancy). The cost is the price per hour times the node run time. (no pod) is the part of the node cost that no pod pays. The legend Total is the EC2 cost of the time range.",
       "targets": [
         {
           "refId": "A",
@@ -642,12 +345,12 @@
           "sort": "desc"
         }
       },
-      "id": 8,
+      "id": 2,
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 12,
         "w": 24,
-        "h": 9
+        "h": 10
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
