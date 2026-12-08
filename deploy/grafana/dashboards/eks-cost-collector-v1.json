@@ -176,7 +176,7 @@
     {
       "type": "timeseries",
       "title": "Application cost per ${interval}",
-      "description": "Cost of each application in each interval, stacked. The application is the value of the pod label in the variable Application label. The cost of a node in a report window is split between its pods by run time. (no label) is the cost of the pods without this label. (unallocated) is the node cost that no pod pays.",
+      "description": "Cost of each application in each interval, stacked. The application is the value of the pod label in the variable Application label. The cost of a node in a report window is split between its pods by run time. (no label) is the cost of the pods without this label. (unallocated) is the node cost that no pod pays. Total (line) is the sum of all series in the interval. It is the same as the Total of the node pool panel, because the pods and (unallocated) together pay the full node cost.",
       "targets": [
         {
           "refId": "A",
@@ -223,6 +223,17 @@
             "regex": "^__unallocated__$",
             "renamePattern": "(unallocated)"
           }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "reduceRow",
+            "reduce": {
+              "reducer": "sum"
+            },
+            "alias": "Total",
+            "replaceFields": false
+          }
         }
       ],
       "fieldConfig": {
@@ -241,7 +252,42 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {

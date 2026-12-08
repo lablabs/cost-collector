@@ -103,7 +103,7 @@ Each panel has a description (the `i` icon next to the title).
 
 | Panel | Query |
 |---|---|
-| Application cost per interval | wide, `metric=cost`, `aggregate=label:${app_label}`. `(no label)` is the cost of the pods without the label. `(unallocated)` is the node cost that no pod pays. |
+| Application cost per interval | wide, `metric=cost`, `aggregate=label:${app_label}`. `(no label)` is the cost of the pods without the label. `(unallocated)` is the node cost that no pod pays. The line `Total` is the sum of all series. It is the same as the `Total` of the node pool panel. |
 | Node pool cost per interval | wide, `metric=cost`, `aggregate=cluster,node_pool`. The EC2 node cost (spot price for spot nodes, on-demand price for other nodes) per cluster and node pool. The pool is `karpenter.sh/nodepool`, else `eks.amazonaws.com/nodegroup`. `(no node pool)` is the nodes without these labels. The line `Total` is the sum of all pools. |
 
 The time series panels align the buckets to UTC multiples of the interval. The first bucket can start before the time range, so the legend Total can include a little time before the range.
