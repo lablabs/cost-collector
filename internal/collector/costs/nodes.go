@@ -33,6 +33,7 @@ type NodeCostQuery struct {
 	Step      time.Duration // 0 = one total per group
 	Aggregate []GroupKey    // cluster, node_pool, instance_type, capacity_type, price_source, node, node_label:<key>
 	Clusters  []string      // empty = all
+	Filter    Filter        // node clauses only
 }
 
 // nodeCostSQL holds the statements of one node cost request and their parameters.
@@ -51,9 +52,9 @@ func isNodeKind(kind string) bool {
 }
 
 // NodeOnly reports whether an allocation query needs no pod split: it has at least one node key,
-// its other keys are cluster, and it has no namespace filter. Its answer is the node cost of each group.
+// its other keys are cluster, and it has no namespace filter and no pod clause. Its answer is the node cost of each group.
 func NodeOnly(q AllocationQuery) bool {
-	if len(q.Namespaces) > 0 {
+	if len(q.Namespaces) > 0 || len(q.Filter.Pod()) > 0 {
 		return false
 	}
 	node := false
@@ -179,6 +180,18 @@ func buildNodeCost(db string, q NodeCostQuery) (nodeCostSQL, error) {
 		names = append(names, fmt.Sprintf(", g%d", i))
 	}
 
+	if len(q.Filter.Pod()) > 0 {
+		return nodeCostSQL{}, errors.New("node cost takes only node clauses")
+	}
+	nodeSel, err := filterSQL("nf", q.Filter, params, func(name string, g GroupKey) (string, error) {
+		e, labels, err := nodeKeyExpr(name, g, params)
+		needLabels = needLabels || labels
+		return e, err
+	})
+	if err != nil {
+		return nodeCostSQL{}, err
+	}
+
 	join := ""
 	if needLabels {
 		join = nodeLabelJoin(db, rangeFilter("u", q.Tenants, q.Clusters, q.From, q.To, params))
@@ -193,12 +206,12 @@ func buildNodeCost(db string, q NodeCostQuery) (nodeCostSQL, error) {
 	main := fmt.Sprintf(`SELECT %[1]s AS bucket, '%[2]s' AS kind, toString(n.tenant_id) AS tenant, toString(n.cluster_id) AS cluster%[3]s,
        sum(toFloat64(n.cost)) AS cost, sum(n.run_seconds) / 3600 AS node_hours
 FROM %[4]s.node_cost AS n FINAL%[5]s
-WHERE %[6]s
-GROUP BY bucket, tenant, cluster%[7]s`, bucket, KindNode, strings.Join(groups, ""), db, join, ncFilter, strings.Join(names, ""))
+WHERE %[6]s AND %[8]s
+GROUP BY bucket, tenant, cluster%[7]s`, bucket, KindNode, strings.Join(groups, ""), db, join, ncFilter, strings.Join(names, ""), nodeSel)
 
 	gaps := fmt.Sprintf(`SELECT uniqExact(n.tenant_id, n.cluster_id, n.node_uid)
-FROM %s.node_cost AS n FINAL
-WHERE %s AND n.price_source = 'unpriced'`, db, ncFilter)
+FROM %s.node_cost AS n FINAL%s
+WHERE %s AND %s AND n.price_source = 'unpriced'`, db, join, ncFilter, nodeSel)
 	return nodeCostSQL{main: main, gaps: gaps, until: untilSQL(db, ncFilter), params: params}, nil
 }
 

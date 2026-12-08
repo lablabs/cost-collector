@@ -43,6 +43,7 @@ type AllocationQuery struct {
 	Clusters          []string // empty = all
 	Namespaces        []string // empty = all; filter after the split
 	ExcludeDaemonSets DaemonSetRule
+	Filter            Filter // pod clauses filter after the split, node clauses before it
 }
 
 // AllocationRow is the cost of one group in one bucket.
@@ -205,6 +206,22 @@ func buildAllocation(db string, q AllocationQuery) (allocationSQL, error) {
 		}
 	}
 
+	podSel, err := filterSQL("pf", q.Filter.Pod(), params, func(name string, g GroupKey) (string, error) {
+		return podKeyExpr(name, g, params)
+	})
+	if err != nil {
+		return allocationSQL{}, err
+	}
+	needNS = needNS || q.Filter.Has(GroupNamespaceLabel)
+	nodeSel, err := filterSQL("nf", q.Filter.Node(), params, func(name string, g GroupKey) (string, error) {
+		e, labels, err := nodeKeyExpr(name, g, params)
+		needNodeLabels = needNodeLabels || labels
+		return e, err
+	})
+	if err != nil {
+		return allocationSQL{}, err
+	}
+
 	ncJoin := ""
 	if needNodeLabels {
 		ncJoin = nodeLabelJoin(db, rangeFilter("u", q.Tenants, q.Clusters, q.From, q.To, params))
@@ -231,10 +248,11 @@ func buildAllocation(db string, q AllocationQuery) (allocationSQL, error) {
 		}
 	}
 
-	nsWhere := ""
+	// podWhere selects the pods of the answer: the pod clauses and the namespace filter, after the split.
+	podWhere := "p.psel"
 	if len(q.Namespaces) > 0 {
 		params["namespaces"] = q.Namespaces
-		nsWhere = "\nWHERE p.namespace IN {namespaces:Array(String)}"
+		podWhere += " AND p.namespace IN {namespaces:Array(String)}"
 	}
 
 	join := func(a, b string) string {
@@ -252,7 +270,7 @@ p AS
 (
     SELECT pu.tenant_id AS tenant_id, pu.cluster_id AS cluster_id, pu.window_start AS window_start,
            pu.node_uid AS node_uid, pu.pod_uid AS pod_uid, pu.namespace AS namespace, pu.run_seconds AS run_seconds,
-           %[2]s AS counted%[3]s
+           %[2]s AS counted, %[9]s AS psel%[3]s
     FROM %[1]s.pod_usage AS pu FINAL%[4]s
     WHERE %[5]s
 ),
@@ -265,11 +283,11 @@ w AS
 nc AS
 (
     SELECT n.tenant_id AS tenant_id, n.cluster_id AS cluster_id, n.window_start AS window_start,
-           n.window_end AS window_end, n.node_uid AS node_uid, n.price_source AS price_source, toFloat64(n.cost) AS cost%[7]s
+           n.window_end AS window_end, n.node_uid AS node_uid, n.price_source AS price_source, toFloat64(n.cost) AS cost, %[10]s AS nsel%[7]s
     FROM %[1]s.node_cost AS n FINAL%[8]s
     WHERE %[6]s
 )
-`, db, countedExpr(q.ExcludeDaemonSets, params), sep(podGroups), nsJoin, podFilter, ncFilter, sep(ncGroups), ncJoin)
+`, db, countedExpr(q.ExcludeDaemonSets, params), sep(podGroups), nsJoin, podFilter, ncFilter, sep(ncGroups), ncJoin, podSel, nodeSel)
 
 	groupBy := "bucket, tenant, cluster" + sep(outGroups)
 	main := ctes + fmt.Sprintf(`SELECT %[1]s AS bucket, '%[2]s' AS kind, toString(p.tenant_id) AS tenant, toString(p.cluster_id) AS cluster%[3]s,
@@ -277,23 +295,25 @@ nc AS
        sum(p.run_seconds) / 3600 AS pod_hours
 FROM p
 INNER JOIN w ON %[4]s
-INNER JOIN nc ON %[5]s%[6]s
-GROUP BY %[7]s`, bucket("p.window_start"), KindAllocation, sep(outGroups), join("p", "w"), join("p", "nc"), nsWhere, groupBy)
-	if len(q.Namespaces) == 0 {
+INNER JOIN nc ON %[5]s
+WHERE %[6]s AND nc.nsel
+GROUP BY %[7]s`, bucket("p.window_start"), KindAllocation, sep(outGroups), join("p", "w"), join("p", "nc"), podWhere, groupBy)
+	// The unallocated cost belongs to no pod: the answer has it only when no pod is filtered out.
+	if len(q.Namespaces) == 0 && len(q.Filter.Pod()) == 0 {
 		main += fmt.Sprintf(`
 UNION ALL
 SELECT %[1]s AS bucket, '%[2]s' AS kind, toString(nc.tenant_id) AS tenant, toString(nc.cluster_id) AS cluster%[3]s,
        sum(nc.cost) AS cost, toFloat64(0) AS pod_hours
 FROM nc
 LEFT JOIN w ON %[4]s
-WHERE ifNull(w.total, 0) = 0
+WHERE nc.nsel AND ifNull(w.total, 0) = 0
 GROUP BY bucket, tenant, cluster%[5]s`, bucket("nc.window_start"), KindUnallocated, sep(unallocGroups), join("nc", "w"), sep(unallocNodeGroups))
 	}
 
 	gaps := ctes + fmt.Sprintf(`SELECT
-    (SELECT uniqExact(tenant_id, cluster_id, node_uid) FROM nc WHERE price_source = 'unpriced'),
+    (SELECT uniqExact(tenant_id, cluster_id, node_uid) FROM nc WHERE price_source = 'unpriced' AND nsel),
     (SELECT uniqExact(p.tenant_id, p.cluster_id, p.pod_uid) FROM p LEFT ANTI JOIN nc ON %s
-     WHERE p.node_uid != ''%s)`, join("p", "nc"), strings.ReplaceAll(nsWhere, "\nWHERE", " AND"))
+     WHERE p.node_uid != '' AND %s)`, join("p", "nc"), podWhere)
 
 	return allocationSQL{main: main, gaps: gaps, until: untilSQL(db, ncFilter), params: params}, nil
 }
@@ -312,7 +332,7 @@ func namedArgs(params map[string]any) []any {
 // A query with only node keys (NodeOnly) reads the node cost directly: its rows have the kind "node".
 func (s *Store) Allocation(ctx context.Context, q AllocationQuery) (AllocationResult, error) {
 	if NodeOnly(q) {
-		return s.NodeCost(ctx, NodeCostQuery{Tenants: q.Tenants, From: q.From, To: q.To, Step: q.Step, Aggregate: q.Aggregate, Clusters: q.Clusters})
+		return s.NodeCost(ctx, NodeCostQuery{Tenants: q.Tenants, From: q.From, To: q.To, Step: q.Step, Aggregate: q.Aggregate, Clusters: q.Clusters, Filter: q.Filter.Node()})
 	}
 	b, err := buildAllocation(s.cfg.Database, q)
 	if err != nil {

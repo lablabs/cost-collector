@@ -198,3 +198,43 @@ func TestBuildAllocationDaemonSetRule(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildAllocationBindsFilter(t *testing.T) {
+	q := secretQuery()
+	q.Filter = Filter{
+		{Key: GroupKey{Kind: GroupLabel, Key: "fk-secret"}, Op: FilterEq, Values: []string{"prod-secret"}},
+		{Key: GroupKey{Kind: GroupNodeLabel, Key: "nk-secret"}, Op: FilterNe, Values: []string{"pool-secret"}},
+	}
+	b, err := buildAllocation("db", q)
+	if err != nil {
+		t.Fatalf("buildAllocation: %v", err)
+	}
+	wantBound(t, []string{b.main, b.gaps, b.until}, b.params, "fk-secret", "prod-secret", "nk-secret", "pool-secret")
+}
+
+func TestBuildNodeCostBindsFilter(t *testing.T) {
+	q := secretQuery()
+	b, err := buildNodeCost("db", NodeCostQuery{
+		Tenants: q.Tenants, From: q.From, To: q.To, Aggregate: []GroupKey{{Kind: GroupNodePool}},
+		Filter: Filter{{Key: GroupKey{Kind: GroupNodeLabel, Key: "nk-secret"}, Op: FilterEq, Values: []string{"pool-secret"}}},
+	})
+	if err != nil {
+		t.Fatalf("buildNodeCost: %v", err)
+	}
+	wantBound(t, []string{b.main, b.gaps, b.until}, b.params, "nk-secret", "pool-secret")
+}
+
+func TestNodeOnlyWithPodFilter(t *testing.T) {
+	q := AllocationQuery{Aggregate: []GroupKey{{Kind: GroupNodePool}}}
+	if !NodeOnly(q) {
+		t.Fatal("NodeOnly = false without a filter")
+	}
+	q.Filter = Filter{{Key: GroupKey{Kind: GroupNodePool}, Op: FilterEq, Values: []string{"a"}}}
+	if !NodeOnly(q) {
+		t.Fatal("NodeOnly = false with a node clause")
+	}
+	q.Filter = append(q.Filter, FilterClause{Key: GroupKey{Kind: GroupLabel, Key: "env"}, Op: FilterEq, Values: []string{"a"}})
+	if NodeOnly(q) {
+		t.Fatal("NodeOnly = true with a pod clause")
+	}
+}
