@@ -84,12 +84,18 @@ func nodeLabelJoin(db, filter string) string {
 // nodeGroupExpr returns the Nullable(String) expression of the node cost key i on the node_cost alias n and the node_usage alias nu.
 // It reports whether the expression needs the node labels.
 func nodeGroupExpr(i int, g GroupKey, params map[string]any) (string, bool, error) {
+	return nodeKeyExpr(fmt.Sprintf("gk%d", i), g, params)
+}
+
+// nodeKeyExpr returns the Nullable(String) expression of a node key on the aliases n and nu; a label key is the parameter name.
+// It reports whether the expression needs the node labels.
+func nodeKeyExpr(name string, g GroupKey, params map[string]any) (string, bool, error) {
 	if g.Kind == GroupNodeLabel {
 		if g.Key == "" {
 			return "", false, fmt.Errorf("aggregate %s needs a key", g.Kind)
 		}
-		params[fmt.Sprintf("gk%d", i)] = g.Key
-		return fmt.Sprintf("if(mapContains(nu.labels, {gk%[1]d:String}), nu.labels[{gk%[1]d:String}], NULL)", i), true, nil
+		params[name] = g.Key
+		return fmt.Sprintf("if(mapContains(nu.labels, {%[1]s:String}), nu.labels[{%[1]s:String}], NULL)", name), true, nil
 	}
 	if g.Key != "" {
 		return "", false, fmt.Errorf("aggregate %s takes no key", g.Kind)

@@ -116,6 +116,11 @@ func rangeFilter(a string, tenants, clusters []string, from, to time.Time, param
 
 // groupExpr returns the Nullable(String) expression of the aggregate key i on the pod_usage alias pu and the namespace_info alias ns.
 func groupExpr(i int, g GroupKey, params map[string]any) (string, error) {
+	return podKeyExpr(fmt.Sprintf("gk%d", i), g, params)
+}
+
+// podKeyExpr returns the Nullable(String) expression of a pod key on the aliases pu and ns; a label key is the parameter name.
+func podKeyExpr(name string, g GroupKey, params map[string]any) (string, error) {
 	needKey := g.Kind == GroupLabel || g.Kind == GroupNamespaceLabel
 	switch {
 	case g.Kind != GroupCluster && g.Kind != GroupNamespace && g.Kind != GroupWorkload && !needKey:
@@ -125,7 +130,7 @@ func groupExpr(i int, g GroupKey, params map[string]any) (string, error) {
 	case !needKey && g.Key != "":
 		return "", fmt.Errorf("aggregate %s takes no key", g.Kind)
 	}
-	key := fmt.Sprintf("{gk%d:String}", i)
+	key := fmt.Sprintf("{%s:String}", name)
 	switch g.Kind {
 	case GroupCluster:
 		return "toNullable(toString(pu.cluster_id))", nil
@@ -134,10 +139,10 @@ func groupExpr(i int, g GroupKey, params map[string]any) (string, error) {
 	case GroupWorkload:
 		return "toNullable(concat(pu.workload_kind, '/', pu.workload_name))", nil
 	case GroupLabel:
-		params[fmt.Sprintf("gk%d", i)] = g.Key
+		params[name] = g.Key
 		return fmt.Sprintf("if(mapContains(pu.labels, %[1]s), pu.labels[%[1]s], NULL)", key), nil
 	default:
-		params[fmt.Sprintf("gk%d", i)] = g.Key
+		params[name] = g.Key
 		return fmt.Sprintf("if(mapContains(ns.labels, %[1]s), ns.labels[%[1]s], NULL)", key), nil
 	}
 }
