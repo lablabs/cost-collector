@@ -280,3 +280,13 @@ func TestBuildValuesRejectsFilterKey(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeOnlyWithAnyPodClause(t *testing.T) {
+	q := AllocationQuery{
+		Aggregate: []GroupKey{{Kind: GroupCluster}, {Kind: GroupNodePool}},
+		Filter:    Filter{{Key: GroupKey{Kind: GroupLabel, Key: "env"}, Op: FilterEq, Values: []string{"prod", FilterAny}}},
+	}
+	if !NodeOnly(q) {
+		t.Fatal(`NodeOnly = false with a label clause "*": the clause does nothing`)
+	}
+}

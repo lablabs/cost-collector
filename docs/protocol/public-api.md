@@ -234,7 +234,7 @@ value   = '"' text '"'                 \" and \\ are the escapes in the quotes
 
 - `<k>` is the Kubernetes key as it is, for example `label[app.kubernetes.io/name]`.
 - `""` matches a missing or empty value.
-- `"*"` matches every value, also a missing one. This is not OpenCost syntax; it is for the Grafana All value. `!:"*"` gets `400`.
+- `"*"` matches every value, also a missing one. This is not OpenCost syntax; it is for the Grafana All value. A clause with `:` and `"*"` counts as no clause: the answer is the same as without it, with the `unallocated` row. `!:"*"` gets `400`.
 - Spaces around `+`, `,` and the operator are allowed. URL-encode the parameter (`+` is `%2B`, `"` is `%22`).
 - A repeated `filter` parameter combines by AND. `cluster` and `namespace` combine with `filter` by AND.
 - The limits are 20 clauses and 100 values.

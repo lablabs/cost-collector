@@ -23,31 +23,36 @@ type FilterClause struct {
 // Filter is a list of clauses that all must match.
 type Filter []FilterClause
 
-// Pod returns the clauses on pod keys: namespace, workload, label and namespace_label.
+// matchesAll reports whether the clause matches every row: FilterEq with "*" (Grafana All). Such a clause counts as no clause.
+func (c FilterClause) matchesAll() bool {
+	return c.Op == FilterEq && slices.Contains(c.Values, FilterAny)
+}
+
+// Pod returns the clauses on pod keys: namespace, workload, label and namespace_label. It leaves out the clauses that match all.
 func (f Filter) Pod() Filter {
 	var out Filter
 	for _, c := range f {
-		if c.Key.Kind != GroupCluster && !isNodeKind(c.Key.Kind) {
+		if !c.matchesAll() && c.Key.Kind != GroupCluster && !isNodeKind(c.Key.Kind) {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// Node returns the clauses on cluster and the node keys; they select nodes.
+// Node returns the clauses on cluster and the node keys; they select nodes. It leaves out the clauses that match all.
 func (f Filter) Node() Filter {
 	var out Filter
 	for _, c := range f {
-		if c.Key.Kind == GroupCluster || isNodeKind(c.Key.Kind) {
+		if !c.matchesAll() && (c.Key.Kind == GroupCluster || isNodeKind(c.Key.Kind)) {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// Has reports whether a clause has the key kind.
+// Has reports whether a clause that does not match all has the key kind.
 func (f Filter) Has(kind string) bool {
-	return slices.ContainsFunc(f, func(c FilterClause) bool { return c.Key.Kind == kind })
+	return slices.ContainsFunc(f, func(c FilterClause) bool { return !c.matchesAll() && c.Key.Kind == kind })
 }
 
 // clauseSQL returns the condition of clause i on the Nullable(String) expression expr; the values are the parameter <pre><i>.

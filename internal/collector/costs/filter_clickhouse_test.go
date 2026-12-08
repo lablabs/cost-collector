@@ -104,9 +104,10 @@ func TestAllocationFilterAny(t *testing.T) {
 	seedExample(t, db, "t1", nil)
 	seedEmptyNode(t, db, "big")
 	res := allocate(t, s, func(q *AllocationQuery) { q.Filter = Filter{eq(GroupLabel, "app", FilterAny)} })
+	// "*" (Grafana All) does nothing: the same rows as without a filter, with the unallocated node z.
 	wantCosts(t, res, map[string]float64{"A": 0.70, "B": 0.70})
-	if u, n := unallocated(res); n != 0 {
-		t.Fatalf("unallocated %v in %d rows, want no row with a pod filter", u, n)
+	if u, n := unallocated(res); n != 1 || !near(u, 0.30) {
+		t.Fatalf("unallocated %v in %d rows, want 0.30 in 1: a \"*\" clause does nothing", u, n)
 	}
 }
 

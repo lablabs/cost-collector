@@ -82,3 +82,12 @@ func TestClauseSQLRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestFilterSkipsAnyClauses(t *testing.T) {
+	anyNS := FilterClause{Key: GroupKey{Kind: GroupNamespaceLabel, Key: "o"}, Op: FilterEq, Values: []string{FilterAny}}
+	anyPool := FilterClause{Key: GroupKey{Kind: GroupNodePool}, Op: FilterEq, Values: []string{"a", FilterAny}}
+	f := Filter{anyNS, anyPool}
+	if len(f.Pod()) != 0 || len(f.Node()) != 0 || f.Has(GroupNamespaceLabel) || f.Has(GroupNodePool) {
+		t.Fatalf("Pod %v, Node %v: a \"*\" clause must count as no clause", f.Pod(), f.Node())
+	}
+}
