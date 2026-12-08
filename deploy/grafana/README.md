@@ -109,6 +109,25 @@ Each panel has a description (the `i` icon next to the title).
 
 The time series panels align the buckets to UTC multiples of the interval. The first bucket can start before the time range, so the legend Total can include a little time before the range.
 
+## Filter variables
+
+The API parameter `filter` takes the OpenCost filter syntax (see `docs/protocol/public-api.md`, "Filter syntax"). Use it to limit panels and the lists of other variables by a label.
+
+Example: a variable `environment` (pod label `example.com/environment`) limits the panels and the `team` list.
+
+| Setting | Value |
+|---|---|
+| `environment` query | `/api/v1/external/allocation/values?field=label:example.com/environment&from=${__from}&to=${__to}&cluster=${cluster:csv}` |
+| `environment` options | Multi-select, Include All, custom all value `"*"` (with the quotes) |
+| `team` query | `/api/v1/external/allocation/values?field=label:example.com/team&from=${__from}&to=${__to}&cluster=${cluster:csv}&filter=label[example.com/environment]:${environment:doublequote}` |
+| Panel URL | `...&aggregate=label:example.com/team&filter=label[example.com/environment]:${environment:doublequote}` |
+
+- `${environment:doublequote}` gives `"prod","staging"`.
+- All sends the custom all value as it is, without the `doublequote` format (Grafana `template_srv.ts`). So All sends `"*"`, and the clause does nothing: the answer is the same as without the filter, with the `unallocated` row.
+- Join two clauses with `%2B`, not `+`. In a URL, `+` is a space. Example: `&filter=label[example.com/environment]:${environment:doublequote}%2Bcapacity_type:"spot"`.
+- Repeated `filter` parameters also combine by AND: `&filter=...&filter=...`.
+- `/values` and `/allocation/label-keys` accept only the keys `cluster`, `namespace`, `workload` and `label[<k>]`.
+
 ## Cluster names
 
 The agent flag `--cluster-name` sets the name (chart value `agent.clusterName`). The collector stores it in `report_log.cluster_name`.
