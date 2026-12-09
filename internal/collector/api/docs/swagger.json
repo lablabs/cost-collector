@@ -1,14 +1,14 @@
 {
     "swagger": "2.0",
     "info": {
-        "description": "HTTP APIs of the cost collector: /external for services, /public for the UI.",
+        "description": "HTTP APIs of the cost collector: /analytics for dashboards and BI tools, /data for applications.",
         "title": "Cost Collector API",
         "contact": {},
         "version": "1"
     },
     "basePath": "/api/v1",
     "paths": {
-        "/external/allocation": {
+        "/analytics/allocation": {
             "get": {
                 "security": [
                     {
@@ -144,7 +144,7 @@
                 }
             }
         },
-        "/external/allocation/label-keys": {
+        "/analytics/allocation/label-keys": {
             "get": {
                 "security": [
                     {
@@ -238,7 +238,7 @@
                 }
             }
         },
-        "/external/allocation/values": {
+        "/analytics/allocation/values": {
             "get": {
                 "security": [
                     {
@@ -329,7 +329,7 @@
                 }
             }
         },
-        "/external/whoami": {
+        "/analytics/whoami": {
             "get": {
                 "security": [
                     {
@@ -362,7 +362,7 @@
                 }
             }
         },
-        "/public/whoami": {
+        "/data/whoami": {
             "get": {
                 "security": [
                     {

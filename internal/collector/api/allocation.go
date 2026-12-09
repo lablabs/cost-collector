@@ -10,7 +10,7 @@ import (
 	"github.com/lablabs/cost-collector/internal/collector/costs"
 )
 
-// CostReader reads allocation data for the external API.
+// CostReader reads allocation data for the analytics API.
 type CostReader interface {
 	Allocation(ctx context.Context, q costs.AllocationQuery) (costs.AllocationResult, error)
 	Values(ctx context.Context, q costs.ValuesQuery) ([]string, error)
@@ -79,7 +79,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 //	@Param			metric				query		string		false	"Value of the wide format"					Enums(cost_per_hour, cost)	default(cost_per_hour)
 //	@Success		200					{object}	allocationResponse
 //	@Failure		400,401,403,500,503	{object}	ErrorResponse
-//	@Router			/external/allocation [get]
+//	@Router			/analytics/allocation [get]
 func (h costHandlers) allocation(w http.ResponseWriter, r *http.Request) {
 	tenantIDs, ok := tenants(w, r)
 	if !ok {
@@ -143,7 +143,7 @@ func (h costHandlers) allocation(w http.ResponseWriter, r *http.Request) {
 //	@Param			filter				query		string		false	"Filter clauses joined with +; keys: cluster, namespace, workload, label[key]; for a namespace_label field only cluster and namespace; see the description for the syntax"
 //	@Success		200					{object}	ValuesResponse
 //	@Failure		400,401,403,500,503	{object}	ErrorResponse
-//	@Router			/external/allocation/values [get]
+//	@Router			/analytics/allocation/values [get]
 func (h costHandlers) values(w http.ResponseWriter, r *http.Request) {
 	tenantIDs, ok := tenants(w, r)
 	if !ok {

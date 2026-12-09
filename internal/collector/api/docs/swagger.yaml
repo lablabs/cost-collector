@@ -78,12 +78,12 @@ definitions:
     type: object
 info:
   contact: {}
-  description: 'HTTP APIs of the cost collector: /external for services, /public for
-    the UI.'
+  description: 'HTTP APIs of the cost collector: /analytics for dashboards and BI
+    tools, /data for applications.'
   title: Cost Collector API
   version: "1"
 paths:
-  /external/allocation:
+  /analytics/allocation:
     get:
       description: 'Splits the node cost over the pods by their run time and sums
         it by the aggregate keys. Pod keys: namespace, workload, label:<key>, namespace_label:<key>.
@@ -195,7 +195,7 @@ paths:
       security:
       - BearerAuth: []
       summary: Cost allocation of pods to groups
-  /external/allocation/label-keys:
+  /analytics/allocation/label-keys:
     get:
       description: 'Lists the pod label keys in the range, sorted by cost_share: the
         share of the pod run time of the pods that have the key. Keys with a value
@@ -266,7 +266,7 @@ paths:
       security:
       - BearerAuth: []
       summary: Pod label keys by run time share
-  /external/allocation/values:
+  /analytics/allocation/values:
     get:
       description: 'Lists the distinct non-empty values of one group field in the
         range. Filter syntax (OpenCost filter v2 subset): key:"v1","v2" matches one
@@ -336,7 +336,7 @@ paths:
       security:
       - BearerAuth: []
       summary: Values of a group field
-  /external/whoami:
+  /analytics/whoami:
     get:
       produces:
       - application/json
@@ -356,7 +356,7 @@ paths:
       security:
       - BearerAuth: []
       summary: Show the identity of the caller
-  /public/whoami:
+  /data/whoami:
     get:
       produces:
       - application/json

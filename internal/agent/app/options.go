@@ -97,7 +97,7 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.BoolVar(&o.CollectorTLS, "collector-tls", o.CollectorTLS, "Use TLS for the gRPC collector connection (--transport=grpc only). Not allowed with a unix:// endpoint. For NATS, use a wss:// --nats-url.")
 	fs.StringVar(&o.CollectorCAFile, "collector-ca-file", o.CollectorCAFile, "Path of a CA bundle that verifies the collector certificate. Requires --collector-tls, or a wss:// --nats-url.")
 	fs.StringVar(&o.CollectorTokenFile, "collector-token-file", o.CollectorTokenFile, "Path of the file that holds the JWT for the collector. Required for --transport=nats.")
-	fs.StringVar(&o.TokenTenantClaim, "token-tenant-claim", o.TokenTenantClaim, "Name of the token claim that holds the tenant ID. It must match --auth-tenant-claim of the collector.")
+	fs.StringVar(&o.TokenTenantClaim, "token-tenant-claim", o.TokenTenantClaim, "Name of the token claim that holds the tenant ID. It must match --auth-ingest-tenant-claim of the collector.")
 	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster. The cluster ID comes from the kube-system namespace UID.")
 	fs.DurationVar(&o.ReportWindow, "report-window", o.ReportWindow, "Length of one report window. At least 1s, and it must divide one hour exactly, for example 5m, 15m or 60m. The agent sends a report at each window end.")
 	fs.IntVar(&o.ReportBackfillWindows, "report-backfill-windows", o.ReportBackfillWindows, "Number of complete windows before the start that the agent reports from the live objects, 0 to 8.")

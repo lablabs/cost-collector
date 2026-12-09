@@ -21,9 +21,9 @@ func TestVerifierRejectionLogNamesConsumer(t *testing.T) {
 		want    string
 		notWant string
 	}{
-		{"external api", func() AuthOptions { return NewOptions().ExternalAPI.Auth }, "auth-external-api", ""},
-		{"public api", func() AuthOptions { return NewOptions().PublicAPI.Auth }, "auth-public-api", ""},
-		{"agent", func() AuthOptions { return NewOptions().Auth }, "token rejected", "-api"},
+		{"analytics api", func() AuthOptions { return NewOptions().AnalyticsAPI.Auth }, "auth-analytics-api", ""},
+		{"data api", func() AuthOptions { return NewOptions().DataAPI.Auth }, "auth-data-api", ""},
+		{"ingest", func() AuthOptions { return NewOptions().IngestAuth }, "token rejected", "-api"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,9 +54,9 @@ func TestFirstLoadFailureMessage(t *testing.T) {
 		opts func() AuthOptions
 		want string
 	}{
-		{"external api", func() AuthOptions { return NewOptions().ExternalAPI.Auth }, "the API answers 503 until a load works"},
-		{"public api", func() AuthOptions { return NewOptions().PublicAPI.Auth }, "the API answers 503 until a load works"},
-		{"agent", func() AuthOptions { return NewOptions().Auth }, "/readyz stays unready until a load works"},
+		{"analytics api", func() AuthOptions { return NewOptions().AnalyticsAPI.Auth }, "the API answers 503 until a load works"},
+		{"data api", func() AuthOptions { return NewOptions().DataAPI.Auth }, "the API answers 503 until a load works"},
+		{"ingest", func() AuthOptions { return NewOptions().IngestAuth }, "/readyz stays unready until a load works"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

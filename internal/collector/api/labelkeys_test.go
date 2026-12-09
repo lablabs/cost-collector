@@ -11,7 +11,7 @@ import (
 	"github.com/lablabs/cost-collector/internal/collector/costs"
 )
 
-const labelKeysPath = "/api/v1/external/allocation/label-keys"
+const labelKeysPath = "/api/v1/analytics/allocation/label-keys"
 
 func TestHandlerLabelKeys(t *testing.T) {
 	fc := &fakeCosts{keys: []costs.LabelKey{{Key: "team", CostShare: 0.5}}}

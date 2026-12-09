@@ -50,13 +50,13 @@ func NewRootCommand() *cobra.Command {
 		Use:   "serve",
 		Short: "Start the HTTP health server, the embedded NATS server with the price jobs and the optional gRPC listeners",
 		Long: "Start the HTTP server with /healthz and /readyz.\n" +
-			"Start one gRPC listener for each --grpc-listen flag. No flag means no gRPC listeners.\n" +
+			"Start one gRPC listener for each --ingest-grpc-listen flag. No flag means no gRPC listeners.\n" +
 			"Always start the embedded NATS server and the job runner. Job errors do not stop the process.\n" +
-			"Without --nats-enabled, the server has no client port and no auth callout.\n" +
-			"With --nats-enabled, open the client and WebSocket listeners, the auth callout and the ingest stream.\n" +
+			"Without --ingest-nats-enabled, the server has no client port and no auth callout.\n" +
+			"With --ingest-nats-enabled, open the client and WebSocket listeners, the auth callout and the ingest stream.\n" +
 			"Then /readyz returns 503 until the ingest stream exists. /readyz never waits for the job runner.\n" +
-			"With --external-api-enabled, serve the external API (Grafana, services) under /api/v1/external/.\n" +
-			"With --public-api-enabled, serve the public API (UI) under /api/v1/public/.\n" +
+			"With --analytics-api-enabled, serve the analytics API (Grafana, services) under /api/v1/analytics/.\n" +
+			"With --data-api-enabled, serve the data API (UI) under /api/v1/data/.\n" +
 			"Each API has its own token verifier. With one of them, serve the documents under /api/docs/.\n" +
 			"/readyz never waits for the API key sources.\n\n" +
 			cliutil.EnvUsage(EnvPrefix, "listen-address"),
@@ -103,7 +103,7 @@ func newVerifier(ctx context.Context, log logr.Logger, o *Options) (v identity.V
 	if !o.verifierNeeded() {
 		return nil, nil, nil
 	}
-	return newVerifierFrom(ctx, log, o.Auth)
+	return newVerifierFrom(ctx, log, o.IngestAuth)
 }
 
 // newVerifierFrom builds the key source and the token verifier for a, and starts the key source with ctx.
@@ -173,9 +173,9 @@ type natsRuntime struct {
 	watchDone    chan error
 }
 
-// startNATS starts the embedded server. When n.Enabled is set, it also starts the callout service and the ingest consumer.
+// startNATS starts the embedded server. When n.IngestEnabled is set, it also starts the callout service and the ingest consumer.
 // An error of the callout service or the ingest consumer calls stop.
-// A fatal server error calls stop only when n.Enabled is set; else it stops only the job runner.
+// A fatal server error calls stop only when n.IngestEnabled is set; else it stops only the job runner.
 // The ingest consumer writes each report to w before the ack.
 func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.Verifier, w store.Writer, stop func()) (*natsRuntime, error) {
 	var seed []byte
@@ -186,7 +186,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 		}
 	}
 	var issuer nkeys.KeyPair
-	if n.Enabled {
+	if n.IngestEnabled {
 		var err error
 		if issuer, err = natsserver.ParseIssuerSeed(seed); err != nil {
 			return nil, err
@@ -197,7 +197,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 		name = defaultNATSServerName
 	}
 	srv, err := natsserver.Start(natsserver.Config{
-		Public:          n.Enabled,
+		Public:          n.IngestEnabled,
 		ServerName:      name,
 		ClientListen:    n.ClientListen,
 		WebsocketListen: n.WebsocketListen,
@@ -215,7 +215,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 	r := &natsRuntime{srv: srv, log: log, jobsDone: make(chan error, 1),
 		consumerDone: make(chan error, 1), calloutDone: make(chan error, 1), watchDone: make(chan error, 1)}
 	var co *nats.Conn
-	if n.Enabled {
+	if n.IngestEnabled {
 		if co, err = srv.ConnectCallout(); err != nil {
 			srv.Shutdown()
 			return nil, fmt.Errorf("connect NATS callout user: %w", err)
@@ -246,7 +246,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 	go func() {
 		select {
 		case msg := <-fatal:
-			if !n.Enabled {
+			if !n.IngestEnabled {
 				// Job errors never stop the process: gRPC and HTTP keep running.
 				log.Error(nil, "NATS server failed; price jobs stop", "reason", msg)
 				r.stopJobs()
@@ -260,7 +260,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 			r.watchDone <- nil
 		}
 	}()
-	if !n.Enabled {
+	if !n.IngestEnabled {
 		r.calloutDone <- nil
 		r.consumerDone <- nil
 		return r, nil
@@ -375,10 +375,10 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	}
 
 	apiCfg := api.HandlerConfig{Log: log.WithName("api")}
-	if apiCfg.External, err = newAPIMount(ctx, log, o.ExternalAPI); err != nil {
+	if apiCfg.Analytics, err = newAPIMount(ctx, log, o.AnalyticsAPI); err != nil {
 		return err
 	}
-	if apiCfg.Public, err = newAPIMount(ctx, log, o.PublicAPI); err != nil {
+	if apiCfg.Data, err = newAPIMount(ctx, log, o.DataAPI); err != nil {
 		return err
 	}
 
@@ -401,8 +401,8 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		// The node cost job and the cost API share one store. The shutdown closes it after the job runner stopped.
 		cs = costs.New(cfg, log.WithName("costs"))
 		apiCfg.Costs = costReader(cs)
-		if apiCfg.External != nil {
-			log.Info("cost endpoints enabled", "basePath", api.ExternalBasePath)
+		if apiCfg.Analytics != nil {
+			log.Info("cost endpoints enabled", "basePath", api.AnalyticsBasePath)
 		}
 	}
 
@@ -428,7 +428,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	nr.startJobs(ctx, schedules, jobs.RunnerConfig{Replicas: o.NATS.StreamReplicas, JobTimeout: o.Pricing.JobTimeout})
 	// /readyz waits for the ingest consumer only when NATS is public. It never waits for the job runner.
 	ready := func() bool { return true }
-	if o.NATS.Enabled {
+	if o.NATS.IngestEnabled {
 		ready = nr.ready.Load
 	}
 	if authReady != nil {
@@ -440,13 +440,13 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", readyHandler(ready))
 	// The API key sources are not part of /readyz: an outage of their key servers must not stop the agent traffic.
-	if apiCfg.External != nil || apiCfg.Public != nil {
+	if apiCfg.Analytics != nil || apiCfg.Data != nil {
 		mux.Handle("/api/", api.NewHandler(apiCfg))
-		if apiCfg.External != nil {
-			log.Info("external API enabled", "basePath", api.ExternalBasePath)
+		if apiCfg.Analytics != nil {
+			log.Info("analytics API enabled", "basePath", api.AnalyticsBasePath)
 		}
-		if apiCfg.Public != nil {
-			log.Info("public API enabled", "basePath", api.PublicBasePath)
+		if apiCfg.Data != nil {
+			log.Info("data API enabled", "basePath", api.DataBasePath)
 		}
 	}
 
@@ -465,7 +465,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		httpErr <- err
 	}()
 
-	specs := o.GRPCListenSpecs()
+	specs := o.IngestGRPCListenSpecs()
 	grpcErr := make(chan error, 1)
 	if len(specs) > 0 {
 		go func() {

@@ -15,7 +15,7 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
-        "/external/allocation": {
+        "/analytics/allocation": {
             "get": {
                 "security": [
                     {
@@ -151,7 +151,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/external/allocation/label-keys": {
+        "/analytics/allocation/label-keys": {
             "get": {
                 "security": [
                     {
@@ -245,7 +245,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/external/allocation/values": {
+        "/analytics/allocation/values": {
             "get": {
                 "security": [
                     {
@@ -336,7 +336,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/external/whoami": {
+        "/analytics/whoami": {
             "get": {
                 "security": [
                     {
@@ -369,7 +369,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/public/whoami": {
+        "/data/whoami": {
             "get": {
                 "security": [
                     {
@@ -540,7 +540,7 @@ var SwaggerInfo = &swag.Spec{
 	BasePath:         "/api/v1",
 	Schemes:          []string{},
 	Title:            "Cost Collector API",
-	Description:      "HTTP APIs of the cost collector: /external for services, /public for the UI.",
+	Description:      "HTTP APIs of the cost collector: /analytics for dashboards and BI tools, /data for applications.",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",

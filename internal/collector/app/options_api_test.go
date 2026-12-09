@@ -20,8 +20,8 @@ type apiGroup struct {
 }
 
 var apiGroups = []apiGroup{
-	{"external", "auth-external-api", "external-api-enabled", func(o *Options) *APIOptions { return &o.ExternalAPI }},
-	{"public", "auth-public-api", "public-api-enabled", func(o *Options) *APIOptions { return &o.PublicAPI }},
+	{"analytics", "auth-analytics-api", "analytics-api-enabled", func(o *Options) *APIOptions { return &o.AnalyticsAPI }},
+	{"data", "auth-data-api", "data-api-enabled", func(o *Options) *APIOptions { return &o.DataAPI }},
 }
 
 func TestAPIOptionsValidate(t *testing.T) {
@@ -56,7 +56,7 @@ func TestAPIOptionsValidate(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(g.name+"/"+tt.name, func(t *testing.T) {
 				o := NewOptions()
-				o.GRPCListen = []string{"unix:///run/g.sock"}
+				o.IngestGRPCListen = []string{"unix:///run/g.sock"}
 				tt.mutate(g.opts(o))
 				checkValidate(t, o, tt.wantErr)
 			})
@@ -83,13 +83,13 @@ func TestTokenSeparation(t *testing.T) {
 	const sameTokens = "accept the same tokens"
 	// natsOn turns on the agent verifier with the JWK set file /k.
 	natsOn := func(o *Options) {
-		o.NATS = NATSOptions{Enabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
-		o.Auth.JWKSFile = "/k"
+		o.NATS = NATSOptions{IngestEnabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
+		o.IngestAuth.JWKSFile = "/k"
 	}
 	// shared turns on both APIs with the JWK set file /k and the same role.
 	shared := func(o *Options) {
-		o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile, o.ExternalAPI.Auth.RequiredRole = true, "/k", "r"
-		o.PublicAPI.Enabled, o.PublicAPI.Auth.JWKSFile, o.PublicAPI.Auth.RequiredRole = true, "/k", "r"
+		o.AnalyticsAPI.Enabled, o.AnalyticsAPI.Auth.JWKSFile, o.AnalyticsAPI.Auth.RequiredRole = true, "/k", "r"
+		o.DataAPI.Enabled, o.DataAPI.Auth.JWKSFile, o.DataAPI.Auth.RequiredRole = true, "/k", "r"
 	}
 	tests := []struct {
 		name    string
@@ -98,42 +98,42 @@ func TestTokenSeparation(t *testing.T) {
 	}{
 		{"defaults with one shared key set", func(o *Options) {
 			natsOn(o)
-			o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile = true, "/k"
-			o.PublicAPI.Enabled, o.PublicAPI.Auth.JWKSFile = true, "/k"
+			o.AnalyticsAPI.Enabled, o.AnalyticsAPI.Auth.JWKSFile = true, "/k"
+			o.DataAPI.Enabled, o.DataAPI.Auth.JWKSFile = true, "/k"
 		}, ""},
-		{"external and public: all equal", shared, "--auth-external-api-* and --auth-public-api-* " + sameTokens},
-		{"external and public: other audience", func(o *Options) { shared(o); o.PublicAPI.Auth.Audience = "ui" }, ""},
-		{"external and public: other issuer", func(o *Options) { shared(o); o.PublicAPI.Auth.Issuer = "https://i" }, ""},
-		{"external and public: other key set", func(o *Options) { shared(o); o.PublicAPI.Auth.JWKSFile = "/p" }, ""},
-		{"external and public: file and url", func(o *Options) {
+		{"analytics and data: all equal", shared, "--auth-analytics-api-* and --auth-data-api-* " + sameTokens},
+		{"analytics and data: other audience", func(o *Options) { shared(o); o.DataAPI.Auth.Audience = "ui" }, ""},
+		{"analytics and data: other issuer", func(o *Options) { shared(o); o.DataAPI.Auth.Issuer = "https://i" }, ""},
+		{"analytics and data: other key set", func(o *Options) { shared(o); o.DataAPI.Auth.JWKSFile = "/p" }, ""},
+		{"analytics and data: file and url", func(o *Options) {
 			shared(o)
-			o.PublicAPI.Auth.JWKSFile, o.PublicAPI.Auth.JWKSURL = "", "https://p/j"
+			o.DataAPI.Auth.JWKSFile, o.DataAPI.Auth.JWKSURL = "", "https://p/j"
 		}, ""},
-		{"external and public: other role", func(o *Options) { shared(o); o.PublicAPI.Auth.RequiredRole = "u" }, ""},
-		{"public disabled", func(o *Options) {
+		{"analytics and data: other role", func(o *Options) { shared(o); o.DataAPI.Auth.RequiredRole = "u" }, ""},
+		{"data disabled", func(o *Options) {
 			shared(o)
-			o.PublicAPI.Enabled, o.PublicAPI.Auth.JWKSFile = false, ""
+			o.DataAPI.Enabled, o.DataAPI.Auth.JWKSFile = false, ""
 		}, ""},
-		{"agent and external: all equal", func(o *Options) {
+		{"ingest and analytics: all equal", func(o *Options) {
 			natsOn(o)
-			o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile, o.ExternalAPI.Auth.RequiredRole = true, "/k", "cost-agent"
-		}, "--auth-* and --auth-external-api-* " + sameTokens},
-		{"agent and public: all equal", func(o *Options) {
+			o.AnalyticsAPI.Enabled, o.AnalyticsAPI.Auth.JWKSFile, o.AnalyticsAPI.Auth.RequiredRole = true, "/k", "cost-agent"
+		}, "--auth-ingest-* and --auth-analytics-api-* " + sameTokens},
+		{"agent and data: all equal", func(o *Options) {
 			natsOn(o)
-			o.PublicAPI.Enabled, o.PublicAPI.Auth.JWKSFile, o.PublicAPI.Auth.RequiredRole = true, "/k", "cost-agent"
-		}, "--auth-* and --auth-public-api-* " + sameTokens},
-		{"agent and external: same role, other key set", func(o *Options) {
+			o.DataAPI.Enabled, o.DataAPI.Auth.JWKSFile, o.DataAPI.Auth.RequiredRole = true, "/k", "cost-agent"
+		}, "--auth-ingest-* and --auth-data-api-* " + sameTokens},
+		{"ingest and analytics: same role, other key set", func(o *Options) {
 			natsOn(o)
-			o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile, o.ExternalAPI.Auth.RequiredRole = true, "/e", "cost-agent"
+			o.AnalyticsAPI.Enabled, o.AnalyticsAPI.Auth.JWKSFile, o.AnalyticsAPI.Auth.RequiredRole = true, "/e", "cost-agent"
 		}, ""},
-		{"agent off: same settings as external", func(o *Options) {
-			o.ExternalAPI.Enabled, o.ExternalAPI.Auth.JWKSFile, o.ExternalAPI.Auth.RequiredRole = true, "/k", "cost-agent"
+		{"ingest off: same settings as analytics", func(o *Options) {
+			o.AnalyticsAPI.Enabled, o.AnalyticsAPI.Auth.JWKSFile, o.AnalyticsAPI.Auth.RequiredRole = true, "/k", "cost-agent"
 		}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			o := NewOptions()
-			o.GRPCListen = []string{"unix:///run/g.sock"}
+			o.IngestGRPCListen = []string{"unix:///run/g.sock"}
 			tt.mutate(o)
 			checkValidate(t, o, tt.wantErr)
 		})
@@ -142,10 +142,10 @@ func TestTokenSeparation(t *testing.T) {
 
 func TestAPIOptionsDefaultsAndConfig(t *testing.T) {
 	o := NewOptions()
-	if o.ExternalAPI.Enabled || o.PublicAPI.Enabled {
+	if o.AnalyticsAPI.Enabled || o.DataAPI.Enabled {
 		t.Fatal("the APIs must be off by default")
 	}
-	for role, a := range map[string]AuthOptions{"cost-agent": o.Auth, "cost-reader": o.ExternalAPI.Auth, "cost-user": o.PublicAPI.Auth} {
+	for role, a := range map[string]AuthOptions{"cost-agent": o.IngestAuth, "cost-reader": o.AnalyticsAPI.Auth, "cost-user": o.DataAPI.Auth} {
 		c := a.config()
 		if c.RequiredRole != role {
 			t.Errorf("%s: role = %q, want %q", a.prefix, c.RequiredRole, role)
@@ -177,7 +177,7 @@ func TestAPIAuthFlagsAndEnv(t *testing.T) {
 		}
 	}
 	// The env variable sets the flag: the invalid algorithm shows in the validation error.
-	t.Setenv("COST_COLLECTOR_AUTH_PUBLIC_API_ALGORITHMS", "HS256")
+	t.Setenv("COST_COLLECTOR_AUTH_DATA_API_ALGORITHMS", "HS256")
 	_, err = execute(context.Background(), t, "serve")
 	if err == nil || !strings.Contains(err.Error(), "HS256") {
 		t.Fatalf("error = %v, want the algorithm error from env", err)
@@ -185,15 +185,15 @@ func TestAPIAuthFlagsAndEnv(t *testing.T) {
 }
 
 func TestAPIAuthTenantClaimEnv(t *testing.T) {
-	t.Setenv("COST_COLLECTOR_AUTH_EXTERNAL_API_TENANT_CLAIM", "tenants")
-	t.Setenv("COST_COLLECTOR_AUTH_PUBLIC_API_TENANT_CLAIM", "orgs")
+	t.Setenv("COST_COLLECTOR_AUTH_ANALYTICS_API_TENANT_CLAIM", "tenants")
+	t.Setenv("COST_COLLECTOR_AUTH_DATA_API_TENANT_CLAIM", "orgs")
 	o := NewOptions()
 	fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
 	o.AddServeFlags(fs)
 	if err := cliutil.BindEnv(fs, EnvPrefix); err != nil {
 		t.Fatal(err)
 	}
-	if o.ExternalAPI.Auth.TenantClaim != "tenants" || o.PublicAPI.Auth.TenantClaim != "orgs" || o.Auth.TenantClaim != "tenant_id" {
-		t.Fatalf("claims: external %q, public %q, agent %q", o.ExternalAPI.Auth.TenantClaim, o.PublicAPI.Auth.TenantClaim, o.Auth.TenantClaim)
+	if o.AnalyticsAPI.Auth.TenantClaim != "tenants" || o.DataAPI.Auth.TenantClaim != "orgs" || o.IngestAuth.TenantClaim != "tenant_id" {
+		t.Fatalf("claims: analytics %q, data %q, ingest %q", o.AnalyticsAPI.Auth.TenantClaim, o.DataAPI.Auth.TenantClaim, o.IngestAuth.TenantClaim)
 	}
 }

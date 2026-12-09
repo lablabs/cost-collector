@@ -60,14 +60,14 @@ func costHandler(c CostReader, log logr.Logger) http.Handler {
 		"two":  {Subject: "b", TenantIDs: []string{"t1", "t2"}},
 		"none": {Subject: "c"},
 	}}
-	return NewHandler(HandlerConfig{External: &Mount{Verifier: f}, Public: &Mount{Verifier: f}, Costs: c, Log: log})
+	return NewHandler(HandlerConfig{Analytics: &Mount{Verifier: f}, Data: &Mount{Verifier: f}, Costs: c, Log: log})
 }
 
 const rangeQuery = "?from=1700000000000&to=1700003600000"
 
 func TestHandlerAllocationOK(t *testing.T) {
 	fc := &fakeCosts{}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation"+rangeQuery, "one")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery, "one")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -87,7 +87,7 @@ func TestHandlerAllocationOK(t *testing.T) {
 
 func TestHandlerTwoTenants(t *testing.T) {
 	fc := &fakeCosts{}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation"+rangeQuery, "two")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery, "two")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -97,7 +97,7 @@ func TestHandlerTwoTenants(t *testing.T) {
 }
 
 func TestHandlerNoToken(t *testing.T) {
-	for _, p := range []string{"/api/v1/external/allocation", "/api/v1/external/allocation/values"} {
+	for _, p := range []string{"/api/v1/analytics/allocation", "/api/v1/analytics/allocation/values"} {
 		if rec := get(costHandler(&fakeCosts{}, logr.Discard()), p+rangeQuery, ""); rec.Code != 401 {
 			t.Fatalf("%s: status %d", p, rec.Code)
 		}
@@ -105,7 +105,7 @@ func TestHandlerNoToken(t *testing.T) {
 }
 
 func TestHandlerNoTenantInToken(t *testing.T) {
-	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/external/allocation"+rangeQuery, "none")
+	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery, "none")
 	if rec.Code != 403 || strings.TrimSpace(rec.Body.String()) != `{"error":"no tenant in token"}` {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -113,7 +113,7 @@ func TestHandlerNoTenantInToken(t *testing.T) {
 
 func TestHandlerBadParam(t *testing.T) {
 	fc := &fakeCosts{}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation"+rangeQuery+"&step=bad", "one")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery+"&step=bad", "one")
 	if rec.Code != 400 {
 		t.Fatalf("status %d", rec.Code)
 	}
@@ -128,7 +128,7 @@ func TestHandlerBadParam(t *testing.T) {
 
 func TestHandlerWideWithoutStep(t *testing.T) {
 	fc := &fakeCosts{}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation"+rangeQuery+"&format=wide", "one")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery+"&format=wide", "one")
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "format=wide needs step") {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -138,7 +138,7 @@ func TestHandlerWideWithoutStep(t *testing.T) {
 }
 
 func TestHandlerNoStore(t *testing.T) {
-	for _, p := range []string{"/api/v1/external/allocation" + rangeQuery, "/api/v1/external/allocation/values" + rangeQuery + "&field=namespace", "/api/v1/external/allocation/label-keys" + rangeQuery} {
+	for _, p := range []string{"/api/v1/analytics/allocation" + rangeQuery, "/api/v1/analytics/allocation/values" + rangeQuery + "&field=namespace", "/api/v1/analytics/allocation/label-keys" + rangeQuery} {
 		rec := get(costHandler(nil, logr.Discard()), p, "one")
 		if rec.Code != 503 || strings.TrimSpace(rec.Body.String()) != `{"error":"storage not configured"}` {
 			t.Fatalf("%s: status %d: %s", p, rec.Code, rec.Body)
@@ -150,7 +150,7 @@ func TestHandlerStoreError(t *testing.T) {
 	var logged []string
 	log := funcr.New(func(prefix, args string) { logged = append(logged, prefix+args) }, funcr.Options{})
 	fc := &fakeCosts{err: errors.New("clickhouse exploded")}
-	for _, p := range []string{"/api/v1/external/allocation" + rangeQuery, "/api/v1/external/allocation/values" + rangeQuery + "&field=namespace"} {
+	for _, p := range []string{"/api/v1/analytics/allocation" + rangeQuery, "/api/v1/analytics/allocation/values" + rangeQuery + "&field=namespace"} {
 		logged = nil
 		rec := get(costHandler(fc, log), p, "one")
 		if rec.Code != 500 || strings.TrimSpace(rec.Body.String()) != `{"error":"internal error"}` {
@@ -166,7 +166,7 @@ func TestHandlerStoreError(t *testing.T) {
 }
 
 func TestAllocationNoData(t *testing.T) {
-	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/external/allocation"+rangeQuery+"&step=15m", "one")
+	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery+"&step=15m", "one")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -183,7 +183,7 @@ func TestAllocationNoData(t *testing.T) {
 }
 
 func TestAllocationNoDataIsEmptyList(t *testing.T) {
-	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/external/allocation"+rangeQuery, "one")
+	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery, "one")
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestHandlerStepRaisedToWindow(t *testing.T) {
 	row := costs.AllocationRow{Bucket: time.Unix(1700006400, 0).UTC(), Kind: costs.KindAllocation, Tenant: "one", Cluster: "c1", Groups: []*string{nil}, Cost: 1, PodHours: 1}
 	fc := &fakeCosts{allocRes: []costs.AllocationResult{{MaxWindow: time.Hour}, {MaxWindow: time.Hour, Rows: []costs.AllocationRow{row}}}}
 	rec := get(costHandler(fc, logr.Discard()),
-		"/api/v1/external/allocation?from=1700000100000&to=1700010000000&step=15m", "one")
+		"/api/v1/analytics/allocation?from=1700000100000&to=1700010000000&step=15m", "one")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -219,7 +219,7 @@ func TestHandlerStepRaisedToWindow(t *testing.T) {
 
 func TestHandlerTooManyBuckets(t *testing.T) {
 	fc := &fakeCosts{}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation?from=0&to=1700000000000&step=15m", "one")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation?from=0&to=1700000000000&step=15m", "one")
 	if rec.Code != 400 || len(fc.allocCalls) != 0 {
 		t.Fatalf("status %d calls %d: %s", rec.Code, len(fc.allocCalls), rec.Body)
 	}
@@ -227,7 +227,7 @@ func TestHandlerTooManyBuckets(t *testing.T) {
 
 func TestHandlerValues(t *testing.T) {
 	fc := &fakeCosts{values: []string{"a", "b"}}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation/values"+rangeQuery+"&field=namespace", "two")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation/values"+rangeQuery+"&field=namespace", "two")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -241,24 +241,24 @@ func TestHandlerValues(t *testing.T) {
 
 func TestHandlerValuesEmptyAndBad(t *testing.T) {
 	h := costHandler(&fakeCosts{}, logr.Discard())
-	rec := get(h, "/api/v1/external/allocation/values"+rangeQuery+"&field=namespace", "one")
+	rec := get(h, "/api/v1/analytics/allocation/values"+rangeQuery+"&field=namespace", "one")
 	if got := strings.TrimSpace(rec.Body.String()); got != `{"data":[]}` {
 		t.Fatalf("body %s", got)
 	}
-	if rec := get(h, "/api/v1/external/allocation/values"+rangeQuery, "one"); rec.Code != 400 {
+	if rec := get(h, "/api/v1/analytics/allocation/values"+rangeQuery, "one"); rec.Code != 400 {
 		t.Fatalf("status %d", rec.Code)
 	}
 }
 
-func TestExternalUnknownPath(t *testing.T) {
-	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/external/nope", "one")
+func TestAnalyticsUnknownPath(t *testing.T) {
+	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/analytics/nope", "one")
 	if rec.Code != 404 || strings.TrimSpace(rec.Body.String()) != `{"error":"not found"}` {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 }
 
 func TestPublicHasNoCostRoutes(t *testing.T) {
-	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/public/allocation"+rangeQuery, "one")
+	rec := get(costHandler(&fakeCosts{}, logr.Discard()), "/api/v1/data/allocation"+rangeQuery, "one")
 	if rec.Code != 404 {
 		t.Fatalf("status %d", rec.Code)
 	}
@@ -266,7 +266,7 @@ func TestPublicHasNoCostRoutes(t *testing.T) {
 
 func TestHandlerBadFilter(t *testing.T) {
 	h := costHandler(&fakeCosts{}, logr.Discard())
-	rec := get(h, "/api/v1/external/allocation"+rangeQuery+"&filter=namespace:a", "one")
+	rec := get(h, "/api/v1/analytics/allocation"+rangeQuery+"&filter=namespace:a", "one")
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"error":"filter: expected a quoted value at position 10"`) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}

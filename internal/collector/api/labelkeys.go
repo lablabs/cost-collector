@@ -31,7 +31,7 @@ type LabelKeysResponse struct {
 //	@Param			filter				query		string		false	"Filter clauses joined with +; keys: cluster, namespace, workload, label[key]; see the description for the syntax"
 //	@Success		200					{object}	LabelKeysResponse
 //	@Failure		400,401,403,500,503	{object}	ErrorResponse
-//	@Router			/external/allocation/label-keys [get]
+//	@Router			/analytics/allocation/label-keys [get]
 func (h costHandlers) labelKeys(w http.ResponseWriter, r *http.Request) {
 	tenantIDs, ok := tenants(w, r)
 	if !ok {

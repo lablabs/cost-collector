@@ -185,17 +185,17 @@ func TestValidateGRPCListen(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			o := NewOptions()
-			o.GRPCListen = tt.specs
+			o.IngestGRPCListen = tt.specs
 			if len(tt.specs) > 0 {
-				o.Auth.JWKSFile = "/etc/jwks.json"
+				o.IngestAuth.JWKSFile = "/etc/jwks.json"
 			}
 			err := o.Validate()
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("Validate() error = %v", err)
 				}
-				if len(o.GRPCListenSpecs()) != len(tt.specs) {
-					t.Fatalf("GRPCListenSpecs() = %v", o.GRPCListenSpecs())
+				if len(o.IngestGRPCListenSpecs()) != len(tt.specs) {
+					t.Fatalf("IngestGRPCListenSpecs() = %v", o.IngestGRPCListenSpecs())
 				}
 				return
 			}
@@ -206,12 +206,12 @@ func TestValidateGRPCListen(t *testing.T) {
 	}
 }
 
-func TestGRPCListenFlagAndEnv(t *testing.T) {
+func TestIngestGRPCListenFlagAndEnv(t *testing.T) {
 	out, err := execute(context.Background(), t, "serve", "--help")
-	if err != nil || !strings.Contains(out, "--grpc-listen") {
+	if err != nil || !strings.Contains(out, "--ingest-grpc-listen") {
 		t.Fatalf("help = %q, err = %v", out, err)
 	}
-	t.Setenv("COST_COLLECTOR_GRPC_LISTEN", "http://:1")
+	t.Setenv("COST_COLLECTOR_INGEST_GRPC_LISTEN", "http://:1")
 	_, err = execute(context.Background(), t, "serve")
 	if err == nil || !strings.Contains(err.Error(), "http://:1") {
 		t.Fatalf("error = %v, want invalid spec from env", err)
@@ -243,7 +243,7 @@ func TestHelpDescribesListeners(t *testing.T) {
 func TestValidateNATS(t *testing.T) {
 	valid := func(o *Options) {
 		o.NATS = NATSOptions{
-			Enabled:        true,
+			IngestEnabled:  true,
 			ServerName:     "cost-0",
 			ClientListen:   ":4222",
 			ClusterName:    "cost",
@@ -275,19 +275,19 @@ func TestValidateNATS(t *testing.T) {
 			o.NATS = NATSOptions{ClientListen: ":4222", ClusterName: "cost", StoreDir: "/data/nats", StreamReplicas: 1}
 		}, ""},
 		{"private cluster without seed", func(o *Options) {
-			o.NATS.Enabled = false
+			o.NATS.IngestEnabled = false
 			o.NATS.IssuerSeedFile = ""
 		}, "--nats-callout-issuer-seed-file is required"},
 		{"private cluster without server name", func(o *Options) {
-			o.NATS.Enabled = false
+			o.NATS.IngestEnabled = false
 			o.NATS.ServerName = ""
 		}, "--nats-server-name"},
 		{"private checks replicas", func(o *Options) {
-			o.NATS.Enabled = false
+			o.NATS.IngestEnabled = false
 			o.NATS.StreamReplicas = 2
 		}, "1, 3 or 5"},
 		{"private checks routes", func(o *Options) {
-			o.NATS.Enabled = false
+			o.NATS.IngestEnabled = false
 			o.NATS.Routes[0] = "bad"
 		}, "--nats-routes"},
 	}
@@ -296,8 +296,8 @@ func TestValidateNATS(t *testing.T) {
 			o := NewOptions()
 			valid(o)
 			tt.mutate(o)
-			if o.NATS.Enabled {
-				o.Auth.JWKSFile = "/etc/jwks.json"
+			if o.NATS.IngestEnabled {
+				o.IngestAuth.JWKSFile = "/etc/jwks.json"
 			}
 			err := o.Validate()
 			if tt.wantErr == "" {
@@ -316,7 +316,7 @@ func TestValidateNATS(t *testing.T) {
 func TestValidateNATSRoutesHidesSecrets(t *testing.T) {
 	for _, r := range []string{"nats://u:secret@a", "http://u:secret@a:6222", "nats://u:secret@a:bad port"} {
 		o := NewOptions()
-		o.NATS = NATSOptions{Enabled: true, ServerName: "cost-0", ClientListen: ":4222", ClusterListen: ":6222",
+		o.NATS = NATSOptions{IngestEnabled: true, ServerName: "cost-0", ClientListen: ":4222", ClusterListen: ":6222",
 			Routes: []string{r}, StoreDir: "/data/nats", StreamReplicas: 1, IssuerSeedFile: "/seed"}
 		err := o.Validate()
 		if err == nil || !strings.Contains(err.Error(), "--nats-routes") {
@@ -330,7 +330,7 @@ func TestValidateNATSRoutesHidesSecrets(t *testing.T) {
 
 func TestNATSDefaults(t *testing.T) {
 	n := NewOptions().NATS
-	if n.Enabled || n.ClientListen != ":4222" || n.ClusterName != "cost" || n.StoreDir != "/data/nats" || n.StreamReplicas != 1 {
+	if n.IngestEnabled || n.ClientListen != ":4222" || n.ClusterName != "cost" || n.StoreDir != "/data/nats" || n.StreamReplicas != 1 {
 		t.Fatalf("defaults = %+v", n)
 	}
 }
@@ -401,9 +401,9 @@ func freeAddr(t *testing.T) string {
 
 // natsArgs returns the serve flags of a single NATS node with a random client port.
 func natsArgs(t *testing.T) []string {
-	return []string{"--nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
+	return []string{"--ingest-nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
 		"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", writeSeed(t),
-		"--auth-jwks-file", writeJWKS(t)}
+		"--auth-ingest-jwks-file", writeJWKS(t)}
 }
 
 // jwksJSON returns the public JWK set of a new issuer as JSON.
@@ -515,7 +515,7 @@ func TestServeShutdownWithOpenGRPCStream(t *testing.T) {
 	addr, grpcAddr := freeAddr(t), freeAddr(t)
 	const timeout = time.Second
 	errc := startServe(ctx, t, append([]string{"--log-level", "error", "serve", "--listen-address", addr,
-		"--shutdown-timeout", timeout.String(), "--grpc-listen", "tcp://" + grpcAddr + "?auth=none"}, natsArgs(t)...)...)
+		"--shutdown-timeout", timeout.String(), "--ingest-grpc-listen", "tcp://" + grpcAddr + "?auth=none"}, natsArgs(t)...)...)
 	waitReady(t, addr, errc)
 
 	conn, err := grpc.NewClient(grpcAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -543,8 +543,8 @@ func TestServeWithNATSRejectsBadSeed(t *testing.T) {
 	}
 	for _, seed := range []string{path, filepath.Join(t.TempDir(), "missing")} {
 		_, err := execute(context.Background(), t, "--log-level", "error", "serve", "--listen-address", freeAddr(t),
-			"--nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
-			"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", seed, "--auth-jwks-file", writeJWKS(t))
+			"--ingest-nats-enabled", "--nats-server-name", "test-0", "--nats-client-listen", "127.0.0.1:-1",
+			"--nats-store-dir", t.TempDir(), "--nats-callout-issuer-seed-file", seed, "--auth-ingest-jwks-file", writeJWKS(t))
 		if err == nil || !strings.Contains(err.Error(), "seed") {
 			t.Errorf("seed file %s: error = %v, want a seed error", seed, err)
 		}
@@ -557,31 +557,31 @@ func TestAuthOptionsValidate(t *testing.T) {
 		mutate  func(o *Options)
 		wantErr string
 	}{
-		{"needed, no source", func(o *Options) {}, "--auth-jwks-file"},
-		{"needed, file", func(o *Options) { o.Auth.JWKSFile = "/k.json" }, ""},
-		{"needed, url", func(o *Options) { o.Auth.JWKSURL = "https://platform/jwks.json" }, ""},
-		{"both sources", func(o *Options) { o.Auth.JWKSFile = "/k.json"; o.Auth.JWKSURL = "https://p/j" }, "only one"},
-		{"ca file without url", func(o *Options) { o.Auth.JWKSFile = "/k.json"; o.Auth.JWKSCAFile = "/ca.pem" }, "--auth-jwks-ca-file needs"},
-		{"ca file with url", func(o *Options) { o.Auth.JWKSURL = "https://p/j"; o.Auth.JWKSCAFile = "/ca.pem" }, ""},
-		{"http url", func(o *Options) { o.Auth.JWKSURL = "http://p/j" }, "https"},
-		{"short refresh", func(o *Options) { o.Auth.JWKSFile = "/k"; o.Auth.JWKSRefreshInterval = 30 * time.Second }, "refresh-interval"},
-		{"zero min refresh", func(o *Options) { o.Auth.JWKSFile = "/k"; o.Auth.JWKSMinRefreshInterval = 0 }, "min-refresh-interval"},
-		{"empty tenant claim", func(o *Options) { o.Auth.JWKSFile = "/k"; o.Auth.TenantClaim = "" }, "tenant claim"},
-		{"hs256", func(o *Options) { o.Auth.JWKSFile = "/k"; o.Auth.Algorithms = []string{"HS256"} }, "HS256"},
+		{"needed, no source", func(o *Options) {}, "--auth-ingest-jwks-file"},
+		{"needed, file", func(o *Options) { o.IngestAuth.JWKSFile = "/k.json" }, ""},
+		{"needed, url", func(o *Options) { o.IngestAuth.JWKSURL = "https://platform/jwks.json" }, ""},
+		{"both sources", func(o *Options) { o.IngestAuth.JWKSFile = "/k.json"; o.IngestAuth.JWKSURL = "https://p/j" }, "only one"},
+		{"ca file without url", func(o *Options) { o.IngestAuth.JWKSFile = "/k.json"; o.IngestAuth.JWKSCAFile = "/ca.pem" }, "--auth-ingest-jwks-ca-file needs"},
+		{"ca file with url", func(o *Options) { o.IngestAuth.JWKSURL = "https://p/j"; o.IngestAuth.JWKSCAFile = "/ca.pem" }, ""},
+		{"http url", func(o *Options) { o.IngestAuth.JWKSURL = "http://p/j" }, "https"},
+		{"short refresh", func(o *Options) { o.IngestAuth.JWKSFile = "/k"; o.IngestAuth.JWKSRefreshInterval = 30 * time.Second }, "refresh-interval"},
+		{"zero min refresh", func(o *Options) { o.IngestAuth.JWKSFile = "/k"; o.IngestAuth.JWKSMinRefreshInterval = 0 }, "min-refresh-interval"},
+		{"empty tenant claim", func(o *Options) { o.IngestAuth.JWKSFile = "/k"; o.IngestAuth.TenantClaim = "" }, "tenant claim"},
+		{"hs256", func(o *Options) { o.IngestAuth.JWKSFile = "/k"; o.IngestAuth.Algorithms = []string{"HS256"} }, "HS256"},
 		{"not needed, source set", func(o *Options) {
-			o.GRPCListen = []string{"unix:///run/g.sock"}
-			o.Auth.JWKSFile = "/k"
-		}, "--auth-jwks-*"},
-		{"not needed, nothing set", func(o *Options) { o.GRPCListen = []string{"unix:///run/g.sock"} }, ""},
+			o.IngestGRPCListen = []string{"unix:///run/g.sock"}
+			o.IngestAuth.JWKSFile = "/k"
+		}, "--auth-ingest-jwks-*"},
+		{"not needed, nothing set", func(o *Options) { o.IngestGRPCListen = []string{"unix:///run/g.sock"} }, ""},
 		{"nats needs a source", func(o *Options) {
-			o.GRPCListen = nil
-			o.NATS = NATSOptions{Enabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
-		}, "--auth-jwks-file"},
+			o.IngestGRPCListen = nil
+			o.NATS = NATSOptions{IngestEnabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
+		}, "--auth-ingest-jwks-file"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			o := NewOptions()
-			o.GRPCListen = []string{"tcp://:9090"}
+			o.IngestGRPCListen = []string{"tcp://:9090"}
 			tt.mutate(o)
 			err := o.Validate()
 			if tt.wantErr == "" {
@@ -665,7 +665,7 @@ func TestMigrateCommand_Tree(t *testing.T) {
 }
 
 func TestAuthFlagDefaults(t *testing.T) {
-	a := NewOptions().Auth
+	a := NewOptions().IngestAuth
 	if a.JWKSRefreshInterval != 15*time.Minute || a.JWKSMinRefreshInterval != time.Minute || a.ClockSkew != time.Minute ||
 		a.TenantClaim != "tenant_id" || a.RoleClaim != "role" || a.RequiredRole != "cost-agent" ||
 		!slices.Equal(a.Algorithms, []string{"ES256", "EdDSA", "RS256"}) {
@@ -678,15 +678,15 @@ func TestAuthFlagsFromEnvAndFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"auth-jwks-file", "auth-jwks-url", "auth-jwks-ca-file", "auth-jwks-refresh-interval",
-		"auth-jwks-min-refresh-interval", "auth-issuer", "auth-audience", "auth-tenant-claim", "auth-role-claim",
-		"auth-required-role", "auth-algorithms", "auth-clock-skew"} {
+	for _, f := range []string{"auth-ingest-jwks-file", "auth-ingest-jwks-url", "auth-ingest-jwks-ca-file", "auth-ingest-jwks-refresh-interval",
+		"auth-ingest-jwks-min-refresh-interval", "auth-ingest-issuer", "auth-ingest-audience", "auth-ingest-tenant-claim", "auth-ingest-role-claim",
+		"auth-ingest-required-role", "auth-ingest-algorithms", "auth-ingest-clock-skew"} {
 		if !strings.Contains(out, "--"+f) {
 			t.Errorf("help lacks --%s", f)
 		}
 	}
 	// The env variable sets the flag: the invalid algorithm shows in the validation error.
-	t.Setenv("COST_COLLECTOR_AUTH_ALGORITHMS", "HS256")
+	t.Setenv("COST_COLLECTOR_AUTH_INGEST_ALGORITHMS", "HS256")
 	_, err = execute(context.Background(), t, "serve")
 	if err == nil || !strings.Contains(err.Error(), "HS256") {
 		t.Fatalf("error = %v, want the algorithm error from env", err)
@@ -694,8 +694,8 @@ func TestAuthFlagsFromEnvAndFlag(t *testing.T) {
 }
 
 func TestAuthJWKSFileFromEnv(t *testing.T) {
-	t.Setenv("COST_COLLECTOR_AUTH_JWKS_FILE", "/nonexistent")
-	_, err := execute(context.Background(), t, "serve", "--grpc-listen", "tcp://"+freeAddr(t), "--listen-address", freeAddr(t))
+	t.Setenv("COST_COLLECTOR_AUTH_INGEST_JWKS_FILE", "/nonexistent")
+	_, err := execute(context.Background(), t, "serve", "--ingest-grpc-listen", "tcp://"+freeAddr(t), "--listen-address", freeAddr(t))
 	if err == nil || !strings.Contains(err.Error(), "/nonexistent") {
 		t.Fatalf("error = %v, want a load error for the env path", err)
 	}
@@ -703,7 +703,7 @@ func TestAuthJWKSFileFromEnv(t *testing.T) {
 
 func TestServeRejectsMissingJWKSFile(t *testing.T) {
 	_, err := execute(context.Background(), t, "--log-level", "error", "serve", "--listen-address", freeAddr(t),
-		"--grpc-listen", "tcp://"+freeAddr(t), "--auth-jwks-file", "/nonexistent")
+		"--ingest-grpc-listen", "tcp://"+freeAddr(t), "--auth-ingest-jwks-file", "/nonexistent")
 	if err == nil || !strings.Contains(err.Error(), "JWK set") {
 		t.Fatalf("error = %v, want a JWK set load error", err)
 	}
@@ -711,7 +711,7 @@ func TestServeRejectsMissingJWKSFile(t *testing.T) {
 
 func TestNewVerifierOnlyWhenNeeded(t *testing.T) {
 	o := NewOptions()
-	o.GRPCListen = []string{"unix:///run/cost/grpc.sock", "tcp://:9090?auth=none"}
+	o.IngestGRPCListen = []string{"unix:///run/cost/grpc.sock", "tcp://:9090?auth=none"}
 	if err := o.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -723,8 +723,8 @@ func TestNewVerifierOnlyWhenNeeded(t *testing.T) {
 
 func TestNewVerifierForNATSWithFile(t *testing.T) {
 	o := NewOptions()
-	o.NATS = NATSOptions{Enabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
-	o.Auth.JWKSFile = writeJWKS(t)
+	o.NATS = NATSOptions{IngestEnabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
+	o.IngestAuth.JWKSFile = writeJWKS(t)
 	if err := o.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -754,8 +754,8 @@ func TestServeReadyWaitsForJWKSURL(t *testing.T) {
 	defer cancel()
 	addr := freeAddr(t)
 	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
-		"--grpc-listen", "tcp://"+freeAddr(t), "--auth-jwks-url", ts.URL, "--auth-jwks-ca-file", caFile,
-		"--auth-jwks-min-refresh-interval", "100ms")
+		"--ingest-grpc-listen", "tcp://"+freeAddr(t), "--auth-ingest-jwks-url", ts.URL, "--auth-ingest-jwks-ca-file", caFile,
+		"--auth-ingest-jwks-min-refresh-interval", "100ms")
 
 	readyz := func() int {
 		resp, err := probeClient.Get("http://" + addr + "/readyz")
@@ -829,8 +829,8 @@ func TestServeAPI(t *testing.T) {
 	defer cancel()
 	addr := freeAddr(t)
 	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
-		"--external-api-enabled", "--auth-external-api-jwks-file", keyFile,
-		"--public-api-enabled", "--auth-public-api-jwks-file", keyFile)
+		"--analytics-api-enabled", "--auth-analytics-api-jwks-file", keyFile,
+		"--data-api-enabled", "--auth-data-api-jwks-file", keyFile)
 	waitReady(t, addr, errc)
 
 	reader := apiToken(t, iss, "cost-reader", []string{"t1", "t2"})
@@ -839,19 +839,19 @@ func TestServeAPI(t *testing.T) {
 		path, token string
 		want        int
 	}{
-		{"/api/v1/external/whoami", reader, http.StatusOK},
-		{"/api/v1/external/whoami", user, http.StatusUnauthorized},
-		{"/api/v1/external/whoami", apiToken(t, iss, "cost-agent", []string{"t1"}), http.StatusUnauthorized},
-		{"/api/v1/public/whoami", user, http.StatusOK},
-		{"/api/v1/public/whoami", reader, http.StatusUnauthorized},
+		{"/api/v1/analytics/whoami", reader, http.StatusOK},
+		{"/api/v1/analytics/whoami", user, http.StatusUnauthorized},
+		{"/api/v1/analytics/whoami", apiToken(t, iss, "cost-agent", []string{"t1"}), http.StatusUnauthorized},
+		{"/api/v1/data/whoami", user, http.StatusOK},
+		{"/api/v1/data/whoami", reader, http.StatusUnauthorized},
 	}
 	for _, tt := range tests {
 		if code, body := apiGet(t, addr, tt.path, tt.token); code != tt.want {
 			t.Errorf("%s = %d %s, want %d", tt.path, code, body, tt.want)
 		}
 	}
-	if _, body := apiGet(t, addr, "/api/v1/external/whoami", reader); !strings.Contains(body, "t1") || !strings.Contains(body, "t2") {
-		t.Fatalf("external whoami = %s, want both tenants", body)
+	if _, body := apiGet(t, addr, "/api/v1/analytics/whoami", reader); !strings.Contains(body, "t1") || !strings.Contains(body, "t2") {
+		t.Fatalf("analytics whoami = %s, want both tenants", body)
 	}
 	if code, _ := apiGet(t, addr, "/healthz", "x"); code != http.StatusOK {
 		t.Fatalf("/healthz with a bearer header = %d, want 200", code)
@@ -865,11 +865,11 @@ func TestServeAPIDisabledAnswers404(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	addr := freeAddr(t)
-	// Only the external API is on. The public API and the old path answer 404.
+	// Only the analytics API is on. The data API and the old path answer 404.
 	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
-		"--external-api-enabled", "--auth-external-api-jwks-file", writeIssuerJWKS(t, iss))
+		"--analytics-api-enabled", "--auth-analytics-api-jwks-file", writeIssuerJWKS(t, iss))
 	waitReady(t, addr, errc)
-	for _, path := range []string{"/api/v1/public/whoami", "/api/v1/whoami"} {
+	for _, path := range []string{"/api/v1/data/whoami", "/api/v1/whoami"} {
 		if code, _ := apiGet(t, addr, path, apiToken(t, iss, "cost-user", []string{"t1"})); code != http.StatusNotFound {
 			t.Fatalf("%s = %d, want 404", path, code)
 		}
@@ -891,9 +891,9 @@ func TestServeAPIKeySourceDownKeepsReadyz(t *testing.T) {
 	defer cancel()
 	addr := freeAddr(t)
 	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
-		"--public-api-enabled", "--auth-public-api-jwks-url", ts.URL, "--auth-public-api-jwks-ca-file", caFile)
+		"--data-api-enabled", "--auth-data-api-jwks-url", ts.URL, "--auth-data-api-jwks-ca-file", caFile)
 	waitReady(t, addr, errc)
-	if code, body := apiGet(t, addr, "/api/v1/public/whoami", "x"); code != http.StatusServiceUnavailable {
+	if code, body := apiGet(t, addr, "/api/v1/data/whoami", "x"); code != http.StatusServiceUnavailable {
 		t.Fatalf("whoami with a failing key source = %d %s, want 503", code, body)
 	}
 	cancel()

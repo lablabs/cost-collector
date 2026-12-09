@@ -33,7 +33,7 @@ func TestHandlerNodeKeysLong(t *testing.T) {
 		allocRes: []costs.AllocationResult{{Rows: []costs.AllocationRow{nodeRow(time.Time{}, "c1", sp("system"), 1.5)}}},
 		names:    map[string]string{"t1/c1": "example"},
 	}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation"+rangeQuery+"&aggregate=node_pool&cluster=c1", "one")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery+"&aggregate=node_pool&cluster=c1", "one")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -67,7 +67,7 @@ func TestHandlerNodeKeysWideNamesClusters(t *testing.T) {
 		}}},
 		names: map[string]string{"t1/c1": "prod"},
 	}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation"+rangeQuery+"&step=1h&format=wide&metric=cost&aggregate=cluster,node_pool", "one")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery+"&step=1h&format=wide&metric=cost&aggregate=cluster,node_pool", "one")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -86,11 +86,11 @@ func TestHandlerNodeKeyParams(t *testing.T) {
 		"&aggregate=node_pool,label:app":                           200,
 		"&aggregate=instance_type,capacity_type,price_source,node": 200,
 	} {
-		if rec := get(h, "/api/v1/external/allocation"+rangeQuery+q, "one"); rec.Code != want {
+		if rec := get(h, "/api/v1/analytics/allocation"+rangeQuery+q, "one"); rec.Code != want {
 			t.Errorf("%s: status %d, want %d: %s", q, rec.Code, want, rec.Body)
 		}
 	}
-	if rec := get(h, "/api/v1/external/allocation/values"+rangeQuery+"&field=node_pool", "one"); rec.Code != 400 {
+	if rec := get(h, "/api/v1/analytics/allocation/values"+rangeQuery+"&field=node_pool", "one"); rec.Code != 400 {
 		t.Errorf("values node_pool: status %d", rec.Code)
 	}
 }
@@ -103,7 +103,7 @@ func TestAllocationClusterName(t *testing.T) {
 		}}},
 		names: map[string]string{"t1/c1": "prod"},
 	}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation"+rangeQuery+"&aggregate=namespace", "one")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery+"&aggregate=namespace", "one")
 	rows := decodeData(t, rec.Body.String())
 	got := map[string]any{}
 	for _, r := range rows {
@@ -139,7 +139,7 @@ func TestWideClusterSeriesUseNames(t *testing.T) {
 
 func TestHandlerValuesClusterText(t *testing.T) {
 	fc := &fakeCosts{values: []string{"c1", "c2"}, names: map[string]string{"t1/c1": "prod"}}
-	rec := get(costHandler(fc, logr.Discard()), "/api/v1/external/allocation/values"+rangeQuery+"&field=cluster", "one")
+	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation/values"+rangeQuery+"&field=cluster", "one")
 	if got := strings.TrimSpace(rec.Body.String()); got != `{"data":[{"value":"c1","text":"prod"},{"value":"c2","text":"c2"}]}` {
 		t.Fatalf("body %s", got)
 	}

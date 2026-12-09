@@ -21,18 +21,18 @@ import (
 
 // Options holds all settings of cost-collector.
 type Options struct {
-	LogLevel        string
-	LogFormat       string
-	ListenAddress   string
-	ShutdownTimeout time.Duration
-	GRPCListen      []string
-	NATS            NATSOptions
-	ClickHouse      store.Options
-	Auth            AuthOptions
-	ExternalAPI     APIOptions
-	PublicAPI       APIOptions
-	Pricing         PricingOptions
-	Cost            CostOptions
+	LogLevel         string
+	LogFormat        string
+	ListenAddress    string
+	ShutdownTimeout  time.Duration
+	IngestGRPCListen []string
+	NATS             NATSOptions
+	ClickHouse       store.Options
+	IngestAuth       AuthOptions
+	AnalyticsAPI     APIOptions
+	DataAPI          APIOptions
+	Pricing          PricingOptions
+	Cost             CostOptions
 
 	grpcSpecs []ingest.ListenSpec
 }
@@ -42,7 +42,7 @@ const defaultNATSServerName = "cost-collector"
 
 // NATSOptions holds the settings of the embedded NATS server.
 type NATSOptions struct {
-	Enabled         bool
+	IngestEnabled   bool
 	ServerName      string
 	ClientListen    string
 	WebsocketListen string
@@ -64,7 +64,7 @@ type AuthOptions struct {
 	Algorithms                                  []string
 	ClockSkew                                   time.Duration
 
-	prefix      string // flag prefix: "auth", "auth-external-api" or "auth-public-api"
+	prefix      string // flag prefix: "auth-ingest", "auth-analytics-api" or "auth-data-api"
 	neededBy    string // text in the errors that names the consumer of the verifier
 	multiTenant bool   // the tenant claim can hold many tenant IDs
 
@@ -79,9 +79,9 @@ const (
 )
 
 // agentAuthNeededBy names the consumers of the agent verifier in error texts.
-const agentAuthNeededBy = "a gRPC listener with auth=token or --nats-enabled"
+const agentAuthNeededBy = "a gRPC listener with auth=token or --ingest-nats-enabled"
 
-// APIOptions holds the settings of one HTTP API: the external API or the public API.
+// APIOptions holds the settings of one HTTP API: the analytics API or the data API.
 type APIOptions struct {
 	Enabled bool
 	Auth    AuthOptions
@@ -95,11 +95,11 @@ func NewOptions() *Options {
 		ListenAddress:   ":8080",
 		ShutdownTimeout: 15 * time.Second,
 		ClickHouse:      store.NewOptions(),
-		Auth:            newAuthOptions("auth", "cost-agent", agentAuthNeededBy, firstLoadAgentMsg, "", false),
-		ExternalAPI: APIOptions{Auth: newAuthOptions("auth-external-api", "cost-reader", "--external-api-enabled",
-			firstLoadAPIMsg, "auth-external-api", true)},
-		PublicAPI: APIOptions{Auth: newAuthOptions("auth-public-api", "cost-user", "--public-api-enabled",
-			firstLoadAPIMsg, "auth-public-api", true)},
+		IngestAuth:      newAuthOptions("auth-ingest", "cost-agent", agentAuthNeededBy, firstLoadAgentMsg, "", false),
+		AnalyticsAPI: APIOptions{Auth: newAuthOptions("auth-analytics-api", "cost-reader", "--analytics-api-enabled",
+			firstLoadAPIMsg, "auth-analytics-api", true)},
+		DataAPI: APIOptions{Auth: newAuthOptions("auth-data-api", "cost-user", "--data-api-enabled",
+			firstLoadAPIMsg, "auth-data-api", true)},
 		NATS: NATSOptions{
 			ClientListen:   ":4222",
 			ClusterName:    "cost",
@@ -133,18 +133,18 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.ListenAddress, "listen-address", o.ListenAddress, "Address of the HTTP server.")
 	fs.DurationVar(&o.ShutdownTimeout, "shutdown-timeout", o.ShutdownTimeout,
 		"Graceful shutdown timeout. Open agent streams can make the shutdown take this long.")
-	fs.StringArrayVar(&o.GRPCListen, "grpc-listen", o.GRPCListen,
+	fs.StringArrayVar(&o.IngestGRPCListen, "ingest-grpc-listen", o.IngestGRPCListen,
 		"gRPC listener as tcp://<host>:<port> or unix://<absolute path>, with optional ?auth=token|none. "+
 			"Repeat the flag for more listeners. The environment variable takes one spec.")
 	o.addNATSFlags(fs)
 	o.ClickHouse.AddFlags(fs)
-	o.Auth.addFlags(fs)
-	fs.BoolVar(&o.ExternalAPI.Enabled, "external-api-enabled", o.ExternalAPI.Enabled,
-		"Mount the external API (Grafana, services) under /api/v1/external/. It needs the --auth-external-api-jwks-* flags.")
-	o.ExternalAPI.Auth.addFlags(fs)
-	fs.BoolVar(&o.PublicAPI.Enabled, "public-api-enabled", o.PublicAPI.Enabled,
-		"Mount the public API (UI) under /api/v1/public/. It needs the --auth-public-api-jwks-* flags.")
-	o.PublicAPI.Auth.addFlags(fs)
+	o.IngestAuth.addFlags(fs)
+	fs.BoolVar(&o.AnalyticsAPI.Enabled, "analytics-api-enabled", o.AnalyticsAPI.Enabled,
+		"Mount the analytics API (Grafana, services) under /api/v1/analytics/. It needs the --auth-analytics-api-jwks-* flags.")
+	o.AnalyticsAPI.Auth.addFlags(fs)
+	fs.BoolVar(&o.DataAPI.Enabled, "data-api-enabled", o.DataAPI.Enabled,
+		"Mount the data API (UI) under /api/v1/data/. It needs the --auth-data-api-jwks-* flags.")
+	o.DataAPI.Auth.addFlags(fs)
 	o.addPricingFlags(fs)
 	o.addCostFlags(fs)
 }
@@ -168,7 +168,7 @@ func newAuthOptions(prefix, requiredRole, neededBy, firstLoadMsg, logName string
 	}
 }
 
-// flag returns the name of a flag of this verifier with the dashes, for example --auth-public-api-issuer.
+// flag returns the name of a flag of this verifier with the dashes, for example --auth-data-api-issuer.
 func (a *AuthOptions) flag(name string) string { return "--" + a.prefix + "-" + name }
 
 // addFlags registers the flags of the token verifier.
@@ -243,9 +243,9 @@ func (o *Options) validateTokenSeparation() []error {
 		opts *AuthOptions
 	}
 	vs := []verifier{
-		{o.verifierNeeded(), &o.Auth},
-		{o.ExternalAPI.Enabled, &o.ExternalAPI.Auth},
-		{o.PublicAPI.Enabled, &o.PublicAPI.Auth},
+		{o.verifierNeeded(), &o.IngestAuth},
+		{o.AnalyticsAPI.Enabled, &o.AnalyticsAPI.Auth},
+		{o.DataAPI.Enabled, &o.DataAPI.Auth},
 	}
 	var errs []error
 	for i, a := range vs {
@@ -263,33 +263,33 @@ func (o *Options) validateTokenSeparation() []error {
 // a gRPC listener with auth=token, or the NATS callout.
 func (o *Options) verifierNeeded() bool {
 	// Add each new consumer of the verifier here.
-	return o.NATS.Enabled || slices.ContainsFunc(o.grpcSpecs, func(s ingest.ListenSpec) bool { return s.Auth == ingest.AuthToken })
+	return o.NATS.IngestEnabled || slices.ContainsFunc(o.grpcSpecs, func(s ingest.ListenSpec) bool { return s.Auth == ingest.AuthToken })
 }
 
 // addNATSFlags registers the flags of the embedded NATS server.
 func (o *Options) addNATSFlags(fs *pflag.FlagSet) {
 	n := &o.NATS
-	fs.BoolVar(&n.Enabled, "nats-enabled", n.Enabled,
+	fs.BoolVar(&n.IngestEnabled, "ingest-nats-enabled", n.IngestEnabled,
 		"Open the embedded NATS server to the agents: client and WebSocket listeners, auth callout and ingest stream. "+
 			"The server always runs for the price jobs.")
 	fs.StringVar(&n.ServerName, "nats-server-name", n.ServerName,
-		"Unique, stable name of this NATS server. Required with --nats-enabled or --nats-cluster-listen. "+
+		"Unique, stable name of this NATS server. Required with --ingest-nats-enabled or --nats-cluster-listen. "+
 			"Empty means "+defaultNATSServerName+".")
-	fs.StringVar(&n.ClientListen, "nats-client-listen", n.ClientListen, "Address of the NATS client port. Used only with --nats-enabled.")
+	fs.StringVar(&n.ClientListen, "nats-client-listen", n.ClientListen, "Address of the NATS client port. Used only with --ingest-nats-enabled.")
 	fs.StringVar(&n.WebsocketListen, "nats-websocket-listen", n.WebsocketListen,
-		"Address of the NATS WebSocket port (plaintext). Empty disables it. Used only with --nats-enabled.")
+		"Address of the NATS WebSocket port (plaintext). Empty disables it. Used only with --ingest-nats-enabled.")
 	fs.StringVar(&n.ClusterName, "nats-cluster-name", n.ClusterName, "Name of the NATS cluster.")
 	fs.StringVar(&n.ClusterListen, "nats-cluster-listen", n.ClusterListen,
 		"Address of the NATS route port, for example :6222. Empty means a single node.")
 	fs.StringArrayVar(&n.Routes, "nats-routes", n.Routes,
 		"NATS route URL (nats://<host>:<port>) without credentials. Repeat the flag to list all nodes, including this one.")
 	fs.StringVar(&n.StoreDir, "nats-store-dir", n.StoreDir,
-		"Directory of the JetStream store. The server always uses it, also without --nats-enabled.")
+		"Directory of the JetStream store. The server always uses it, also without --ingest-nats-enabled.")
 	fs.IntVar(&n.StreamReplicas, "nats-stream-replicas", n.StreamReplicas,
 		"Replicas of the ingest stream and the job stream: 1, 3 or 5. Must not be larger than the node count.")
 	fs.StringVar(&n.IssuerSeedFile, "nats-callout-issuer-seed-file", n.IssuerSeedFile,
 		"File with the account NKey seed that signs callout answers and makes the route password. "+
-			"Required with --nats-enabled or --nats-cluster-listen.")
+			"Required with --ingest-nats-enabled or --nats-cluster-listen.")
 	fs.StringVar(&n.MonitorListen, "nats-monitor-listen", n.MonitorListen,
 		"Address of the NATS HTTP monitoring port, for example :8222. Empty disables it.")
 }
@@ -298,12 +298,12 @@ func (o *Options) addNATSFlags(fs *pflag.FlagSet) {
 // The embedded server always runs, so the route and replica checks always run.
 func (n *NATSOptions) validate() []error {
 	var errs []error
-	if n.Enabled || n.ClusterListen != "" {
+	if n.IngestEnabled || n.ClusterListen != "" {
 		if n.ServerName == "" {
-			errs = append(errs, errors.New("--nats-server-name is required when --nats-enabled or --nats-cluster-listen is set"))
+			errs = append(errs, errors.New("--nats-server-name is required when --ingest-nats-enabled or --nats-cluster-listen is set"))
 		}
 		if n.IssuerSeedFile == "" {
-			errs = append(errs, errors.New("--nats-callout-issuer-seed-file is required when --nats-enabled or --nats-cluster-listen is set"))
+			errs = append(errs, errors.New("--nats-callout-issuer-seed-file is required when --ingest-nats-enabled or --nats-cluster-listen is set"))
 		}
 	}
 	nodes := 1
@@ -358,15 +358,15 @@ func (o *Options) Validate() error {
 	}
 	o.grpcSpecs = nil
 	seen := map[string]bool{}
-	for _, raw := range o.GRPCListen {
+	for _, raw := range o.IngestGRPCListen {
 		spec, err := ingest.ParseListenSpec(raw)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("invalid --grpc-listen: %w", err))
+			errs = append(errs, fmt.Errorf("invalid --ingest-grpc-listen: %w", err))
 			continue
 		}
 		key := spec.Network + "://" + spec.Address
 		if seen[key] {
-			errs = append(errs, fmt.Errorf("duplicate --grpc-listen address %q", raw))
+			errs = append(errs, fmt.Errorf("duplicate --ingest-grpc-listen address %q", raw))
 			continue
 		}
 		seen[key] = true
@@ -374,17 +374,17 @@ func (o *Options) Validate() error {
 	}
 	errs = append(errs, o.NATS.validate()...)
 	errs = append(errs, o.ClickHouse.Validate()...)
-	errs = append(errs, o.Auth.validate(o.verifierNeeded())...)
-	errs = append(errs, o.ExternalAPI.Auth.validate(o.ExternalAPI.Enabled)...)
-	errs = append(errs, o.PublicAPI.Auth.validate(o.PublicAPI.Enabled)...)
+	errs = append(errs, o.IngestAuth.validate(o.verifierNeeded())...)
+	errs = append(errs, o.AnalyticsAPI.Auth.validate(o.AnalyticsAPI.Enabled)...)
+	errs = append(errs, o.DataAPI.Auth.validate(o.DataAPI.Enabled)...)
 	errs = append(errs, o.validateTokenSeparation()...)
 	errs = append(errs, o.Pricing.validate(o.ClickHouse)...)
 	errs = append(errs, o.Cost.validate()...)
 	return errors.Join(errs...)
 }
 
-// GRPCListenSpecs returns the parsed --grpc-listen specs. Call it after Validate.
-func (o *Options) GRPCListenSpecs() []ingest.ListenSpec { return o.grpcSpecs }
+// IngestGRPCListenSpecs returns the parsed --ingest-grpc-listen specs. Call it after Validate.
+func (o *Options) IngestGRPCListenSpecs() []ingest.ListenSpec { return o.grpcSpecs }
 
 // Logger builds the logger from the log options. Call it after Validate.
 func (o *Options) Logger() logr.Logger { return o.newLogger(os.Stderr) }
