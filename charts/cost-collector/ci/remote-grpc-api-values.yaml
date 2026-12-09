@@ -1,15 +1,16 @@
-# Central collector install with the external API and the public API. The agent tokens and the API
+# Central collector install with the analytics API and the data API. The agent tokens and the API
 # tokens have separate JWK sets. The two APIs share one JWK set and issuer, with other audiences and roles.
 mode: remote-grpc
 agent:
   enabled: false
 collector:
-  auth:
-    jwks:
-      # Public test JWK set (public key only) for the agent tokens. Do not use this set in production.
-      value: |
-        {"keys":[{"alg":"ES256","crv":"P-256","kid":"ci","kty":"EC","use":"sig","x":"qkFy2OA2V-PHI5RB1mQVAAxp0baytJev9NcaeJBkrCU","y":"ZGpEhXpvCNxbGQIwdptQflu61OBI1rMIfZBKbZ_1woo"}]}
-  externalApi:
+  ingest:
+    auth:
+      jwks:
+        # Public test JWK set (public key only) for the agent tokens. Do not use this set in production.
+        value: |
+          {"keys":[{"alg":"ES256","crv":"P-256","kid":"ci","kty":"EC","use":"sig","x":"qkFy2OA2V-PHI5RB1mQVAAxp0baytJev9NcaeJBkrCU","y":"ZGpEhXpvCNxbGQIwdptQflu61OBI1rMIfZBKbZ_1woo"}]}
+  analyticsApi:
     enabled: true
     auth:
       jwks:
@@ -20,7 +21,7 @@ collector:
           {"keys":[{"alg":"ES256","crv":"P-256","kid":"ci-api","kty":"EC","use":"sig","x":"4RwdA9lGwq5Dp1D7asVYAK1LZb5XJlbYZ6f6o2v8xPk","y":"RG8qVfyYRxrwXoLzC-1J9FLLxs2aAsG3XlxGGXGeb_I"}]}
       issuer: https://platform.example.com
       audience: cost-api
-  publicApi:
+  dataApi:
     enabled: true
     auth:
       jwks:

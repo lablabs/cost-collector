@@ -1,5 +1,5 @@
 {{- if .Values.collector.enabled }}
-{{- range $k := list "externalApi" "publicApi" }}
+{{- range $k := list "analyticsApi" "dataApi" }}
 {{- $api := index $.Values.collector $k }}
 {{- if and $api.enabled $api.auth.jwks.value }}
 ---

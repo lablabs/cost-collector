@@ -5,12 +5,13 @@ agent:
   enabled: false
 collector:
   replicaCount: 3
-  auth:
-    jwks:
-      # Public test JWK set (public key only), the same as in remote-nats-collector-values.yaml.
-      # The private key is not in the repo. Do not use this set in production.
-      value: |
-        {"keys":[{"alg":"ES256","crv":"P-256","kid":"ci","kty":"EC","use":"sig","x":"qkFy2OA2V-PHI5RB1mQVAAxp0baytJev9NcaeJBkrCU","y":"ZGpEhXpvCNxbGQIwdptQflu61OBI1rMIfZBKbZ_1woo"}]}
+  ingest:
+    auth:
+      jwks:
+        # Public test JWK set (public key only), the same as in remote-nats-collector-values.yaml.
+        # The private key is not in the repo. Do not use this set in production.
+        value: |
+          {"keys":[{"alg":"ES256","crv":"P-256","kid":"ci","kty":"EC","use":"sig","x":"qkFy2OA2V-PHI5RB1mQVAAxp0baytJev9NcaeJBkrCU","y":"ZGpEhXpvCNxbGQIwdptQflu61OBI1rMIfZBKbZ_1woo"}]}
   extraEnv:
     - name: TZ
       value: UTC

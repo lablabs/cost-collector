@@ -4,13 +4,14 @@ mode: remote-nats
 agent:
   enabled: false
 collector:
-  auth:
-    jwks:
-      # Public test JWK set (public key only) from
-      # `cost-collector jwks generate --kid ci --private-out <file> --public-out <file>`.
-      # The private key is not in the repo. Do not use this set in production.
-      value: |
-        {"keys":[{"alg":"ES256","crv":"P-256","kid":"ci","kty":"EC","use":"sig","x":"qkFy2OA2V-PHI5RB1mQVAAxp0baytJev9NcaeJBkrCU","y":"ZGpEhXpvCNxbGQIwdptQflu61OBI1rMIfZBKbZ_1woo"}]}
+  ingest:
+    auth:
+      jwks:
+        # Public test JWK set (public key only) from
+        # `cost-collector jwks generate --kid ci --private-out <file> --public-out <file>`.
+        # The private key is not in the repo. Do not use this set in production.
+        value: |
+          {"keys":[{"alg":"ES256","crv":"P-256","kid":"ci","kty":"EC","use":"sig","x":"qkFy2OA2V-PHI5RB1mQVAAxp0baytJev9NcaeJBkrCU","y":"ZGpEhXpvCNxbGQIwdptQflu61OBI1rMIfZBKbZ_1woo"}]}
   replicaCount: 3
   nats:
     issuerSeed:

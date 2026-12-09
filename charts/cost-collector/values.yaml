@@ -108,7 +108,7 @@ agent:
     existingSecret: ""
     # Key of the token in the Secret.
     key: token
-    # Name of the token claim that holds the tenant ID. It must match collector.auth.tenantClaim.
+    # Name of the token claim that holds the tenant ID. It must match collector.ingest.auth.tenantClaim.
     tenantClaim: tenant_id
 
   rbac:
@@ -273,65 +273,67 @@ collector:
     networkPolicy:
       enabled: false
 
-  # Verification of the agent tokens (remote-grpc and remote-nats). local-grpc has no auth.
-  # The collector checks the token signature with a public JWK set. Set exactly one
-  # source: jwks.value, jwks.existingSecret, jwks.existingConfigMap or jwks.url.
-  # Create a development key set with `cost-collector jwks generate`.
-  auth:
-    jwks:
-      # Public JWK set (JSON) inline, for example with --set-file collector.auth.jwks.value=public.jwks.json.
-      # The chart creates the ConfigMap <collector fullname>-jwks from it. Never put a private key here.
-      value: ""
-      # Name of an existing Secret with the public JWK set.
-      existingSecret: ""
-      # Name of an existing ConfigMap with the public JWK set.
-      existingConfigMap: ""
-      # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/jwks/<key>.
-      key: jwks.json
-      # HTTPS URL of the public JWK set, for example the JWKS endpoint of the platform.
-      url: ""
-      # Secret with a PEM CA bundle that verifies the url certificate. Empty means the system CAs.
-      caSecret: ""
-      # Key of the CA bundle in caSecret.
-      caKey: ca.crt
-      # Time between two loads of the JWK set. The minimum is 1m.
-      refreshInterval: 15m
-      # Shortest time between two loads that an unknown kid causes.
-      minRefreshInterval: 1m
-    # Required iss claim. Empty means no check.
-    issuer: ""
-    # Required aud value. Empty means no check.
-    audience: ""
-    # Name of the claim with the tenant ID. It must match agent.token.tenantClaim.
-    tenantClaim: tenant_id
-    # Name of the claim with the role.
-    roleClaim: role
-    # Role that the token must have.
-    requiredRole: cost-agent
-    # Allowed alg values: ES256, EdDSA and RS256.
-    algorithms: [ES256, EdDSA, RS256]
-    # Tolerance for exp, nbf and iat.
-    clockSkew: 1m
-
-  # External API for Grafana and other services under /api/v1/external/ on the HTTP port (all modes).
-  # The API always checks the token of each request. It has no mode without auth.
-  externalApi:
-    # Mount the API under /api/v1/external/. Needs exactly one source in auth.jwks.
-    enabled: false
-    # Verification of the external API tokens. Set exactly one source: jwks.value,
-    # jwks.existingSecret, jwks.existingConfigMap or jwks.url.
-    # The collector, externalApi and publicApi verifiers must not accept the same tokens:
-    # they need a different JWK set source, issuer, audience or requiredRole.
+  # Settings of the ingest API: the agent reports over gRPC or NATS.
+  ingest:
+    # Verification of the agent tokens (remote-grpc and remote-nats). local-grpc has no auth.
+    # The collector checks the token signature with a public JWK set. Set exactly one
+    # source: jwks.value, jwks.existingSecret, jwks.existingConfigMap or jwks.url.
+    # Create a development key set with `cost-collector jwks generate`.
     auth:
       jwks:
-        # Public JWK set (JSON) inline, for example with --set-file collector.externalApi.auth.jwks.value=public.jwks.json.
-        # The chart creates the ConfigMap <collector fullname>-external-api-jwks from it. Never put a private key here.
+        # Public JWK set (JSON) inline, for example with --set-file collector.ingest.auth.jwks.value=public.jwks.json.
+        # The chart creates the ConfigMap <collector fullname>-jwks from it. Never put a private key here.
         value: ""
         # Name of an existing Secret with the public JWK set.
         existingSecret: ""
         # Name of an existing ConfigMap with the public JWK set.
         existingConfigMap: ""
-        # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/external-api-jwks/<key>.
+        # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/jwks/<key>.
+        key: jwks.json
+        # HTTPS URL of the public JWK set, for example the JWKS endpoint of the platform.
+        url: ""
+        # Secret with a PEM CA bundle that verifies the url certificate. Empty means the system CAs.
+        caSecret: ""
+        # Key of the CA bundle in caSecret.
+        caKey: ca.crt
+        # Time between two loads of the JWK set. The minimum is 1m.
+        refreshInterval: 15m
+        # Shortest time between two loads that an unknown kid causes.
+        minRefreshInterval: 1m
+      # Required iss claim. Empty means no check.
+      issuer: ""
+      # Required aud value. Empty means no check.
+      audience: ""
+      # Name of the claim with the tenant ID. It must match agent.token.tenantClaim.
+      tenantClaim: tenant_id
+      # Name of the claim with the role.
+      roleClaim: role
+      # Role that the token must have.
+      requiredRole: cost-agent
+      # Allowed alg values: ES256, EdDSA and RS256.
+      algorithms: [ES256, EdDSA, RS256]
+      # Tolerance for exp, nbf and iat.
+      clockSkew: 1m
+
+  # Analytics API for Grafana and other services under /api/v1/analytics/ on the HTTP port (all modes).
+  # The API always checks the token of each request. It has no mode without auth.
+  analyticsApi:
+    # Mount the API under /api/v1/analytics/. Needs exactly one source in auth.jwks.
+    enabled: false
+    # Verification of the analytics API tokens. Set exactly one source: jwks.value,
+    # jwks.existingSecret, jwks.existingConfigMap or jwks.url.
+    # The ingest, analyticsApi and dataApi verifiers must not accept the same tokens:
+    # they need a different JWK set source, issuer, audience or requiredRole.
+    auth:
+      jwks:
+        # Public JWK set (JSON) inline, for example with --set-file collector.analyticsApi.auth.jwks.value=public.jwks.json.
+        # The chart creates the ConfigMap <collector fullname>-analytics-api-jwks from it. Never put a private key here.
+        value: ""
+        # Name of an existing Secret with the public JWK set.
+        existingSecret: ""
+        # Name of an existing ConfigMap with the public JWK set.
+        existingConfigMap: ""
+        # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/analytics-api-jwks/<key>.
         key: jwks.json
         # HTTPS URL of the public JWK set, for example the JWKS endpoint of the platform.
         url: ""
@@ -358,25 +360,25 @@ collector:
       # Tolerance for exp, nbf and iat.
       clockSkew: 1m
 
-  # Public API for the UI under /api/v1/public/ on the HTTP port (all modes).
+  # Data API for the UI under /api/v1/data/ on the HTTP port (all modes).
   # The API always checks the token of each request. It has no mode without auth.
-  publicApi:
-    # Mount the API under /api/v1/public/. Needs exactly one source in auth.jwks.
+  dataApi:
+    # Mount the API under /api/v1/data/. Needs exactly one source in auth.jwks.
     enabled: false
-    # Verification of the public API tokens. Set exactly one source: jwks.value,
+    # Verification of the data API tokens. Set exactly one source: jwks.value,
     # jwks.existingSecret, jwks.existingConfigMap or jwks.url.
-    # The collector, externalApi and publicApi verifiers must not accept the same tokens:
+    # The ingest, analyticsApi and dataApi verifiers must not accept the same tokens:
     # they need a different JWK set source, issuer, audience or requiredRole.
     auth:
       jwks:
-        # Public JWK set (JSON) inline, for example with --set-file collector.publicApi.auth.jwks.value=public.jwks.json.
-        # The chart creates the ConfigMap <collector fullname>-public-api-jwks from it. Never put a private key here.
+        # Public JWK set (JSON) inline, for example with --set-file collector.dataApi.auth.jwks.value=public.jwks.json.
+        # The chart creates the ConfigMap <collector fullname>-data-api-jwks from it. Never put a private key here.
         value: ""
         # Name of an existing Secret with the public JWK set.
         existingSecret: ""
         # Name of an existing ConfigMap with the public JWK set.
         existingConfigMap: ""
-        # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/public-api-jwks/<key>.
+        # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/data-api-jwks/<key>.
         key: jwks.json
         # HTTPS URL of the public JWK set, for example the JWKS endpoint of the platform.
         url: ""

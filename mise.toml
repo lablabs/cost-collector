@@ -157,31 +157,31 @@ grpc=(--set mode=remote-grpc --set agent.enabled=false)
 nats=(--set mode=remote-nats --set agent.enabled=false --set collector.nats.issuerSeed.value=SEED)
 
 case="remote-grpc without a JWK set source"
-rejects "collector.auth.jwks" "${grpc[@]}"
+rejects "collector.ingest.auth.jwks" "${grpc[@]}"
 case="remote-nats without a JWK set source"
-rejects "collector.auth.jwks" "${nats[@]}"
+rejects "collector.ingest.auth.jwks" "${nats[@]}"
 case="two JWK set sources"
-rejects "collector.auth.jwks" "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.auth.jwks.url=https://idp.example.com/jwks.json
+rejects "collector.ingest.auth.jwks" "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.ingest.auth.jwks.url=https://idp.example.com/jwks.json
 case="caSecret without url"
-rejects "collector.auth.jwks.caSecret" "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.auth.jwks.caSecret=ca
+rejects "collector.ingest.auth.jwks.caSecret" "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.ingest.auth.jwks.caSecret=ca
 case="http url"
-rejects "collector.auth.jwks.url" "${grpc[@]}" --set collector.auth.jwks.url=http://idp.example.com/jwks.json
+rejects "collector.ingest.auth.jwks.url" "${grpc[@]}" --set collector.ingest.auth.jwks.url=http://idp.example.com/jwks.json
 
 case="remote-grpc with jwks.value"
-render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile"
+render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
 has "--cost-schedule=0 5,20,35,50 * * * *"
-has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
+has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/jwks.json"
 has "name: t-cost-collector-collector-jwks"
 has "checksum/jwks:"
 has "mountPath: /var/run/cost-collector/jwks"
-hasnot "--auth-jwks-url"
-hasnot "--auth-tenant-claim"
-hasnot "--auth-role-claim"
-hasnot "--auth-required-role"
-hasnot "--auth-algorithms"
-hasnot "--auth-jwks-refresh-interval"
-hasnot "--auth-issuer"
-hasnot "--auth-audience"
+hasnot "--auth-ingest-jwks-url"
+hasnot "--auth-ingest-tenant-claim"
+hasnot "--auth-ingest-role-claim"
+hasnot "--auth-ingest-required-role"
+hasnot "--auth-ingest-algorithms"
+hasnot "--auth-ingest-jwks-refresh-interval"
+hasnot "--auth-ingest-issuer"
+hasnot "--auth-ingest-audience"
 
 case="local-grpc cost flags"
 render --set collector.cost.schedule="@every 20m" --set collector.cost.recomputePeriod=3h
@@ -189,131 +189,131 @@ has "--cost-schedule=@every 20m"
 has "--cost-recompute-period=3h"
 
 case="remote-nats with jwks.value"
-render "${nats[@]}" --set-file collector.auth.jwks.value="$jwksfile"
+render "${nats[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
 has "--cost-schedule=0 5,20,35,50 * * * *"
 has "--cost-recompute-period=2h"
 has "kind: StatefulSet"
-has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
+has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/jwks.json"
 has "checksum/jwks:"
 
 case="remote-grpc with jwks.existingSecret and a custom key"
-render "${grpc[@]}" --set collector.auth.jwks.existingSecret=idp-jwks --set collector.auth.jwks.key=keys.json
-has "--auth-jwks-file=/var/run/cost-collector/jwks/keys.json"
+render "${grpc[@]}" --set collector.ingest.auth.jwks.existingSecret=idp-jwks --set collector.ingest.auth.jwks.key=keys.json
+has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/keys.json"
 has "secretName: idp-jwks"
 hasnot "kind: ConfigMap"
 
 case="remote-grpc with jwks.existingConfigMap"
-render "${grpc[@]}" --set collector.auth.jwks.existingConfigMap=idp-jwks
-has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
+render "${grpc[@]}" --set collector.ingest.auth.jwks.existingConfigMap=idp-jwks
+has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/jwks.json"
 has "name: idp-jwks"
 hasnot "kind: ConfigMap"
 
 case="remote-grpc with jwks.url and caSecret"
-render "${grpc[@]}" --set collector.auth.jwks.url=https://idp.example.com/jwks.json --set collector.auth.jwks.caSecret=idp-ca
-has "--auth-jwks-url=https://idp.example.com/jwks.json"
-has "--auth-jwks-ca-file=/var/run/cost-collector/jwks-ca/ca.crt"
+render "${grpc[@]}" --set collector.ingest.auth.jwks.url=https://idp.example.com/jwks.json --set collector.ingest.auth.jwks.caSecret=idp-ca
+has "--auth-ingest-jwks-url=https://idp.example.com/jwks.json"
+has "--auth-ingest-jwks-ca-file=/var/run/cost-collector/jwks-ca/ca.crt"
 has "secretName: idp-ca"
-hasnot "--auth-jwks-file"
+hasnot "--auth-ingest-jwks-file"
 
 case="remote-grpc with changed auth values"
-render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" \
-  --set collector.auth.jwks.refreshInterval=5m --set collector.auth.jwks.minRefreshInterval=2m \
-  --set collector.auth.issuer=https://platform.example.com --set collector.auth.audience=cost \
-  --set collector.auth.tenantClaim=org --set collector.auth.roleClaim=roles --set collector.auth.requiredRole=agent \
-  --set 'collector.auth.algorithms={ES256}' --set collector.auth.clockSkew=30s
-has "--auth-jwks-refresh-interval=5m"
-has "--auth-jwks-min-refresh-interval=2m"
-has "--auth-issuer=https://platform.example.com"
-has "--auth-audience=cost"
-has "--auth-tenant-claim=org"
-has "--auth-role-claim=roles"
-has "--auth-required-role=agent"
-has "--auth-algorithms=ES256"
-has "--auth-clock-skew=30s"
+render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" \
+  --set collector.ingest.auth.jwks.refreshInterval=5m --set collector.ingest.auth.jwks.minRefreshInterval=2m \
+  --set collector.ingest.auth.issuer=https://platform.example.com --set collector.ingest.auth.audience=cost \
+  --set collector.ingest.auth.tenantClaim=org --set collector.ingest.auth.roleClaim=roles --set collector.ingest.auth.requiredRole=agent \
+  --set 'collector.ingest.auth.algorithms={ES256}' --set collector.ingest.auth.clockSkew=30s
+has "--auth-ingest-jwks-refresh-interval=5m"
+has "--auth-ingest-jwks-min-refresh-interval=2m"
+has "--auth-ingest-issuer=https://platform.example.com"
+has "--auth-ingest-audience=cost"
+has "--auth-ingest-tenant-claim=org"
+has "--auth-ingest-role-claim=roles"
+has "--auth-ingest-required-role=agent"
+has "--auth-ingest-algorithms=ES256"
+has "--auth-ingest-clock-skew=30s"
 
 case="issuer with a double quote"
-render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set 'collector.auth.issuer=a"b'
-has '- "--auth-issuer=a\\"b"'
+render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set 'collector.ingest.auth.issuer=a"b'
+has '- "--auth-ingest-issuer=a\\"b"'
 
 case="local-grpc"
-render --set-file collector.auth.jwks.value="$jwksfile"
+render --set-file collector.ingest.auth.jwks.value="$jwksfile"
 hasnot "--auth-"
 hasnot "kind: ConfigMap"
 hasnot "--token-tenant-claim"
 
-case="local-grpc with the external API and no JWK set source"
-rejects "collector.externalApi.auth.jwks" --set collector.externalApi.enabled=true
-case="local-grpc with the public API and no JWK set source"
-rejects "collector.publicApi.auth.jwks" --set collector.publicApi.enabled=true
-case="external API with two JWK set sources"
-rejects "collector.externalApi.auth.jwks" --set collector.externalApi.enabled=true --set-file collector.externalApi.auth.jwks.value="$jwksfile" --set collector.externalApi.auth.jwks.url=https://idp.example.com/jwks.json
-case="public API caSecret without url"
-rejects "collector.publicApi.auth.jwks.caSecret" --set collector.publicApi.enabled=true --set-file collector.publicApi.auth.jwks.value="$jwksfile" --set collector.publicApi.auth.jwks.caSecret=ca
-case="external API http url"
-rejects "collector.externalApi.auth.jwks.url" --set collector.externalApi.enabled=true --set collector.externalApi.auth.jwks.url=http://idp.example.com/jwks.json
-case="agent and external API accept the same tokens"
-rejects "collector.auth and collector.externalApi.auth accept the same tokens" "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.externalApi.enabled=true --set-file collector.externalApi.auth.jwks.value="$jwksfile" --set collector.externalApi.auth.requiredRole=cost-agent
-case="external and public API accept the same tokens"
-rejects "collector.externalApi.auth and collector.publicApi.auth accept the same tokens" --set collector.externalApi.enabled=true --set-file collector.externalApi.auth.jwks.value="$jwksfile" --set collector.publicApi.enabled=true --set-file collector.publicApi.auth.jwks.value="$jwksfile" --set collector.publicApi.auth.requiredRole=cost-reader
-case="agent and external API: same role, other JWK set"
-render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.externalApi.enabled=true --set collector.externalApi.auth.jwks.existingSecret=api-jwks --set collector.externalApi.auth.requiredRole=cost-agent
-has "--auth-external-api-required-role=cost-agent"
+case="local-grpc with the analytics API and no JWK set source"
+rejects "collector.analyticsApi.auth.jwks" --set collector.analyticsApi.enabled=true
+case="local-grpc with the data API and no JWK set source"
+rejects "collector.dataApi.auth.jwks" --set collector.dataApi.enabled=true
+case="analytics API with two JWK set sources"
+rejects "collector.analyticsApi.auth.jwks" --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" --set collector.analyticsApi.auth.jwks.url=https://idp.example.com/jwks.json
+case="data API caSecret without url"
+rejects "collector.dataApi.auth.jwks.caSecret" --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile" --set collector.dataApi.auth.jwks.caSecret=ca
+case="analytics API http url"
+rejects "collector.analyticsApi.auth.jwks.url" --set collector.analyticsApi.enabled=true --set collector.analyticsApi.auth.jwks.url=http://idp.example.com/jwks.json
+case="agent and analytics API accept the same tokens"
+rejects "collector.ingest.auth and collector.analyticsApi.auth accept the same tokens" "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" --set collector.analyticsApi.auth.requiredRole=cost-agent
+case="analytics and data API accept the same tokens"
+rejects "collector.analyticsApi.auth and collector.dataApi.auth accept the same tokens" --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile" --set collector.dataApi.auth.requiredRole=cost-reader
+case="agent and analytics API: same role, other JWK set"
+render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.analyticsApi.enabled=true --set collector.analyticsApi.auth.jwks.existingSecret=api-jwks --set collector.analyticsApi.auth.requiredRole=cost-agent
+has "--auth-analytics-api-required-role=cost-agent"
 case="local-grpc: agent verifier off, same role as the agent"
-render --set collector.externalApi.enabled=true --set-file collector.externalApi.auth.jwks.value="$jwksfile" --set collector.externalApi.auth.requiredRole=cost-agent
-has "--auth-external-api-required-role=cost-agent"
+render --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" --set collector.analyticsApi.auth.requiredRole=cost-agent
+has "--auth-analytics-api-required-role=cost-agent"
 
 case="local-grpc with both APIs and jwks.value"
-render --set collector.externalApi.enabled=true --set-file collector.externalApi.auth.jwks.value="$jwksfile" \
-  --set collector.publicApi.enabled=true --set-file collector.publicApi.auth.jwks.value="$jwksfile"
-has "--external-api-enabled=true"
-has "--public-api-enabled=true"
-has "--auth-external-api-jwks-file=/var/run/cost-collector/external-api-jwks/jwks.json"
-has "--auth-public-api-jwks-file=/var/run/cost-collector/public-api-jwks/jwks.json"
-has "name: t-cost-collector-collector-external-api-jwks"
-has "name: t-cost-collector-collector-public-api-jwks"
-has "checksum/external-api-jwks:"
-has "checksum/public-api-jwks:"
-has "mountPath: /var/run/cost-collector/external-api-jwks"
-has "mountPath: /var/run/cost-collector/public-api-jwks"
-hasnot "--auth-jwks"
-hasnot "--auth-external-api-required-role"
-hasnot "--auth-public-api-required-role"
-hasnot "--auth-external-api-tenant-claim"
+render --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" \
+  --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile"
+has "--analytics-api-enabled=true"
+has "--data-api-enabled=true"
+has "--auth-analytics-api-jwks-file=/var/run/cost-collector/analytics-api-jwks/jwks.json"
+has "--auth-data-api-jwks-file=/var/run/cost-collector/data-api-jwks/jwks.json"
+has "name: t-cost-collector-collector-analytics-api-jwks"
+has "name: t-cost-collector-collector-data-api-jwks"
+has "checksum/analytics-api-jwks:"
+has "checksum/data-api-jwks:"
+has "mountPath: /var/run/cost-collector/analytics-api-jwks"
+has "mountPath: /var/run/cost-collector/data-api-jwks"
+hasnot "--auth-ingest-jwks"
+hasnot "--auth-analytics-api-required-role"
+hasnot "--auth-data-api-required-role"
+hasnot "--auth-analytics-api-tenant-claim"
 hasnot "checksum/jwks:"
 hasnot "--api-enabled"
 
-case="local-grpc with only the public API"
-render --set collector.publicApi.enabled=true --set-file collector.publicApi.auth.jwks.value="$jwksfile"
-has "--public-api-enabled=true"
-hasnot "--external-api-enabled"
-hasnot "external-api-jwks"
+case="local-grpc with only the data API"
+render --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile"
+has "--data-api-enabled=true"
+hasnot "--analytics-api-enabled"
+hasnot "analytics-api-jwks"
 
-case="remote-nats with the external API and jwks.url and caSecret"
-render "${nats[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.externalApi.enabled=true \
-  --set collector.externalApi.auth.jwks.url=https://idp.example.com/jwks.json --set collector.externalApi.auth.jwks.caSecret=idp-ca
-has "--auth-jwks-file=/var/run/cost-collector/jwks/jwks.json"
-has "--auth-external-api-jwks-url=https://idp.example.com/jwks.json"
-has "--auth-external-api-jwks-ca-file=/var/run/cost-collector/external-api-jwks-ca/ca.crt"
-has "mountPath: /var/run/cost-collector/external-api-jwks-ca"
-hasnot "--auth-external-api-jwks-file"
+case="remote-nats with the analytics API and jwks.url and caSecret"
+render "${nats[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.analyticsApi.enabled=true \
+  --set collector.analyticsApi.auth.jwks.url=https://idp.example.com/jwks.json --set collector.analyticsApi.auth.jwks.caSecret=idp-ca
+has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/jwks.json"
+has "--auth-analytics-api-jwks-url=https://idp.example.com/jwks.json"
+has "--auth-analytics-api-jwks-ca-file=/var/run/cost-collector/analytics-api-jwks-ca/ca.crt"
+has "mountPath: /var/run/cost-collector/analytics-api-jwks-ca"
+hasnot "--auth-analytics-api-jwks-file"
 
-case="remote-grpc with changed public API auth values"
-render "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.publicApi.enabled=true \
-  --set collector.publicApi.auth.jwks.existingSecret=api-jwks --set collector.publicApi.auth.jwks.refreshInterval=5m \
-  --set collector.publicApi.auth.jwks.minRefreshInterval=2m --set collector.publicApi.auth.issuer=https://platform.example.com \
-  --set collector.publicApi.auth.audience=cost-ui --set collector.publicApi.auth.tenantClaim=org --set collector.publicApi.auth.roleClaim=roles \
-  --set collector.publicApi.auth.requiredRole=user --set 'collector.publicApi.auth.algorithms={ES256}' --set collector.publicApi.auth.clockSkew=30s
+case="remote-grpc with changed data API auth values"
+render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.dataApi.enabled=true \
+  --set collector.dataApi.auth.jwks.existingSecret=api-jwks --set collector.dataApi.auth.jwks.refreshInterval=5m \
+  --set collector.dataApi.auth.jwks.minRefreshInterval=2m --set collector.dataApi.auth.issuer=https://platform.example.com \
+  --set collector.dataApi.auth.audience=cost-ui --set collector.dataApi.auth.tenantClaim=org --set collector.dataApi.auth.roleClaim=roles \
+  --set collector.dataApi.auth.requiredRole=user --set 'collector.dataApi.auth.algorithms={ES256}' --set collector.dataApi.auth.clockSkew=30s
 has "secretName: api-jwks"
-has "--auth-public-api-jwks-refresh-interval=5m"
-has "--auth-public-api-jwks-min-refresh-interval=2m"
-has "--auth-public-api-issuer=https://platform.example.com"
-has "--auth-public-api-audience=cost-ui"
-has "--auth-public-api-tenant-claim=org"
-has "--auth-public-api-role-claim=roles"
-has "--auth-public-api-required-role=user"
-has "--auth-public-api-algorithms=ES256"
-has "--auth-public-api-clock-skew=30s"
-hasnot "--auth-required-role"
+has "--auth-data-api-jwks-refresh-interval=5m"
+has "--auth-data-api-jwks-min-refresh-interval=2m"
+has "--auth-data-api-issuer=https://platform.example.com"
+has "--auth-data-api-audience=cost-ui"
+has "--auth-data-api-tenant-claim=org"
+has "--auth-data-api-role-claim=roles"
+has "--auth-data-api-required-role=user"
+has "--auth-data-api-algorithms=ES256"
+has "--auth-data-api-clock-skew=30s"
+hasnot "--auth-ingest-required-role"
 
 case="agent with the default tenant claim"
 render --set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:443 --set agent.token.value=x
@@ -323,10 +323,10 @@ render --set mode=remote-nats --set collector.enabled=false --set agent.transpor
 has "--token-tenant-claim=org"
 
 # ClickHouse users from AWS Secrets Manager through External Secrets (collector.clickhouse.externalSecret).
-chgrpc=("${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" --set collector.clickhouse.url=clickhouse://ch:9000)
+chgrpc=("${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.clickhouse.url=clickhouse://ch:9000)
 es=(--set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.region=eu-west-1)
 case="externalSecret without url"
-rejects "collector.clickhouse.externalSecret needs collector.clickhouse.url" "${grpc[@]}" --set-file collector.auth.jwks.value="$jwksfile" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s
+rejects "collector.clickhouse.externalSecret needs collector.clickhouse.url" "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s
 case="externalSecret without secret"
 rejects "collector.clickhouse.externalSecret.secret" "${chgrpc[@]}" "${es[@]}"
 case="externalSecret without region"
@@ -387,11 +387,11 @@ render -n ns-check "${chgrpc[@]}" --set collector.replicaCount=3 --set collector
   --set collector.http.ingress.enabled=true --set 'collector.http.ingress.hosts={h.example.com}' \
   --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.region=eu-west-1 \
   --set collector.clickhouse.externalSecret.secret=a --set collector.clickhouse.externalSecret.migrateSecret=b \
-  --set collector.externalApi.enabled=true --set-file collector.externalApi.auth.jwks.value="$jwksfile" \
-  --set collector.publicApi.enabled=true --set-file collector.publicApi.auth.jwks.value="$jwksfile"
+  --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" \
+  --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile"
 allns
 case="namespace remote-nats collector"
-render -n ns-check "${nats[@]}" --set-file collector.auth.jwks.value="$jwksfile" \
+render -n ns-check "${nats[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" \
   --set collector.nats.websocket.ingress.enabled=true --set 'collector.nats.websocket.ingress.hosts={n.example.com}'
 allns
 

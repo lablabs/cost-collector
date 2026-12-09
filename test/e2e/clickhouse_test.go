@@ -56,7 +56,7 @@ var _ = Describe("ClickHouse storage", Ordered, func() {
 		Expect(utils.KubectlApply("-n", namespace, "create", "secret", "generic", "ch-creds",
 			"--from-literal=username=cost", "--from-literal=password=e2e-p@ss")).To(Succeed())
 
-		By("installing the Helm chart in local-grpc mode with ClickHouse and the external API")
+		By("installing the Helm chart in local-grpc mode with ClickHouse and the analytics API")
 		_, publicJWKS, err := authKeys()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(helmInstall(release, namespace,
@@ -64,8 +64,8 @@ var _ = Describe("ClickHouse storage", Ordered, func() {
 			"--set", "agent.report.window="+reportWindow,
 			"--set", "collector.clickhouse.url=clickhouse://clickhouse.clickhouse:9000",
 			"--set", "collector.clickhouse.existingSecret=ch-creds",
-			"--set", "collector.externalApi.enabled=true",
-			"--set-file", "collector.externalApi.auth.jwks.value="+publicJWKS,
+			"--set", "collector.analyticsApi.enabled=true",
+			"--set-file", "collector.analyticsApi.auth.jwks.value="+publicJWKS,
 			// Run the node cost job every minute, so node_cost fills within the timeout.
 			"--set", "collector.cost.schedule=0 * * * * *",
 		)).To(Succeed())
@@ -165,7 +165,7 @@ var _ = Describe("ClickHouse storage", Ordered, func() {
 		Expect(n).To(BeZero(), "every report_id starts with the cluster ID")
 	})
 
-	It("serves the allocation of the node cost rows through the external API", func() {
+	It("serves the allocation of the node cost rows through the analytics API", func() {
 		By("waiting for the node cost job to write node_cost rows")
 		Eventually(func(g Gomega) {
 			n, err := queryCount("SELECT count() FROM k8s_cost.node_cost FINAL WHERE tenant_id='local'")
@@ -177,7 +177,7 @@ var _ = Describe("ClickHouse storage", Ordered, func() {
 		token, err := signToken("--tenant-id", "local", "--role", "cost-reader")
 		Expect(err).NotTo(HaveOccurred())
 		now := time.Now()
-		url := fmt.Sprintf("http://%s-cost-collector-collector.%s:8080/api/v1/external/allocation?from=%d&to=%d&aggregate=namespace",
+		url := fmt.Sprintf("http://%s-cost-collector-collector.%s:8080/api/v1/analytics/allocation?from=%d&to=%d&aggregate=namespace",
 			release, namespace, now.Add(-time.Hour).UnixMilli(), now.UnixMilli())
 		out, err := curlInCluster(namespace, "-H", "Authorization: Bearer "+token,
 			"-w", "\nHTTP_STATUS:%{http_code}", url)

@@ -83,7 +83,7 @@ var _ = Describe("remote-nats mode", Ordered, func() {
 		Expect(helmInstall(collectorRelease, collectorNS,
 			"--set", "mode=remote-nats",
 			"--set", "agent.enabled=false",
-			"--set-file", "collector.auth.jwks.value="+publicJWKS,
+			"--set-file", "collector.ingest.auth.jwks.value="+publicJWKS,
 			"--set", "collector.replicaCount=3",
 			"--set", "collector.nats.issuerSeed.value="+seed,
 			"--set", "collector.nats.websocket.ingress.enabled=true",
