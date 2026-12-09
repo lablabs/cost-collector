@@ -64,7 +64,7 @@
             "type": "json",
             "source": "url",
             "format": "table",
-            "url": "/api/v1/external/allocation/values?field=cluster&from=${__from}&to=${__to}",
+            "url": "/api/v1/analytics/allocation/values?field=cluster&from=${__from}&to=${__to}",
             "url_options": {
               "method": "GET",
               "data": ""
@@ -85,7 +85,7 @@
             ]
           }
         },
-        "definition": "/api/v1/external/allocation/values?field=cluster&from=${__from}&to=${__to}",
+        "definition": "/api/v1/analytics/allocation/values?field=cluster&from=${__from}&to=${__to}",
         "refresh": 2,
         "sort": 1,
         "multi": true,
@@ -112,7 +112,7 @@
             "type": "json",
             "source": "url",
             "format": "table",
-            "url": "/api/v1/external/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
+            "url": "/api/v1/analytics/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
             "url_options": {
               "method": "GET",
               "data": ""
@@ -128,7 +128,7 @@
             ]
           }
         },
-        "definition": "/api/v1/external/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
+        "definition": "/api/v1/analytics/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
         "refresh": 2,
         "sort": 1,
         "multi": true,
@@ -192,7 +192,7 @@
             "type": "json",
             "source": "url",
             "format": "table",
-            "url": "/api/v1/external/allocation/label-keys?from=${__from}&to=${__to}&cluster=${cluster:csv}&namespace=${namespace:csv}",
+            "url": "/api/v1/analytics/allocation/label-keys?from=${__from}&to=${__to}&cluster=${cluster:csv}&namespace=${namespace:csv}",
             "url_options": {
               "method": "GET",
               "data": ""
@@ -208,7 +208,7 @@
             ]
           }
         },
-        "definition": "/api/v1/external/allocation/label-keys?from=${__from}&to=${__to}&cluster=${cluster:csv}&namespace=${namespace:csv}",
+        "definition": "/api/v1/analytics/allocation/label-keys?from=${__from}&to=${__to}&cluster=${cluster:csv}&namespace=${namespace:csv}",
         "refresh": 2,
         "sort": 0,
         "multi": false,
@@ -240,7 +240,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&namespace=${namespace:csv}&step=${interval}&format=wide&metric=cost&aggregate=label:${app_label}",
+          "url": "/api/v1/analytics/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&namespace=${namespace:csv}&step=${interval}&format=wide&metric=cost&aggregate=label:${app_label}",
           "url_options": {
             "method": "GET",
             "data": ""
@@ -384,7 +384,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&step=${interval}&format=wide&metric=cost&aggregate=cluster,node_pool",
+          "url": "/api/v1/analytics/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&step=${interval}&format=wide&metric=cost&aggregate=cluster,node_pool",
           "url_options": {
             "method": "GET",
             "data": ""

@@ -3,7 +3,7 @@
     {
       "name": "DS_INFINITY",
       "label": "Infinity",
-      "description": "Infinity data source with the base URL of the cost-collector and a bearer token of the external API",
+      "description": "Infinity data source with the base URL of the cost-collector and a bearer token of the analytics API",
       "type": "datasource",
       "pluginId": "yesoreyeram-infinity-datasource",
       "pluginName": "Infinity"
@@ -86,7 +86,7 @@
             "type": "json",
             "source": "url",
             "format": "table",
-            "url": "/api/v1/external/allocation/values?field=cluster&from=${__from}&to=${__to}",
+            "url": "/api/v1/analytics/allocation/values?field=cluster&from=${__from}&to=${__to}",
             "url_options": {
               "method": "GET",
               "data": ""
@@ -102,7 +102,7 @@
             ]
           }
         },
-        "definition": "/api/v1/external/allocation/values?field=cluster&from=${__from}&to=${__to}",
+        "definition": "/api/v1/analytics/allocation/values?field=cluster&from=${__from}&to=${__to}",
         "refresh": 2,
         "sort": 1,
         "multi": true,
@@ -128,7 +128,7 @@
             "type": "json",
             "source": "url",
             "format": "table",
-            "url": "/api/v1/external/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
+            "url": "/api/v1/analytics/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
             "url_options": {
               "method": "GET",
               "data": ""
@@ -144,7 +144,7 @@
             ]
           }
         },
-        "definition": "/api/v1/external/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
+        "definition": "/api/v1/analytics/allocation/values?field=namespace&from=${__from}&to=${__to}&cluster=${cluster:csv}",
         "refresh": 2,
         "sort": 1,
         "multi": true,
@@ -251,7 +251,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&exclude_daemonsets=${exclude_daemonsets}",
+          "url": "/api/v1/analytics/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&exclude_daemonsets=${exclude_daemonsets}",
           "url_options": {
             "method": "GET",
             "data": ""
@@ -281,7 +281,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&exclude_daemonsets=${exclude_daemonsets}",
+          "url": "/api/v1/analytics/allocation?from=${__from}&to=${__to}&cluster=${cluster:csv}&exclude_daemonsets=${exclude_daemonsets}",
           "url_options": {
             "method": "GET",
             "data": ""
@@ -431,7 +431,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&step=${step}&aggregate=cluster&format=wide&metric=cost_per_hour&cluster=${cluster:csv}&exclude_daemonsets=${exclude_daemonsets}",
+          "url": "/api/v1/analytics/allocation?from=${__from}&to=${__to}&step=${step}&aggregate=cluster&format=wide&metric=cost_per_hour&cluster=${cluster:csv}&exclude_daemonsets=${exclude_daemonsets}",
           "url_options": {
             "method": "GET",
             "data": ""
@@ -508,7 +508,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&step=${step}&aggregate=namespace&format=wide&metric=cost_per_hour&cluster=${cluster:csv}&namespace=${namespace:csv}&exclude_daemonsets=${exclude_daemonsets}",
+          "url": "/api/v1/analytics/allocation?from=${__from}&to=${__to}&step=${step}&aggregate=namespace&format=wide&metric=cost_per_hour&cluster=${cluster:csv}&namespace=${namespace:csv}&exclude_daemonsets=${exclude_daemonsets}",
           "url_options": {
             "method": "GET",
             "data": ""
@@ -587,7 +587,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&aggregate=workload&format=long&cluster=${cluster:csv}&namespace=${namespace:csv}&exclude_daemonsets=${exclude_daemonsets}",
+          "url": "/api/v1/analytics/allocation?from=${__from}&to=${__to}&aggregate=workload&format=long&cluster=${cluster:csv}&namespace=${namespace:csv}&exclude_daemonsets=${exclude_daemonsets}",
           "url_options": {
             "method": "GET",
             "data": ""
@@ -729,7 +729,7 @@
           "type": "json",
           "source": "url",
           "format": "table",
-          "url": "/api/v1/external/allocation?from=${__from}&to=${__to}&aggregate=label:app&format=long&cluster=${cluster:csv}&namespace=${namespace:csv}&exclude_daemonsets=${exclude_daemonsets}",
+          "url": "/api/v1/analytics/allocation?from=${__from}&to=${__to}&aggregate=label:app&format=long&cluster=${cluster:csv}&namespace=${namespace:csv}&exclude_daemonsets=${exclude_daemonsets}",
           "url_options": {
             "method": "GET",
             "data": ""

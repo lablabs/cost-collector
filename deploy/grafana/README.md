@@ -1,21 +1,21 @@
 # Grafana dashboard: cost allocation
 
 `cost-allocation.json` shows the cost of a cluster by namespace, workload and label.
-It reads the external API of the cost-collector ([cost endpoints](../../docs/protocol/public-api.md#cost-endpoints)) with the Infinity data source.
+It reads the analytics API of the cost-collector ([cost endpoints](../../docs/protocol/http-apis.md#cost-endpoints)) with the Infinity data source.
 The model is in [cost-model.md](../../docs/protocol/cost-model.md).
 
 ## Requirements
 
 - Grafana 11 or 12.
 - The plugin `yesoreyeram-infinity-datasource` (Infinity).
-- A cost-collector with ClickHouse (`--clickhouse-url`), the external API (`--external-api-enabled`) and the node cost job. Grafana must reach its HTTP port.
-- A token for the external API: role `cost-reader`, the tenants that you want to read.
+- A cost-collector with ClickHouse (`--clickhouse-url`), the analytics API (`--analytics-api-enabled`) and the node cost job. Grafana must reach its HTTP port.
+- A token for the analytics API: role `cost-reader`, the tenants that you want to read.
 
 ## Set up the data source
 
 1. Install the plugin: `grafana cli plugins install yesoreyeram-infinity-datasource`, or install it in the Grafana UI.
 2. Add a data source of type Infinity.
-3. Set **Base URL** to the HTTP address of the collector, for example `https://cost.example.com`. When Grafana runs in the same cluster, use the Service: `http://<release>-collector.<namespace>.svc.cluster.local:8080`. Then the collector needs no Ingress. The dashboard queries use paths that start with `/api/v1/external/`. Infinity adds the base URL.
+3. Set **Base URL** to the HTTP address of the collector, for example `https://cost.example.com`. When Grafana runs in the same cluster, use the Service: `http://<release>-collector.<namespace>.svc.cluster.local:8080`. Then the collector needs no Ingress. The dashboard queries use paths that start with `/api/v1/analytics/`. Infinity adds the base URL.
 4. Under **Network**, set **Allowed hosts** to the same address. Infinity blocks all other hosts.
 5. Under **Headers**, add a secure header with the name `Authorization` and the value `Bearer <token>`. Replace `<token>` with the token. Grafana stores the value encrypted.
 6. Select **Save & test**.
@@ -88,7 +88,7 @@ The script reads these environment variables. When `GRAFANA_PASSWORD` is not set
 | `GRAFANA_USER` | Grafana admin user | `admin` |
 | `GRAFANA_PASSWORD` | Grafana admin password | required |
 | `GRAFANA_COLLECTOR_URL` | Collector HTTP address that Grafana can reach, for example `http://cost-collector-collector.cost-collector.svc.cluster.local:8080` | required |
-| `GRAFANA_COLLECTOR_TOKEN` | Cost-reader token of the external API. Grafana stores it encrypted. | required |
+| `GRAFANA_COLLECTOR_TOKEN` | Cost-reader token of the analytics API. Grafana stores it encrypted. | required |
 
 ## EKS Cost Collector v1 (`dashboards/eks-cost-collector-v1.json`)
 
@@ -111,15 +111,15 @@ The time series panels align the buckets to UTC multiples of the interval. The f
 
 ## Filter variables
 
-The API parameter `filter` takes the OpenCost filter syntax (see `docs/protocol/public-api.md`, "Filter syntax"). Use it to limit panels and the lists of other variables by a label.
+The API parameter `filter` takes the OpenCost filter syntax (see `docs/protocol/http-apis.md`, "Filter syntax"). Use it to limit panels and the lists of other variables by a label.
 
 Example: a variable `environment` (pod label `example.com/environment`) limits the panels and the `team` list.
 
 | Setting | Value |
 |---|---|
-| `environment` query | `/api/v1/external/allocation/values?field=label:example.com/environment&from=${__from}&to=${__to}&cluster=${cluster:csv}` |
+| `environment` query | `/api/v1/analytics/allocation/values?field=label:example.com/environment&from=${__from}&to=${__to}&cluster=${cluster:csv}` |
 | `environment` options | Multi-select, Include All, custom all value `"*"` (with the quotes) |
-| `team` query | `/api/v1/external/allocation/values?field=label:example.com/team&from=${__from}&to=${__to}&cluster=${cluster:csv}&filter=label[example.com/environment]:${environment:doublequote}` |
+| `team` query | `/api/v1/analytics/allocation/values?field=label:example.com/team&from=${__from}&to=${__to}&cluster=${cluster:csv}&filter=label[example.com/environment]:${environment:doublequote}` |
 | Panel URL | `...&aggregate=label:example.com/team&filter=label[example.com/environment]:${environment:doublequote}` |
 
 - `${environment:doublequote}` gives `"prod","staging"`.

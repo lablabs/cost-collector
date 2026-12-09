@@ -13,7 +13,7 @@
 #   GRAFANA_USER             Grafana admin user. Default: admin
 #   GRAFANA_PASSWORD         Grafana admin password (required). It is used only in the curl calls.
 #   GRAFANA_COLLECTOR_URL    Collector HTTP address that Grafana can reach (required).
-#   GRAFANA_COLLECTOR_TOKEN  Cost-reader token of the external API (required). Grafana stores it encrypted.
+#   GRAFANA_COLLECTOR_TOKEN  Cost-reader token of the analytics API (required). Grafana stores it encrypted.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
