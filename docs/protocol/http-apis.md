@@ -1,27 +1,29 @@
-# HTTP APIs: external and public
+# HTTP APIs: analytics and data
 
 Status: base implemented, 2026-12-04. Split into two APIs, 2026-12-07.
 
-`cost-collector` serves two HTTP APIs on the `--listen-address` port:
+`cost-collector` serves two HTTP APIs on the `--listen-address` port.
+The **analytics** API is shaped for charts: rows over time, grouped. The **data** API is shaped for applications: resources, pagination and, later, realtime.
+The third collector API is **ingest**: the agents send their reports over gRPC or NATS (see [grpc.md](grpc.md) and [nats.md](nats.md)).
 
 | API | Path | Callers | Enable flag | Auth flags | Chart values | Default role |
 |---|---|---|---|---|---|---|
-| External API | `/api/v1/external/` | Grafana, scripts, services | `--external-api-enabled` | `--auth-external-api-*` | `collector.externalApi.*` | `cost-reader` |
-| Public API | `/api/v1/public/` | the platform UI, browsers | `--public-api-enabled` | `--auth-public-api-*` | `collector.publicApi.*` | `cost-user` |
+| Analytics API | `/api/v1/analytics/` | Grafana, scripts, services | `--analytics-api-enabled` | `--auth-analytics-api-*` | `collector.analyticsApi.*` | `cost-reader` |
+| Data API | `/api/v1/data/` | the platform UI, browsers | `--data-api-enabled` | `--auth-data-api-*` | `collector.dataApi.*` | `cost-user` |
 
 The base has authentication, tenant checks, the error format and a Swagger UI.
-The endpoints are `GET /api/v1/external/whoami`, `GET /api/v1/public/whoami` and the two [cost endpoints](#cost-endpoints) of the external API.
-The designs are in [the public API design](../superpowers/specs/2026-12-04-public-api-design.md) and [the token design](../superpowers/specs/2026-12-07-token-types-design.md).
+The endpoints are `GET /api/v1/analytics/whoami`, `GET /api/v1/data/whoami` and the two [cost endpoints](#cost-endpoints) of the analytics API.
+The designs are in [the data API design](../superpowers/specs/2026-12-04-public-api-design.md) and [the token design](../superpowers/specs/2026-12-07-token-types-design.md).
 
 Both APIs are off by default. Each API always checks the token of each request. It has no mode without auth.
 The collector does not issue tokens, rotate keys or revoke tokens. It loads the public JWK sets and verifies the tokens.
 
 ## Flags
 
-Each flag has an env variable `COST_COLLECTOR_<FLAG>`, for example `COST_COLLECTOR_AUTH_EXTERNAL_API_JWKS_URL`.
+Each flag has an env variable `COST_COLLECTOR_<FLAG>`, for example `COST_COLLECTOR_AUTH_ANALYTICS_API_JWKS_URL`.
 See the rows in the [README](../../README.md#cost-collector). For the chart values, see the [README](../../README.md#helm-values).
 
-The `--auth-external-api-*` and `--auth-public-api-*` flags work like the `--auth-*` flags of the agents in [auth.md](auth.md).
+The `--auth-analytics-api-*` and `--auth-data-api-*` flags work like the `--auth-ingest-*` flags of the agents in [auth.md](auth.md).
 Each API has its own JWK set source, refresh period and claim rules, and its own verifier.
 The three verifiers do not change each other. They can load the same JWK set URL.
 
@@ -36,11 +38,11 @@ Two rules differ:
 | tenant claim | Name from `--auth-<api>-tenant-claim` (default `tenant_id`). A string or an array of strings. Each value is a tenant that the token may read. |
 
 An API token has more than one tenant when the claim is an array.
-The `--auth-*` verifier of the agents stays single-tenant. Its tenant claim must be a string.
+The `--auth-ingest-*` verifier of the agents stays single-tenant. Its tenant claim must be a string.
 
 ## Token separation
 
-A token must pass only one verifier: the agent verifier, the external API verifier or the public API verifier.
+A token must pass only one verifier: the agent verifier, the analytics API verifier or the data API verifier.
 At start, the collector compares each pair of enabled verifiers. Start fails when both verifiers of a pair have all of these:
 
 - the same JWK set source (the same file or the same URL),
@@ -49,12 +51,12 @@ At start, the collector compares each pair of enabled verifiers. Start fails whe
 - the same required role.
 
 One difference is enough. The default roles (`cost-agent`, `cost-reader`, `cost-user`) are different, so one shared JWK set works with the defaults.
-The agent verifier counts only when it is in use: with `--nats-enabled` or a gRPC listener with `auth=token`.
+The agent verifier counts only when it is in use: with `--ingest-nats-enabled` or a gRPC listener with `auth=token`.
 The chart runs the same check at render time.
 
 ## Tenant path rule
 
-An endpoint with one tenant uses the path `/api/v1/external/tenants/{tenant}/...` or `/api/v1/public/tenants/{tenant}/...`.
+An endpoint with one tenant uses the path `/api/v1/analytics/tenants/{tenant}/...` or `/api/v1/data/tenants/{tenant}/...`.
 The `RequireTenant` middleware compares `{tenant}` with the tenants of the token.
 If `{tenant}` is not in the token, the API answers `403` with `tenant not allowed`.
 The handler never reads a tenant from the query string or the body.
@@ -115,8 +117,8 @@ The Swagger UI sends the token in the `Authorization` header. Use the Authorize 
 
 ## Cost endpoints
 
-The external API serves the cost allocation of [the cost model](cost-model.md). The role is `cost-reader`.
-The routes are in `externalRoutes`. They need the external API (`--external-api-enabled`) and ClickHouse (`--clickhouse-url`).
+The analytics API serves the cost allocation of [the cost model](cost-model.md). The role is `cost-reader`.
+The routes are in `analyticsRoutes`. They need the analytics API (`--analytics-api-enabled`) and ClickHouse (`--clickhouse-url`).
 Without ClickHouse, all cost endpoints answer `503` with `storage not configured`.
 
 ### Tenant rule of the cost endpoints
@@ -127,7 +129,7 @@ No parameter selects a tenant. A request with the parameter `tenant` gets `400`.
 A token without tenants gets `403` with `no tenant in token`.
 Each row has the field `tenant`.
 
-### `GET /api/v1/external/allocation`
+### `GET /api/v1/analytics/allocation`
 
 | Parameter | Values | Default |
 |---|---|---|
@@ -186,7 +188,7 @@ The object has `time` (epoch milliseconds) and one field for each series. The va
 - With more than one tenant in the answer, each name starts with `<tenant>/`.
 - Each object has all series. A missing value is `0`.
 
-### `GET /api/v1/external/allocation/values`
+### `GET /api/v1/analytics/allocation/values`
 
 This endpoint gives the values of a group field, for Grafana variables.
 
@@ -199,7 +201,7 @@ This endpoint gives the values of a group field, for Grafana variables.
 
 The answer is `{"data": [{"value": "..."}]}`, sorted. For `field=cluster`, each item also has `text`: the cluster name, or the ID without a name. A Grafana variable shows `text` and sends `value`.
 
-### `GET /api/v1/external/allocation/label-keys`
+### `GET /api/v1/analytics/allocation/label-keys`
 
 This endpoint lists the pod label keys, for the Grafana variable of the group label.
 
@@ -289,8 +291,8 @@ The dashboard and the Infinity data source setup are in [deploy/grafana](../../d
 ## Add an endpoint
 
 1. Write a failing test in `internal/collector/api`.
-2. Write the handler. Register it in `externalRoutes`, `publicRoutes` or both (`router.go`). Each function adds the base path and the `Authenticate` middleware of its API. Add `RequireTenant` for a path with `{tenant}`.
-3. Add swag annotations on the handler: `@Summary`, `@Security BearerAuth`, `@Produce`, `@Success`, `@Failure` and `@Router`. The base path is `/api/v1`, so write `@Router /external/whoami [get]`. Add one `@Router` line for each API that serves the handler.
+2. Write the handler. Register it in `analyticsRoutes`, `dataRoutes` or both (`router.go`). Each function adds the base path and the `Authenticate` middleware of its API. Add `RequireTenant` for a path with `{tenant}`.
+3. Add swag annotations on the handler: `@Summary`, `@Security BearerAuth`, `@Produce`, `@Success`, `@Failure` and `@Router`. The base path is `/api/v1`, so write `@Router /analytics/whoami [get]`. Add one `@Router` line for each API that serves the handler.
 4. Use `ErrorResponse` for each error answer.
 5. Run `mise run generate`. It runs `swag fmt` and `swag init`, and writes `internal/collector/api/docs`.
 6. Commit the generated files with the code. Do not edit them by hand. `mise run generate:check` fails in CI when they differ.
@@ -308,14 +310,14 @@ cost-collector jwks generate --alg ES256 --kid dev-1 \
 cost-collector token sign --jwks private.jwks.json \
   --tenant-id a --tenant-id b --role cost-reader > api-token
 
-# 3. Run the collector with the external API.
+# 3. Run the collector with the analytics API.
 cost-collector serve \
-  --external-api-enabled \
-  --auth-external-api-jwks-file public.jwks.json
+  --analytics-api-enabled \
+  --auth-analytics-api-jwks-file public.jwks.json
 
-# 4. Call the external API.
+# 4. Call the analytics API.
 curl -H "Authorization: Bearer $(cat api-token)" \
-  http://127.0.0.1:8080/api/v1/external/whoami
+  http://127.0.0.1:8080/api/v1/analytics/whoami
 ```
 
 The answer has this shape:

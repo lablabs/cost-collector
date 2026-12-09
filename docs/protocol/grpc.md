@@ -21,7 +21,7 @@ The design is in [the transport design](../superpowers/specs/2026-12-01-agent-co
 
 ## Listeners
 
-The flag `--grpc-listen` defines one listener. Repeat the flag for more listeners.
+The flag `--ingest-grpc-listen` defines one listener. Repeat the flag for more listeners.
 No flag means no gRPC server.
 
 ```text
@@ -39,7 +39,7 @@ The env variable `COST_COLLECTOR_GRPC_LISTEN` takes one spec only. Use the flag 
 Examples:
 
 ```bash
-cost-collector serve --grpc-listen tcp://0.0.0.0:9090 --grpc-listen unix:///run/cost/grpc.sock
+cost-collector serve --ingest-grpc-listen tcp://0.0.0.0:9090 --ingest-grpc-listen unix:///run/cost/grpc.sock
 ```
 
 Each listener serves plaintext HTTP/2 (h2c). TLS ends at the ingress or the gateway.

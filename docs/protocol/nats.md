@@ -3,8 +3,8 @@
 Status: decided, 2026-12-01. All versions and dates are as of this date (nats-server v2.15.3).
 
 The collector always runs an embedded NATS server with JetStream. The job runner keeps the stream `COST_JOBS` on it in every chart mode.
-The flag `--nats-enabled` opens the server to the agents: it adds the client and WebSocket listeners, the auth callout and the stream `COST_INGEST`.
-The chart sets `--nats-enabled=true` only in mode `remote-nats`.
+The flag `--ingest-nats-enabled` opens the server to the agents: it adds the client and WebSocket listeners, the auth callout and the stream `COST_INGEST`.
+The chart sets `--ingest-nats-enabled=true` only in mode `remote-nats`.
 
 In mode `remote-nats`, `cost-agent` publishes data to the embedded NATS server in `cost-collector`.
 The collector stores the data in a JetStream stream and reads it with one consumer.

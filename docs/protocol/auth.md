@@ -9,7 +9,7 @@ The collector never holds a private key for agent tokens.
 
 The `local-grpc` Unix socket has no auth. See [grpc.md](grpc.md).
 
-This verifier is single-tenant: the tenant claim is one string. The external API (`--auth-external-api-*`) and the public API (`--auth-public-api-*`) have their own verifiers and allow a tenant claim that is an array. A token must pass only one of the three verifiers. See [public-api.md](public-api.md#token-separation).
+This verifier is single-tenant: the tenant claim is one string. The analytics API (`--auth-analytics-api-*`) and the data API (`--auth-data-api-*`) have their own verifiers and allow a tenant claim that is an array. A token must pass only one of the three verifiers. See [http-apis.md](http-apis.md#token-separation).
 
 ## Token format
 
@@ -17,7 +17,7 @@ Header:
 
 | Field | Rule |
 |---|---|
-| `alg` | Required. It must be in `--auth-algorithms` (default `ES256`, `EdDSA`, `RS256`). It must match the `alg` of the selected key, when the key has one. `none` and `HS*` are always rejected. |
+| `alg` | Required. It must be in `--auth-ingest-algorithms` (default `ES256`, `EdDSA`, `RS256`). It must match the `alg` of the selected key, when the key has one. `none` and `HS*` are always rejected. |
 | `kid` | Required. It selects the key in the JWK set. |
 | `typ` | Optional. Not checked. |
 
@@ -28,15 +28,15 @@ Claims:
 | `exp` | Required. It must be after now minus the clock skew. |
 | `nbf` | Optional. When present, it must be before now plus the clock skew. |
 | `iat` | Optional. The verifier rejects it when it is more than the clock skew in the future. |
-| `iss` | Checked when `--auth-issuer` is set. Exact match. |
-| `aud` | Checked when `--auth-audience` is set. The `aud` claim (string or array) must contain the value. |
+| `iss` | Checked when `--auth-ingest-issuer` is set. Exact match. |
+| `aud` | Checked when `--auth-ingest-audience` is set. The `aud` claim (string or array) must contain the value. |
 | `sub` | Optional. The collector logs it when present. |
 | `jti` | Optional. The collector logs it when present. |
-| tenant claim | Name from `--auth-tenant-claim` (default `tenant_id`). Required. A string that is a safe subject token: not empty, and no `.`, `*`, `>`, whitespace or control characters. |
-| role claim | Name from `--auth-role-claim` (default `role`). Required. A string or an array of strings. It must contain the value of `--auth-required-role` (default `cost-agent`). |
+| tenant claim | Name from `--auth-ingest-tenant-claim` (default `tenant_id`). Required. A string that is a safe subject token: not empty, and no `.`, `*`, `>`, whitespace or control characters. |
+| role claim | Name from `--auth-ingest-role-claim` (default `role`). Required. A string or an array of strings. It must contain the value of `--auth-ingest-required-role` (default `cost-agent`). |
 
 Claim names are top-level names. Nested paths are not supported.
-The clock skew is `--auth-clock-skew` (default `1m`).
+The clock skew is `--auth-ingest-clock-skew` (default `1m`).
 
 The verifier returns only `invalid token` to the client.
 It logs the real reason at info level with `kid`, `sub` and `jti` when known. It never logs the token.
@@ -47,28 +47,28 @@ Each flag has an env variable `COST_COLLECTOR_<FLAG>`. See the flag table in the
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--auth-jwks-file` | empty | Path of the public JWK set file. |
-| `--auth-jwks-url` | empty | HTTPS URL of the public JWK set. |
-| `--auth-jwks-ca-file` | empty | PEM CA bundle for `--auth-jwks-url`. |
-| `--auth-jwks-refresh-interval` | `15m` | Time between two scheduled loads. The minimum is `1m`. |
-| `--auth-jwks-min-refresh-interval` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
-| `--auth-issuer` | empty | Required `iss`. Empty means no check. |
-| `--auth-audience` | empty | Required `aud` value. Empty means no check. |
-| `--auth-tenant-claim` | `tenant_id` | Name of the tenant claim. |
-| `--auth-role-claim` | `role` | Name of the role claim. |
-| `--auth-required-role` | `cost-agent` | Role value that the token must have. |
-| `--auth-algorithms` | `ES256,EdDSA,RS256` | Allowed `alg` values. |
-| `--auth-clock-skew` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
+| `--auth-ingest-jwks-file` | empty | Path of the public JWK set file. |
+| `--auth-ingest-jwks-url` | empty | HTTPS URL of the public JWK set. |
+| `--auth-ingest-jwks-ca-file` | empty | PEM CA bundle for `--auth-ingest-jwks-url`. |
+| `--auth-ingest-jwks-refresh-interval` | `15m` | Time between two scheduled loads. The minimum is `1m`. |
+| `--auth-ingest-jwks-min-refresh-interval` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
+| `--auth-ingest-issuer` | empty | Required `iss`. Empty means no check. |
+| `--auth-ingest-audience` | empty | Required `aud` value. Empty means no check. |
+| `--auth-ingest-tenant-claim` | `tenant_id` | Name of the tenant claim. |
+| `--auth-ingest-role-claim` | `role` | Name of the role claim. |
+| `--auth-ingest-required-role` | `cost-agent` | Role value that the token must have. |
+| `--auth-ingest-algorithms` | `ES256,EdDSA,RS256` | Allowed `alg` values. |
+| `--auth-ingest-clock-skew` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
 
 Validation rules:
 
-- Set exactly one of `--auth-jwks-file` and `--auth-jwks-url` when a consumer needs the verifier. A consumer is a gRPC listener with `auth=token`, or `--nats-enabled`. Else set neither.
-- `--auth-jwks-ca-file` needs `--auth-jwks-url`.
-- `--auth-jwks-url` must use `https`.
+- Set exactly one of `--auth-ingest-jwks-file` and `--auth-ingest-jwks-url` when a consumer needs the verifier. A consumer is a gRPC listener with `auth=token`, or `--ingest-nats-enabled`. Else set neither.
+- `--auth-ingest-jwks-ca-file` needs `--auth-ingest-jwks-url`.
+- `--auth-ingest-jwks-url` must use `https`.
 - The tenant claim, the role claim and the required role must not be empty.
 
 The agent flag `--token-tenant-claim` (default `tenant_id`) names the tenant claim that the agent reads from its own token.
-It must match `--auth-tenant-claim` of the collector.
+It must match `--auth-ingest-tenant-claim` of the collector.
 The agent reads the claim without a signature check, to build the NATS subject and the inbox prefix.
 This is safe: the collector verifies the token and sets the permissions.
 
@@ -79,7 +79,7 @@ Both sources keep the last good set when a load fails, and log an error.
 A bad load never removes the good keys.
 
 If a token has an unknown `kid`, the verifier asks the source for a new load, and looks once more.
-The source skips this load when the last load is younger than `--auth-jwks-min-refresh-interval`.
+The source skips this load when the last load is younger than `--auth-ingest-jwks-min-refresh-interval`.
 So a flood of bad tokens cannot flood the file system or the URL.
 The load is synchronous. The caller waits for it, up to its own timeout.
 The NATS callout gives the verifier 1.5 s, so a slow URL rejects that login. The agent then tries again.
@@ -87,23 +87,23 @@ Callers that arrive during a running load wait for the same load.
 
 ### File source
 
-`--auth-jwks-file` reads a JWK set file in the format `{"keys":[...]}`.
+`--auth-ingest-jwks-file` reads a JWK set file in the format `{"keys":[...]}`.
 
 - The collector reads the file at start. If this read fails, the collector does not start.
-- The collector opens the path again on each load. Each load happens at `--auth-jwks-refresh-interval`, or after an unknown `kid`.
+- The collector opens the path again on each load. Each load happens at `--auth-ingest-jwks-refresh-interval`, or after an unknown `kid`.
 - A Secret or ConfigMap update changes the mounted file in place, so key rotation needs no restart.
   Mount the Secret or ConfigMap as a directory. A `subPath` mount never updates. The chart mounts a directory.
 
 ### URL source
 
-`--auth-jwks-url` fetches the JWK set over HTTPS.
+`--auth-ingest-jwks-url` fetches the JWK set over HTTPS.
 
 - Only `https://` URLs are allowed. Redirects must also use `https`. The limit is 10 redirects.
 - The HTTP client has a timeout of 10 s. The response body has a limit of 1 MiB.
-- With `--auth-jwks-ca-file`, the client trusts only the CAs in that PEM file. Without it, the client uses the system roots.
+- With `--auth-ingest-jwks-ca-file`, the client trusts only the CAs in that PEM file. Without it, the client uses the system roots.
 - The source has its own reload loop. It does not use the jwx cache.
 - The first fetch can fail. The collector then starts, but `/readyz` returns 503 and the verifier rejects every token. This way, an outage of the key server does not crash all collectors in a loop.
-- While no set is loaded, the loop tries again at each `--auth-jwks-min-refresh-interval`. After the first good load, it uses `--auth-jwks-refresh-interval`.
+- While no set is loaded, the loop tries again at each `--auth-ingest-jwks-min-refresh-interval`. After the first good load, it uses `--auth-ingest-jwks-refresh-interval`.
 - The loop stops at shutdown. A running load also stops.
 
 With a file source, `/readyz` is ready after the first read, because the collector does not start without it.
@@ -116,11 +116,11 @@ With a file source (Secret or ConfigMap):
 
 1. Make a new key pair. Keep the old public key in the set.
 2. Add the new public key to the public JWK set. Update the Secret or ConfigMap.
-3. Wait for the kubelet to update the mount (about 1 minute) and for the collector to reload (at most `--auth-jwks-refresh-interval`). A token with the new `kid` triggers a reload sooner, at most once per `--auth-jwks-min-refresh-interval`.
+3. Wait for the kubelet to update the mount (about 1 minute) and for the collector to reload (at most `--auth-ingest-jwks-refresh-interval`). A token with the new `kid` triggers a reload sooner, at most once per `--auth-ingest-jwks-min-refresh-interval`.
 4. Sign new tokens with the new key. Update the agent token Secrets. Restart the agents, because they read the token only at start.
 5. When no agent uses the old `kid`, remove the old public key from the set.
 
-The chart value `collector.auth.jwks.value` creates a ConfigMap. The `checksum/jwks` pod annotation then restarts the collector pods when the set changes. This also works.
+The chart value `collector.ingest.auth.jwks.value` creates a ConfigMap. The `checksum/jwks` pod annotation then restarts the collector pods when the set changes. This also works.
 
 With a URL source:
 
@@ -150,8 +150,8 @@ cost-collector token sign --jwks private.jwks.json --tenant-id acme > token
 
 # 3. Run the collector with a token listener.
 cost-collector serve \
-  --grpc-listen tcp://127.0.0.1:9090 \
-  --auth-jwks-file public.jwks.json
+  --ingest-grpc-listen tcp://127.0.0.1:9090 \
+  --auth-ingest-jwks-file public.jwks.json
 
 # 4. Send with the agent.
 cost-agent --transport=grpc \
@@ -160,7 +160,7 @@ cost-agent --transport=grpc \
   --leader-elect=false
 ```
 
-For NATS, add `--nats-enabled`, `--nats-server-name` and the issuer seed to the collector. Use `--transport=nats --nats-url nats://127.0.0.1:4222` in the agent. The flags are in the [README](../../README.md#cost-collector).
+For NATS, add `--ingest-nats-enabled`, `--nats-server-name` and the issuer seed to the collector. Use `--transport=nats --nats-url nats://127.0.0.1:4222` in the agent. The flags are in the [README](../../README.md#cost-collector).
 
 To test a rotation, run `jwks generate --kid dev-2 --append` with the same output paths.
 The public file then has both keys.
@@ -170,8 +170,8 @@ The public file then has both keys.
 - No token issuance. A platform will issue tokens and publish the JWK set later. The verifier can already read a JWK set URL.
 - No revocation. There is no `jti` deny list. A token is valid until `exp`. To stop an agent, remove its key from the set.
   All dev tokens share one key today. Removing it stops every agent.
-  The change takes time: the kubelet sync, plus up to `--auth-jwks-refresh-interval` (default 15m), plus up to 1 h for open NATS connections (the user JWT maximum age).
-- A token is valid up to `--auth-clock-skew` after `exp` in gRPC. NATS rejects the login in this case, because the user JWT would already be expired.
+  The change takes time: the kubelet sync, plus up to `--auth-ingest-jwks-refresh-interval` (default 15m), plus up to 1 h for open NATS connections (the user JWT maximum age).
+- A token is valid up to `--auth-ingest-clock-skew` after `exp` in gRPC. NATS rejects the login in this case, because the user JWT would already be expired.
 - The URL client honours `HTTPS_PROXY` and `NO_PROXY`. Do not put secrets in the query of the JWK set URL. The URL can appear in errors and logs.
 - No token reload in the agent. The agent reads its token file once at start. A new token needs a restart.
 - No per-tenant keys, no mTLS and no OIDC discovery.

@@ -60,13 +60,13 @@ The setting is a request parameter, so no stored copy exists for each rule.
 
 The groups are `cluster`, `namespace`, `workload` (`<kind>/<name>`), `label:<key>` (pod label) and `namespace_label:<key>`.
 A pod without the label is in the group with the value `null`.
-The node keys (`node_pool`, `node_label:<key>`, `instance_type`, `capacity_type`, `price_source`, `node`) group by the node of the pod. An unallocated row has the node keys of its node. With only node keys, the answer is the node cost without the split (see [public-api.md](public-api.md#node-keys)).
+The node keys (`node_pool`, `node_label:<key>`, `instance_type`, `capacity_type`, `price_source`, `node`) group by the node of the pod. An unallocated row has the node keys of its node. With only node keys, the answer is the node cost without the split (see [http-apis.md](http-apis.md#node-keys)).
 
 **Invariant:** for the same cluster filter, `sum(allocation) + sum(unallocated) = sum(node_cost)`. This holds for every grouping and every DaemonSet setting.
 
 The `namespace` filter removes pods after the split. It does not change the split. So a namespace has the same cost in every panel.
 A response with a namespace filter has no `unallocated` row.
-The pod clauses of the `filter` parameter work the same way. The node clauses select the nodes before the split: the invariant then holds for the selected nodes (see `public-api.md`, "Filter syntax").
+The pod clauses of the `filter` parameter work the same way. The node clauses select the nodes before the split: the invariant then holds for the selected nodes (see `http-apis.md`, "Filter syntax").
 
 ### Worked example
 

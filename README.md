@@ -25,7 +25,7 @@ helm upgrade --install cost-collector oci://ghcr.io/lablabs/cost-collector/cost-
   --namespace cost-collector --create-namespace \
   --set mode=remote-grpc \
   --set agent.enabled=false \
-  --set collector.auth.jwks.url=https://platform.example.com/.well-known/jwks.json
+  --set collector.ingest.auth.jwks.url=https://platform.example.com/.well-known/jwks.json
 ```
 
 Install the agent in a customer cluster (mode `remote-grpc`):
@@ -55,7 +55,7 @@ helm upgrade --install cost-collector oci://ghcr.io/lablabs/cost-collector/cost-
   --set agent.enabled=false \
   --set collector.replicaCount=3 \
   --set collector.nats.issuerSeed.existingSecret=cost-collector-issuer \
-  --set collector.auth.jwks.url=https://platform.example.com/.well-known/jwks.json
+  --set collector.ingest.auth.jwks.url=https://platform.example.com/.well-known/jwks.json
 ```
 
 Install the agent in a customer cluster (mode `remote-nats`):
@@ -94,7 +94,7 @@ Rules:
 - Every mode runs the embedded NATS server for the jobs (stream `COST_JOBS`). The collector needs a writable `/data/nats`. The chart gives it an `emptyDir` in `local-grpc` and a PVC (`collector.nats.persistence`) in the StatefulSet modes.
 - In `remote-grpc`, an enabled agent needs `agent.transport.collectorEndpoint` and a token (`agent.token.value` or `agent.token.existingSecret`). The chart mounts the token at `/var/run/cost-agent/token`.
 - In `remote-nats`, an enabled agent needs `agent.transport.natsUrl` and a token. The URL must use `nats://`, `ws://` or `wss://` and must not contain user info. A `wss://` URL enables TLS. The embedded NATS server has no `tls://` listener, so the chart rejects a `tls://` URL. `agent.transport.tls` is not used.
-- In `remote-grpc` and `remote-nats`, an enabled collector needs exactly one public JWK set source: `collector.auth.jwks.value`, `collector.auth.jwks.existingSecret`, `collector.auth.jwks.existingConfigMap` or `collector.auth.jwks.url`. The chart fails without one. The JWK set file mounts at `/var/run/cost-collector/jwks/<key>`. `local-grpc` has no auth and ignores `collector.auth`.
+- In `remote-grpc` and `remote-nats`, an enabled collector needs exactly one public JWK set source: `collector.ingest.auth.jwks.value`, `collector.ingest.auth.jwks.existingSecret`, `collector.ingest.auth.jwks.existingConfigMap` or `collector.ingest.auth.jwks.url`. The chart fails without one. The JWK set file mounts at `/var/run/cost-collector/jwks/<key>`. `local-grpc` has no auth and ignores `collector.ingest.auth`.
 - In `remote-nats`, an enabled collector needs the callout issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). All pods use the same seed.
 - In `remote-grpc`, a collector with `collector.replicaCount` greater than 1 needs the issuer seed too: the route password comes from the seed. The pods then form one NATS cluster for the jobs.
 - In `remote-grpc` and `remote-nats`, the chart computes one `--nats-routes` for each pod from `collector.replicaCount` and the headless Service. With one pod, the chart sets no routes. `collector.nats.streamReplicas` must be 1, 3 or 5 and not larger than `collector.replicaCount`. Use an odd `collector.replicaCount`.
@@ -111,13 +111,13 @@ cost-collector jwks generate --private-out private.jwks.json --public-out public
 cost-collector token sign --jwks private.jwks.json --tenant-id <tenant>
 ```
 
-The collector checks the signature with the public JWK set (`--auth-jwks-file`). Use these commands only for development. Install the public set in the collector and the token in the agent:
+The collector checks the signature with the public JWK set (`--auth-ingest-jwks-file`). Use these commands only for development. Install the public set in the collector and the token in the agent:
 
 ```bash
 helm upgrade --install cost-collector oci://ghcr.io/lablabs/cost-collector/cost-collector \
   --namespace cost-collector --create-namespace \
   --set mode=remote-grpc --set agent.enabled=false \
-  --set-file collector.auth.jwks.value=public.jwks.json
+  --set-file collector.ingest.auth.jwks.value=public.jwks.json
 kubectl -n cost-agent create secret generic cost-agent-token \
   --from-literal=token="$(cost-collector token sign --jwks private.jwks.json --tenant-id <tenant>)"
 ```
@@ -133,18 +133,18 @@ kubectl -n cost-collector create secret generic cost-collector-issuer \
 
 Chart 0.5.0 splits the HTTP API into two APIs. Each API has its own token verifier:
 
-- The external API (Grafana, services) is under `/api/v1/external/`. Its values are `collector.externalApi.*`. Its flags are `--external-api-enabled` and `--auth-external-api-*`. The default role is `cost-reader`.
-- The public API (UI) is under `/api/v1/public/`. Its values are `collector.publicApi.*`. Its flags are `--public-api-enabled` and `--auth-public-api-*`. The default role is `cost-user`.
-- The old values `collector.api.*`, the flags `--api-enabled` and `--api-auth-*`, and the path `/api/v1/whoami` are removed. Move `collector.api.*` to `collector.externalApi.*`.
+- The analytics API (Grafana, services) is under `/api/v1/analytics/`. Its values are `collector.analyticsApi.*`. Its flags are `--analytics-api-enabled` and `--auth-analytics-api-*`. The default role is `cost-reader`.
+- The data API (UI) is under `/api/v1/data/`. Its values are `collector.dataApi.*`. Its flags are `--data-api-enabled` and `--auth-data-api-*`. The default role is `cost-user`.
+- The old values `collector.api.*`, the flags `--api-enabled` and `--api-auth-*`, and the path `/api/v1/whoami` are removed. Move `collector.api.*` to `collector.analyticsApi.*`.
 - Two enabled verifiers must not accept the same tokens. The chart and the collector fail when two verifiers have the same JWK set source, issuer, audience and required role.
 
 ## Upgrade to 0.4.0
 
 Chart 0.4.0 verifies the agent tokens:
 
-- In `remote-grpc` and `remote-nats`, the collector needs a public JWK set (`collector.auth.jwks.*`). The chart fails without one.
+- In `remote-grpc` and `remote-nats`, the collector needs a public JWK set (`collector.ingest.auth.jwks.*`). The chart fails without one.
 - The collector rejects unsigned tokens. Sign a new agent token with your key, or for development with `cost-collector token sign`, and replace the agent token Secret.
-- The token must have the role `cost-agent` (`collector.auth.requiredRole`) and an `exp` claim.
+- The token must have the role `cost-agent` (`collector.ingest.auth.requiredRole`) and an `exp` claim.
 
 `local-grpc` renders the same objects as in 0.3.0.
 
@@ -200,7 +200,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `agent.token.value` | `""` | JWT for the collector (`remote-grpc`, `remote-nats`). The chart creates a Secret from it. |
 | `agent.token.existingSecret` | `""` | Existing Secret with the JWT. It replaces `agent.token.value`. |
 | `agent.token.key` | `token` | Key of the JWT in the Secret. |
-| `agent.token.tenantClaim` | `tenant_id` | Name of the token claim with the tenant ID (`--token-tenant-claim`). Must match `collector.auth.tenantClaim`. |
+| `agent.token.tenantClaim` | `tenant_id` | Name of the token claim with the tenant ID (`--token-tenant-claim`). Must match `collector.ingest.auth.tenantClaim`. |
 | `agent.hostAliases` | `[]` | Extra `/etc/hosts` entries of the agent pod (the local pod in `local-grpc`). Use it when DNS cannot resolve the collector host. |
 | `collector.enabled` | `true` | Deploy cost-collector. |
 | `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`, `remote-nats`). Each pod is one NATS node: use 1, 3 or 5. In `remote-grpc`, more than 1 needs the issuer seed. `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
@@ -242,56 +242,56 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`) in `remote-grpc` and `remote-nats`. `local-grpc` uses an `emptyDir`. |
 | `collector.nats.persistence.storageClassName` | `""` | StorageClass of the volume. Empty means the cluster default. |
 | `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods (`remote-grpc`, `remote-nats`). The other collector ports stay open. The API server service proxy to the monitor port can then be blocked. |
-| `collector.auth.jwks.value` | `""` | Public JWK set (JSON) inline (`remote-grpc`, `remote-nats`). The chart creates the ConfigMap `<fullname>-collector-jwks` from it and sets `--auth-jwks-file`. The `checksum/jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
-| `collector.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set. |
-| `collector.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set. |
-| `collector.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/jwks/<key>`. |
-| `collector.auth.jwks.url` | `""` | HTTPS URL of the public JWK set (`--auth-jwks-url`). |
-| `collector.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.auth.jwks.url` (`--auth-jwks-ca-file`). Needs `collector.auth.jwks.url`. Empty means the system CAs. |
-| `collector.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/jwks-ca/<caKey>`. |
-| `collector.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--auth-jwks-refresh-interval`). The minimum is `1m`. |
-| `collector.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--auth-jwks-min-refresh-interval`). |
-| `collector.auth.issuer` | `""` | Required `iss` claim (`--auth-issuer`). Empty means no check. |
-| `collector.auth.audience` | `""` | Required `aud` value (`--auth-audience`). Empty means no check. |
-| `collector.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant ID (`--auth-tenant-claim`). |
-| `collector.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-role-claim`). |
-| `collector.auth.requiredRole` | `cost-agent` | Role that the token must have (`--auth-required-role`). |
-| `collector.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-algorithms`). |
-| `collector.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-clock-skew`). |
-| `collector.externalApi.enabled` | `false` | Mount the external API under `/api/v1/external/` on the HTTP port (`--external-api-enabled`), in all modes. Needs exactly one `collector.externalApi.auth.jwks.*` source. |
-| `collector.externalApi.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the external API tokens. The chart creates the ConfigMap `<fullname>-collector-external-api-jwks` from it and sets `--auth-external-api-jwks-file`. The `checksum/external-api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
-| `collector.externalApi.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the external API tokens. |
-| `collector.externalApi.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the external API tokens. |
-| `collector.externalApi.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/external-api-jwks/<key>`. |
-| `collector.externalApi.auth.jwks.url` | `""` | HTTPS URL of the public JWK set for the external API tokens (`--auth-external-api-jwks-url`). |
-| `collector.externalApi.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.externalApi.auth.jwks.url` (`--auth-external-api-jwks-ca-file`). Needs `collector.externalApi.auth.jwks.url`. Empty means the system CAs. |
-| `collector.externalApi.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.externalApi.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/external-api-jwks-ca/<caKey>`. |
-| `collector.externalApi.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--auth-external-api-jwks-refresh-interval`). The minimum is `1m`. |
-| `collector.externalApi.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--auth-external-api-jwks-min-refresh-interval`). |
-| `collector.externalApi.auth.issuer` | `""` | Required `iss` claim (`--auth-external-api-issuer`). Empty means no check. |
-| `collector.externalApi.auth.audience` | `""` | Required `aud` value (`--auth-external-api-audience`). Empty means no check. |
-| `collector.externalApi.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant IDs (`--auth-external-api-tenant-claim`). String or array of strings. |
-| `collector.externalApi.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-external-api-role-claim`). |
-| `collector.externalApi.auth.requiredRole` | `cost-reader` | Role that the external API token must have (`--auth-external-api-required-role`). See [token separation](docs/protocol/public-api.md#token-separation). |
-| `collector.externalApi.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-external-api-algorithms`). |
-| `collector.externalApi.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-external-api-clock-skew`). |
-| `collector.publicApi.enabled` | `false` | Mount the public API under `/api/v1/public/` on the HTTP port (`--public-api-enabled`), in all modes. Needs exactly one `collector.publicApi.auth.jwks.*` source. |
-| `collector.publicApi.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the public API tokens. The chart creates the ConfigMap `<fullname>-collector-public-api-jwks` from it and sets `--auth-public-api-jwks-file`. The `checksum/public-api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
-| `collector.publicApi.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the public API tokens. |
-| `collector.publicApi.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the public API tokens. |
-| `collector.publicApi.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/public-api-jwks/<key>`. |
-| `collector.publicApi.auth.jwks.url` | `""` | HTTPS URL of the public JWK set for the public API tokens (`--auth-public-api-jwks-url`). |
-| `collector.publicApi.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.publicApi.auth.jwks.url` (`--auth-public-api-jwks-ca-file`). Needs `collector.publicApi.auth.jwks.url`. Empty means the system CAs. |
-| `collector.publicApi.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.publicApi.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/public-api-jwks-ca/<caKey>`. |
-| `collector.publicApi.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--auth-public-api-jwks-refresh-interval`). The minimum is `1m`. |
-| `collector.publicApi.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--auth-public-api-jwks-min-refresh-interval`). |
-| `collector.publicApi.auth.issuer` | `""` | Required `iss` claim (`--auth-public-api-issuer`). Empty means no check. |
-| `collector.publicApi.auth.audience` | `""` | Required `aud` value (`--auth-public-api-audience`). Empty means no check. |
-| `collector.publicApi.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant IDs (`--auth-public-api-tenant-claim`). String or array of strings. |
-| `collector.publicApi.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-public-api-role-claim`). |
-| `collector.publicApi.auth.requiredRole` | `cost-user` | Role that the public API token must have (`--auth-public-api-required-role`). See [token separation](docs/protocol/public-api.md#token-separation). |
-| `collector.publicApi.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-public-api-algorithms`). |
-| `collector.publicApi.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-public-api-clock-skew`). |
+| `collector.ingest.auth.jwks.value` | `""` | Public JWK set (JSON) inline (`remote-grpc`, `remote-nats`). The chart creates the ConfigMap `<fullname>-collector-jwks` from it and sets `--auth-ingest-jwks-file`. The `checksum/jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
+| `collector.ingest.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set. |
+| `collector.ingest.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set. |
+| `collector.ingest.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/jwks/<key>`. |
+| `collector.ingest.auth.jwks.url` | `""` | HTTPS URL of the public JWK set (`--auth-ingest-jwks-url`). |
+| `collector.ingest.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.ingest.auth.jwks.url` (`--auth-ingest-jwks-ca-file`). Needs `collector.ingest.auth.jwks.url`. Empty means the system CAs. |
+| `collector.ingest.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.ingest.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/jwks-ca/<caKey>`. |
+| `collector.ingest.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--auth-ingest-jwks-refresh-interval`). The minimum is `1m`. |
+| `collector.ingest.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--auth-ingest-jwks-min-refresh-interval`). |
+| `collector.ingest.auth.issuer` | `""` | Required `iss` claim (`--auth-ingest-issuer`). Empty means no check. |
+| `collector.ingest.auth.audience` | `""` | Required `aud` value (`--auth-ingest-audience`). Empty means no check. |
+| `collector.ingest.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant ID (`--auth-ingest-tenant-claim`). |
+| `collector.ingest.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-ingest-role-claim`). |
+| `collector.ingest.auth.requiredRole` | `cost-agent` | Role that the token must have (`--auth-ingest-required-role`). |
+| `collector.ingest.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-ingest-algorithms`). |
+| `collector.ingest.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-ingest-clock-skew`). |
+| `collector.analyticsApi.enabled` | `false` | Mount the analytics API under `/api/v1/analytics/` on the HTTP port (`--analytics-api-enabled`), in all modes. Needs exactly one `collector.analyticsApi.auth.jwks.*` source. |
+| `collector.analyticsApi.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the analytics API tokens. The chart creates the ConfigMap `<fullname>-collector-analytics-api-jwks` from it and sets `--auth-analytics-api-jwks-file`. The `checksum/analytics-api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
+| `collector.analyticsApi.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the analytics API tokens. |
+| `collector.analyticsApi.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the analytics API tokens. |
+| `collector.analyticsApi.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/analytics-api-jwks/<key>`. |
+| `collector.analyticsApi.auth.jwks.url` | `""` | HTTPS URL of the public JWK set for the analytics API tokens (`--auth-analytics-api-jwks-url`). |
+| `collector.analyticsApi.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.analyticsApi.auth.jwks.url` (`--auth-analytics-api-jwks-ca-file`). Needs `collector.analyticsApi.auth.jwks.url`. Empty means the system CAs. |
+| `collector.analyticsApi.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.analyticsApi.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/analytics-api-jwks-ca/<caKey>`. |
+| `collector.analyticsApi.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--auth-analytics-api-jwks-refresh-interval`). The minimum is `1m`. |
+| `collector.analyticsApi.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--auth-analytics-api-jwks-min-refresh-interval`). |
+| `collector.analyticsApi.auth.issuer` | `""` | Required `iss` claim (`--auth-analytics-api-issuer`). Empty means no check. |
+| `collector.analyticsApi.auth.audience` | `""` | Required `aud` value (`--auth-analytics-api-audience`). Empty means no check. |
+| `collector.analyticsApi.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant IDs (`--auth-analytics-api-tenant-claim`). String or array of strings. |
+| `collector.analyticsApi.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-analytics-api-role-claim`). |
+| `collector.analyticsApi.auth.requiredRole` | `cost-reader` | Role that the analytics API token must have (`--auth-analytics-api-required-role`). See [token separation](docs/protocol/http-apis.md#token-separation). |
+| `collector.analyticsApi.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-analytics-api-algorithms`). |
+| `collector.analyticsApi.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-analytics-api-clock-skew`). |
+| `collector.dataApi.enabled` | `false` | Mount the data API under `/api/v1/data/` on the HTTP port (`--data-api-enabled`), in all modes. Needs exactly one `collector.dataApi.auth.jwks.*` source. |
+| `collector.dataApi.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the data API tokens. The chart creates the ConfigMap `<fullname>-collector-data-api-jwks` from it and sets `--auth-data-api-jwks-file`. The `checksum/data-api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
+| `collector.dataApi.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the data API tokens. |
+| `collector.dataApi.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the data API tokens. |
+| `collector.dataApi.auth.jwks.key` | `jwks.json` | Key of the JWK set in the ConfigMap or Secret. The file mounts at `/var/run/cost-collector/data-api-jwks/<key>`. |
+| `collector.dataApi.auth.jwks.url` | `""` | HTTPS URL of the public JWK set for the data API tokens (`--auth-data-api-jwks-url`). |
+| `collector.dataApi.auth.jwks.caSecret` | `""` | Secret with a PEM CA bundle for `collector.dataApi.auth.jwks.url` (`--auth-data-api-jwks-ca-file`). Needs `collector.dataApi.auth.jwks.url`. Empty means the system CAs. |
+| `collector.dataApi.auth.jwks.caKey` | `ca.crt` | Key of the CA bundle in `collector.dataApi.auth.jwks.caSecret`. It mounts at `/var/run/cost-collector/data-api-jwks-ca/<caKey>`. |
+| `collector.dataApi.auth.jwks.refreshInterval` | `15m` | Time between two loads of the JWK set (`--auth-data-api-jwks-refresh-interval`). The minimum is `1m`. |
+| `collector.dataApi.auth.jwks.minRefreshInterval` | `1m` | Shortest time between two loads that an unknown `kid` causes (`--auth-data-api-jwks-min-refresh-interval`). |
+| `collector.dataApi.auth.issuer` | `""` | Required `iss` claim (`--auth-data-api-issuer`). Empty means no check. |
+| `collector.dataApi.auth.audience` | `""` | Required `aud` value (`--auth-data-api-audience`). Empty means no check. |
+| `collector.dataApi.auth.tenantClaim` | `tenant_id` | Name of the claim with the tenant IDs (`--auth-data-api-tenant-claim`). String or array of strings. |
+| `collector.dataApi.auth.roleClaim` | `role` | Name of the claim with the role (`--auth-data-api-role-claim`). |
+| `collector.dataApi.auth.requiredRole` | `cost-user` | Role that the data API token must have (`--auth-data-api-required-role`). See [token separation](docs/protocol/http-apis.md#token-separation). |
+| `collector.dataApi.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-data-api-algorithms`). |
+| `collector.dataApi.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-data-api-clock-skew`). |
 | `collector.pricing.enabled` | `false` | Turn on the EC2 price jobs (all modes). Needs `collector.pricing.regions` and `collector.clickhouse.url`. See [EC2 price jobs](#ec2-price-jobs). |
 | `collector.pricing.regions` | `[]` | AWS regions to load prices for, for example `[eu-west-1]`. |
 | `collector.pricing.spot.schedule` | `0 5 * * * *` | Cron schedule of the spot price job: 6 fields with seconds first. |
@@ -348,7 +348,7 @@ Env prefix: `COST_AGENT_`.
 | `--collector-tls` | `false` | Use TLS for the gRPC collector connection (`--transport=grpc` only). Not allowed with a `unix://` endpoint. For NATS, use a `wss://` `--nats-url`. |
 | `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls` (gRPC) or a `wss://` `--nats-url` (NATS). Every URL in the list must use `wss://`. |
 | `--collector-token-file` | empty | File that holds the JWT for the collector. Required for `--transport=nats`. |
-| `--token-tenant-claim` | `tenant_id` | Name of the token claim that holds the tenant ID. Must match `--auth-tenant-claim` of the collector. Must not be empty. |
+| `--token-tenant-claim` | `tenant_id` | Name of the token claim that holds the tenant ID. Must match `--auth-ingest-tenant-claim` of the collector. Must not be empty. |
 | `--cluster-name` | empty | Display name of the cluster. |
 | `--pod-label-exclude` | `*-hash`, `pod-template-generation`, `controller-uid`, `batch.kubernetes.io/controller-uid`, `job-name`, `batch.kubernetes.io/job-name`, `statefulset.kubernetes.io/pod-name`, `apps.kubernetes.io/pod-index` | Glob patterns of the pod label keys that the agent does not send. `*` matches any characters, also `/`. `?` matches one character. Repeat the flag or use a comma list. A value replaces the default list. An empty value (`--pod-label-exclude=`) sends all labels. These keys have a value per rollout, job run or pod, so they cannot group cost. |
 | `--report-window` | `15m` | Length of one report window. The leader sends a report at each window end. At least `1s`, whole seconds, and it must divide one hour exactly (3600 s % window = 0), so windows align to the hour. Production: `5m`, `10m`, `15m`, `30m` or `60m`. Tests use `10s`. |
@@ -374,17 +374,17 @@ Env prefix: `COST_COLLECTOR_`.
 | `--log-format` | all commands | `json` | `json` or `text`. |
 | `--listen-address` | `serve` | `:8080` | HTTP server address. |
 | `--shutdown-timeout` | `serve` | `15s` | Graceful shutdown timeout. See [Shutdown](#shutdown). |
-| `--grpc-listen` | `serve` | none | gRPC listener: `tcp://<host>:<port>` (auth `token` by default) or `unix://<absolute path>` (auth `none` by default). Add `?auth=token\|none` to change the auth mode. Repeat the flag for more listeners. No flag means no gRPC server. The env variable `COST_COLLECTOR_GRPC_LISTEN` takes one spec. |
-| `--nats-enabled` | `serve` | `false` | Open the embedded NATS server to the agents: client and WebSocket listeners, auth callout, ingest stream and consumer. The server always runs for the price jobs; without this flag it has no client port. |
-| `--nats-server-name` | `serve` | empty | Unique, stable name of this NATS server. Required with `--nats-enabled` or `--nats-cluster-listen`. Empty means `cost-collector`. |
-| `--nats-client-listen` | `serve` | `:4222` | NATS client port. Used only with `--nats-enabled`. |
-| `--nats-websocket-listen` | `serve` | empty | NATS WebSocket port (plaintext). Empty disables it. Used only with `--nats-enabled`. |
+| `--ingest-grpc-listen` | `serve` | none | gRPC listener: `tcp://<host>:<port>` (auth `token` by default) or `unix://<absolute path>` (auth `none` by default). Add `?auth=token\|none` to change the auth mode. Repeat the flag for more listeners. No flag means no gRPC server. The env variable `COST_COLLECTOR_GRPC_LISTEN` takes one spec. |
+| `--ingest-nats-enabled` | `serve` | `false` | Open the embedded NATS server to the agents: client and WebSocket listeners, auth callout, ingest stream and consumer. The server always runs for the price jobs; without this flag it has no client port. |
+| `--nats-server-name` | `serve` | empty | Unique, stable name of this NATS server. Required with `--ingest-nats-enabled` or `--nats-cluster-listen`. Empty means `cost-collector`. |
+| `--nats-client-listen` | `serve` | `:4222` | NATS client port. Used only with `--ingest-nats-enabled`. |
+| `--nats-websocket-listen` | `serve` | empty | NATS WebSocket port (plaintext). Empty disables it. Used only with `--ingest-nats-enabled`. |
 | `--nats-cluster-name` | `serve` | `cost` | NATS cluster name. |
 | `--nats-cluster-listen` | `serve` | empty | NATS route port, for example `:6222`. Empty means a single node. Required with `--nats-routes`. |
 | `--nats-routes` | `serve` | none | Route URL `nats://<host>:<port>` without credentials. The collector adds the route credentials. Repeat the flag. List all nodes, including this one. |
-| `--nats-store-dir` | `serve` | `/data/nats` | JetStream store directory. The server always uses it, also without `--nats-enabled`. |
+| `--nats-store-dir` | `serve` | `/data/nats` | JetStream store directory. The server always uses it, also without `--ingest-nats-enabled`. |
 | `--nats-stream-replicas` | `serve` | `1` | Replicas of the ingest stream and the job stream: 1, 3 or 5. Not larger than the node count. |
-| `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers and makes the route password. Required with `--nats-enabled` or `--nats-cluster-listen`. |
+| `--nats-callout-issuer-seed-file` | `serve` | empty | File with the account NKey seed that signs callout answers and makes the route password. Required with `--ingest-nats-enabled` or `--nats-cluster-listen`. |
 | `--nats-monitor-listen` | `serve` | empty | NATS HTTP monitoring port, for example `:8222`. Empty disables it. |
 | `--clickhouse-url` | `serve`, `migrate` | empty | `clickhouse://host:9000`, `clickhouses://host:9440` (TLS), `http://host:8123` or `https://host:8443`. No user info, no path, no query. Empty turns storage off in `serve`. `migrate` and `--pricing-enabled` require it. |
 | `--clickhouse-database` | `serve`, `migrate` | `k8s_cost` | Database of the tables. |
@@ -404,44 +404,44 @@ Env prefix: `COST_COLLECTOR_`.
 | `--pricing-job-timeout` | `serve` | `30m` | Maximum run time of one job. The price jobs and the node cost job use it. |
 | `--cost-schedule` | `serve` | `0 5,20,35,50 * * * *` | Cron schedule of the node cost job: 6 fields with seconds first, or `@every <duration>`. The job runs when `--clickhouse-url` is set. |
 | `--cost-recompute-period` | `serve` | `2h` | How far back each node cost run computes the 15-minute windows. Min `15m`. |
-| `--auth-jwks-file` | `serve` | empty | Path of the public JWK set file. Set this or `--auth-jwks-url` when a gRPC listener has `auth=token` or `--nats-enabled` is set. The collector reads the file again on each refresh interval. If the first read fails, the collector does not start. |
-| `--auth-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set. If the first fetch fails, the collector starts, but `/readyz` returns 503 until a fetch works. |
-| `--auth-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-jwks-url`. Needs `--auth-jwks-url`. |
-| `--auth-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the JWK set. The minimum is `1m`. |
-| `--auth-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
-| `--auth-issuer` | `serve` | empty | Required `iss` claim. Empty means no check. |
-| `--auth-audience` | `serve` | empty | Required `aud` value. Empty means no check. |
-| `--auth-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant ID. |
-| `--auth-role-claim` | `serve` | `role` | Name of the claim with the role. |
-| `--auth-required-role` | `serve` | `cost-agent` | Role that the token must have. |
-| `--auth-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
-| `--auth-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
-| `--external-api-enabled` | `serve` | `false` | Mount the external API under `/api/v1/external/` on the `--listen-address` port. It needs exactly one of `--auth-external-api-jwks-file` and `--auth-external-api-jwks-url`. The external API has no mode without auth. |
-| `--auth-external-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the external API tokens. Allowed only with `--external-api-enabled`. |
-| `--auth-external-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the external API tokens. Allowed only with `--external-api-enabled`. |
-| `--auth-external-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-external-api-jwks-url`. Needs `--auth-external-api-jwks-url`. |
-| `--auth-external-api-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the external API JWK set. The minimum is `1m`. |
-| `--auth-external-api-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
-| `--auth-external-api-issuer` | `serve` | empty | Required `iss` claim of the external API tokens. Empty means no check. |
-| `--auth-external-api-audience` | `serve` | empty | Required `aud` value of the external API tokens. Empty means no check. |
-| `--auth-external-api-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant IDs. Its value is a string or an array of strings. |
-| `--auth-external-api-role-claim` | `serve` | `role` | Name of the claim with the role. |
-| `--auth-external-api-required-role` | `serve` | `cost-reader` | Role that the external API token must have. See [token separation](docs/protocol/public-api.md#token-separation). |
-| `--auth-external-api-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
-| `--auth-external-api-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
-| `--public-api-enabled` | `serve` | `false` | Mount the public API under `/api/v1/public/` on the `--listen-address` port. It needs exactly one of `--auth-public-api-jwks-file` and `--auth-public-api-jwks-url`. The public API has no mode without auth. |
-| `--auth-public-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the public API tokens. Allowed only with `--public-api-enabled`. |
-| `--auth-public-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the public API tokens. Allowed only with `--public-api-enabled`. |
-| `--auth-public-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-public-api-jwks-url`. Needs `--auth-public-api-jwks-url`. |
-| `--auth-public-api-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the public API JWK set. The minimum is `1m`. |
-| `--auth-public-api-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
-| `--auth-public-api-issuer` | `serve` | empty | Required `iss` claim of the public API tokens. Empty means no check. |
-| `--auth-public-api-audience` | `serve` | empty | Required `aud` value of the public API tokens. Empty means no check. |
-| `--auth-public-api-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant IDs. Its value is a string or an array of strings. |
-| `--auth-public-api-role-claim` | `serve` | `role` | Name of the claim with the role. |
-| `--auth-public-api-required-role` | `serve` | `cost-user` | Role that the public API token must have. See [token separation](docs/protocol/public-api.md#token-separation). |
-| `--auth-public-api-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
-| `--auth-public-api-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
+| `--auth-ingest-jwks-file` | `serve` | empty | Path of the public JWK set file. Set this or `--auth-ingest-jwks-url` when a gRPC listener has `auth=token` or `--ingest-nats-enabled` is set. The collector reads the file again on each refresh interval. If the first read fails, the collector does not start. |
+| `--auth-ingest-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set. If the first fetch fails, the collector starts, but `/readyz` returns 503 until a fetch works. |
+| `--auth-ingest-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-ingest-jwks-url`. Needs `--auth-ingest-jwks-url`. |
+| `--auth-ingest-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the JWK set. The minimum is `1m`. |
+| `--auth-ingest-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
+| `--auth-ingest-issuer` | `serve` | empty | Required `iss` claim. Empty means no check. |
+| `--auth-ingest-audience` | `serve` | empty | Required `aud` value. Empty means no check. |
+| `--auth-ingest-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant ID. |
+| `--auth-ingest-role-claim` | `serve` | `role` | Name of the claim with the role. |
+| `--auth-ingest-required-role` | `serve` | `cost-agent` | Role that the token must have. |
+| `--auth-ingest-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
+| `--auth-ingest-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
+| `--analytics-api-enabled` | `serve` | `false` | Mount the analytics API under `/api/v1/analytics/` on the `--listen-address` port. It needs exactly one of `--auth-analytics-api-jwks-file` and `--auth-analytics-api-jwks-url`. The analytics API has no mode without auth. |
+| `--auth-analytics-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the analytics API tokens. Allowed only with `--analytics-api-enabled`. |
+| `--auth-analytics-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the analytics API tokens. Allowed only with `--analytics-api-enabled`. |
+| `--auth-analytics-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-analytics-api-jwks-url`. Needs `--auth-analytics-api-jwks-url`. |
+| `--auth-analytics-api-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the analytics API JWK set. The minimum is `1m`. |
+| `--auth-analytics-api-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
+| `--auth-analytics-api-issuer` | `serve` | empty | Required `iss` claim of the analytics API tokens. Empty means no check. |
+| `--auth-analytics-api-audience` | `serve` | empty | Required `aud` value of the analytics API tokens. Empty means no check. |
+| `--auth-analytics-api-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant IDs. Its value is a string or an array of strings. |
+| `--auth-analytics-api-role-claim` | `serve` | `role` | Name of the claim with the role. |
+| `--auth-analytics-api-required-role` | `serve` | `cost-reader` | Role that the analytics API token must have. See [token separation](docs/protocol/http-apis.md#token-separation). |
+| `--auth-analytics-api-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
+| `--auth-analytics-api-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
+| `--data-api-enabled` | `serve` | `false` | Mount the data API under `/api/v1/data/` on the `--listen-address` port. It needs exactly one of `--auth-data-api-jwks-file` and `--auth-data-api-jwks-url`. The data API has no mode without auth. |
+| `--auth-data-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the data API tokens. Allowed only with `--data-api-enabled`. |
+| `--auth-data-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the data API tokens. Allowed only with `--data-api-enabled`. |
+| `--auth-data-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-data-api-jwks-url`. Needs `--auth-data-api-jwks-url`. |
+| `--auth-data-api-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the data API JWK set. The minimum is `1m`. |
+| `--auth-data-api-jwks-min-refresh-interval` | `serve` | `1m` | Shortest time between two loads that an unknown `kid` causes. |
+| `--auth-data-api-issuer` | `serve` | empty | Required `iss` claim of the data API tokens. Empty means no check. |
+| `--auth-data-api-audience` | `serve` | empty | Required `aud` value of the data API tokens. Empty means no check. |
+| `--auth-data-api-tenant-claim` | `serve` | `tenant_id` | Name of the claim with the tenant IDs. Its value is a string or an array of strings. |
+| `--auth-data-api-role-claim` | `serve` | `role` | Name of the claim with the role. |
+| `--auth-data-api-required-role` | `serve` | `cost-user` | Role that the data API token must have. See [token separation](docs/protocol/http-apis.md#token-separation). |
+| `--auth-data-api-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
+| `--auth-data-api-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
 | `--alg` | `jwks generate` | `ES256` | Key algorithm: `ES256`, `EdDSA` or `RS256`. |
 | `--kid` | `jwks generate` | random 16 hex characters | Key ID of the new key. |
 | `--private-out` | `jwks generate` | | Path of the private JWK set file, mode `0600`. Required. |
@@ -456,9 +456,9 @@ Env prefix: `COST_COLLECTOR_`.
 | `--tenant-claim`, `--role-claim` | `token sign` | `tenant_id`, `role` | Names of the tenant and role claims. |
 | `--claim` | `token sign` | | Extra claim as `key=value`. The value is a string. Repeat the flag for more claims. |
 
-The public API rules (token, tenant path, errors, Swagger UI at `/api/docs/`) are in [docs/protocol/public-api.md](docs/protocol/public-api.md).
+The data API rules (token, tenant path, errors, Swagger UI at `/api/docs/`) are in [docs/protocol/http-apis.md](docs/protocol/http-apis.md).
 
-The cost allocation endpoints (`/api/v1/external/allocation`) are on the external API. The cost model is in [docs/protocol/cost-model.md](docs/protocol/cost-model.md). The Grafana dashboard and its setup are in [deploy/grafana](deploy/grafana/README.md).
+The cost allocation endpoints (`/api/v1/analytics/allocation`) are on the analytics API. The cost model is in [docs/protocol/cost-model.md](docs/protocol/cost-model.md). The Grafana dashboard and its setup are in [deploy/grafana](deploy/grafana/README.md).
 
 ### ClickHouse
 
