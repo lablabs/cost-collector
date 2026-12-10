@@ -181,12 +181,21 @@ func collectorImage() string {
 
 // helmInstall installs or upgrades the chart as release in ns with the e2e images and waits for it.
 func helmInstall(release, ns string, args ...string) error {
+	return helmUpgrade(release, ns, append([]string{"--wait", "--timeout", "3m"}, args...)...)
+}
+
+// helmInstallNoWait installs or upgrades the chart like helmInstall, but does not wait for ready pods.
+func helmInstallNoWait(release, ns string, args ...string) error {
+	return helmUpgrade(release, ns, args...)
+}
+
+// helmUpgrade runs `helm upgrade --install` of the chart as release in ns with the e2e images and args.
+func helmUpgrade(release, ns string, args ...string) error {
 	base := []string{"upgrade", "--install", release, chartPath,
 		"--namespace", ns, "--create-namespace",
 		"--set", "agent.image.fullNameOverride=" + agentImage(),
 		"--set", "collector.image.fullNameOverride=" + collectorImage(),
 		"--set", "image.pullPolicy=Never",
-		"--wait", "--timeout", "3m",
 	}
 	_, err := utils.Helm(append(base, args...)...)
 	return err
@@ -327,4 +336,129 @@ func curlInCluster(ns string, args ...string) (string, error) {
 		return out, fmt.Errorf("curl pod %s/%s ended with phase %q", ns, pod, phase)
 	}
 	return out, nil
+}
+
+const (
+	// authorizerName is the name of the fake authorizer Deployment and Service.
+	authorizerName = "authz"
+	// authorizerSecret is the Secret with the shared secret (key token) of the fake authorizer and the collector.
+	authorizerSecret = "authz-secret"
+	// authorizerSharedSecret is the shared secret of the e2e runs. It is a test value only.
+	authorizerSharedSecret = "e2e-authz-shared-secret"
+)
+
+// authorizerImage returns the fake authorizer image that the e2e run loads into kind.
+func authorizerImage() string {
+	return utils.Env("IMG_AUTHORIZER", "cost-e2e/authorizer:dev")
+}
+
+// deployAuthorizer runs the fake authorizer in ns with the token map tokens (token to tenant) and waits for it.
+// It also creates the Secret authorizerSecret with the shared secret.
+func deployAuthorizer(ns string, tokens map[string]string) error {
+	if err := utils.KubectlApply("create", "namespace", ns); err != nil {
+		return err
+	}
+	if err := utils.KubectlApply("-n", ns, "create", "secret", "generic", authorizerSecret,
+		"--from-literal=token="+authorizerSharedSecret); err != nil {
+		return err
+	}
+	pairs := make([]string, 0, len(tokens))
+	for token, tenant := range tokens {
+		pairs = append(pairs, token+"="+tenant)
+	}
+	manifest := fmt.Sprintf(`apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+  labels:
+    app.kubernetes.io/name: %[1]s
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: %[1]s
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: %[1]s
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: authorizer
+          image: %[3]s
+          imagePullPolicy: Never
+          env:
+            - name: AUTHZ_TOKENS
+              value: %[4]q
+          ports:
+            - name: grpc
+              containerPort: 50051
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 1
+          volumeMounts:
+            - name: secret
+              mountPath: /secret
+              readOnly: true
+      volumes:
+        - name: secret
+          secret:
+            secretName: %[5]s
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+spec:
+  selector:
+    app.kubernetes.io/name: %[1]s
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: grpc
+      appProtocol: kubernetes.io/h2c
+`, authorizerName, ns, authorizerImage(), strings.Join(pairs, ","), authorizerSecret)
+	if _, err := utils.KubectlInput(manifest, "apply", "-f", "-"); err != nil {
+		return err
+	}
+	_, err := utils.Kubectl("-n", ns, "rollout", "status", "deployment/"+authorizerName, "--timeout=2m")
+	return err
+}
+
+// scaleAuthorizer sets the replicas of the fake authorizer in ns and waits until the pods match.
+// With 0 it waits until the pods are gone; with more it waits for the rollout.
+func scaleAuthorizer(ns string, replicas int) error { //nolint:unparam // ns keeps the helper usable in other specs.
+	if _, err := utils.Kubectl("-n", ns, "scale", "deployment/"+authorizerName,
+		fmt.Sprintf("--replicas=%d", replicas)); err != nil {
+		return err
+	}
+	if replicas == 0 {
+		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(time.Second) {
+			out, err := utils.Kubectl("-n", ns, "get", "pods", "-l", "app.kubernetes.io/name="+authorizerName,
+				"-o", "jsonpath={.items[*].metadata.name}")
+			if err == nil && strings.TrimSpace(out) == "" {
+				return nil
+			}
+		}
+		return fmt.Errorf("authorizer pods in %s still exist after 1m", ns)
+	}
+	_, err := utils.Kubectl("-n", ns, "rollout", "status", "deployment/"+authorizerName, "--timeout=2m")
+	return err
+}
+
+// agentReady reports the Ready condition of the one agent pod in ns.
+func agentReady(ns string) (bool, error) {
+	out, err := utils.Kubectl("-n", ns, "get", "pods", "-l", "app.kubernetes.io/component=agent",
+		"-o", `jsonpath={range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}`)
+	if err != nil {
+		return false, err
+	}
+	states := strings.Fields(out)
+	if len(states) != 1 {
+		return false, fmt.Errorf("want one agent pod with a Ready condition in %s, got %d", ns, len(states))
+	}
+	return states[0] == "True", nil
 }

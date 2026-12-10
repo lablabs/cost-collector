@@ -21,6 +21,8 @@ GOTOOLCHAIN = "local"
 # Local images used by image:build, kind:load and test:e2e. One image per binary.
 IMG_AGENT = "ghcr.io/lablabs/cost-agent:dev"
 IMG_COLLECTOR = "ghcr.io/lablabs/cost-collector:dev"
+# Fake authorizer of the e2e tests (test/e2e/authorizer). image:build:authorizer builds it and kind:load loads it.
+IMG_AUTHORIZER = "cost-e2e/authorizer:dev"
 # Registry, tag and platforms of image:push:ecr (see deploy/README.md).
 # A value from the shell wins, for example `ECR_TAG=test mise run image:push:ecr`.
 ECR_REGISTRY = "{{ get_env(name='ECR_REGISTRY', default='111111111111.dkr.ecr.eu-central-1.amazonaws.com') }}"
@@ -561,6 +563,10 @@ for target in cost-agent cost-collector; do
 done
 """
 
+[tasks."image:build:authorizer"]
+description = "Build the local fake authorizer image $IMG_AUTHORIZER for the e2e tests"
+run = "docker build -f test/e2e/authorizer/Dockerfile -t \"$IMG_AUTHORIZER\" ."
+
 [tasks."image:push:ecr"]
 description = "Build cost-agent and cost-collector (amd64) and push them to ECR as :latest. Override with ECR_REGISTRY, ECR_TAG, PUSH_PLATFORMS"
 run = """
@@ -631,7 +637,7 @@ trap '[ "${SKIP_CLEANUP:-false}" = "true" ] || mise run kind:down' EXIT
 mise run kind:guard
 mise run kind:load
 mise run kind:ingress
-go test -tags e2e -count=1 -timeout 15m ./test/e2e/ -v -ginkgo.v
+go test -tags e2e -count=1 -timeout 25m ./test/e2e/ -v -ginkgo.v
 """
 
 # ── Local cluster ─────────────────────────────────────────────
@@ -739,8 +745,8 @@ description = "Delete the kind cluster $KIND_CLUSTER"
 run = "kind delete cluster --name \"$KIND_CLUSTER\""
 
 [tasks."kind:load"]
-description = "Build both images, make the local copy $CLICKHOUSE_E2E_IMAGE of $CLICKHOUSE_IMAGE and load all three into the kind cluster"
-depends = ["image:build"]
+description = "Build both images and the fake authorizer, make the local copy $CLICKHOUSE_E2E_IMAGE of $CLICKHOUSE_IMAGE and load all four into the kind cluster"
+depends = ["image:build", "image:build:authorizer"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -749,7 +755,7 @@ docker image inspect "$CLICKHOUSE_IMAGE" >/dev/null 2>&1 || docker pull "$CLICKH
 # (ctr: content digest not found). Build a single-platform copy under a local tag.
 # This leaves the official tag of $CLICKHOUSE_IMAGE as it is.
 printf 'FROM %s\\n' "$CLICKHOUSE_IMAGE" | docker build -q -t "$CLICKHOUSE_E2E_IMAGE" - >/dev/null
-kind load docker-image "$IMG_AGENT" "$IMG_COLLECTOR" "$CLICKHOUSE_E2E_IMAGE" --name "$KIND_CLUSTER"
+kind load docker-image "$IMG_AGENT" "$IMG_COLLECTOR" "$IMG_AUTHORIZER" "$CLICKHOUSE_E2E_IMAGE" --name "$KIND_CLUSTER"
 """
 
 [tasks."kind:deploy"]
