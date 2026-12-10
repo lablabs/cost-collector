@@ -413,6 +413,71 @@ render -n ns-check "${nats[@]}" --set-file collector.ingest.auth.jwks.value="$jw
   --set collector.nats.websocket.ingress.enabled=true --set 'collector.nats.websocket.ingress.hosts={n.example.com}'
 allns
 
+# Custom auth mode: the external authorizer replaces the JWK set.
+az=(--set collector.authorizer.address=dns:///authz.example.svc:50051 --set collector.authorizer.tokenSecret.name=authz-secret)
+case="custom ingest without authorizer.address"
+rejects "collector.authorizer.address" "${grpc[@]}" --set collector.ingest.auth.mode=custom
+case="custom ingest without authorizer.tokenSecret.name"
+rejects "collector.authorizer.tokenSecret.name" "${grpc[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.address=dns:///authz.example.svc:50051
+case="unknown ingest auth mode"
+rejects "collector.ingest.auth.mode" "${grpc[@]}" --set collector.ingest.auth.mode=foo
+case="unknown analytics API auth mode"
+rejects "collector.analyticsApi.auth.mode" --set collector.analyticsApi.enabled=true --set collector.analyticsApi.auth.mode=foo
+case="authorizer insecure with caSecret"
+rejects "collector.authorizer.insecure" "${grpc[@]}" "${az[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.insecure=true --set collector.authorizer.caSecret=ca
+
+case="remote-grpc custom ingest, no JWK set"
+render "${grpc[@]}" "${az[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.insecure=true
+has "--auth-ingest-mode=custom"
+has "--authorizer-address=dns:///authz.example.svc:50051"
+has "--authorizer-token-file=/var/run/cost-collector/authorizer/token"
+has "--authorizer-insecure"
+has "/var/run/cost-collector/authorizer/"
+has "secretName: authz-secret"
+hasnot "--auth-ingest-jwks"
+hasnot "--auth-ingest-required-role"
+hasnot "--authorizer-timeout"
+hasnot "--authorizer-max-cache-ttl"
+hasnot "--authorizer-ca-file"
+hasnot "kind: ConfigMap"
+
+case="remote-nats custom ingest with CA and changed timeouts"
+render "${nats[@]}" "${az[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.caSecret=authz-ca \
+  --set collector.authorizer.timeout=3s --set collector.authorizer.maxCacheTtl=1m --set collector.authorizer.tokenSecret.key=secret
+has "--auth-ingest-mode=custom"
+has "--authorizer-token-file=/var/run/cost-collector/authorizer/secret"
+has "--authorizer-ca-file=/var/run/cost-collector/authorizer-ca/ca.crt"
+has "--authorizer-timeout=3s"
+has "--authorizer-max-cache-ttl=1m"
+has "secretName: authz-ca"
+hasnot "--authorizer-insecure"
+
+case="local-grpc custom analytics API, no JWK set"
+render "${az[@]}" --set collector.authorizer.insecure=true --set collector.analyticsApi.enabled=true --set collector.analyticsApi.auth.mode=custom
+has "--auth-analytics-api-mode=custom"
+has "--authorizer-address="
+has "/var/run/cost-collector/authorizer/"
+hasnot "--auth-analytics-api-jwks"
+hasnot "--auth-ingest"
+
+case="remote-grpc jwt ingest and custom data API share no JWK set check"
+render "${grpc[@]}" "${az[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.dataApi.enabled=true --set collector.dataApi.auth.mode=custom
+has "--auth-data-api-mode=custom"
+has "--auth-ingest-jwks-file="
+hasnot "--auth-data-api-jwks"
+hasnot "--auth-ingest-mode"
+
+case="all jwt"
+render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
+hasnot "--authorizer-"
+hasnot "-mode=custom"
+hasnot "authorizer"
+
+case="authorizer values without a custom verifier"
+render "${grpc[@]}" "${az[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
+hasnot "--authorizer-"
+hasnot "authz-secret"
+
 if [ "$fails" -gt 0 ]; then
   echo "helm:check: $fails check(s) failed" >&2
   exit 1

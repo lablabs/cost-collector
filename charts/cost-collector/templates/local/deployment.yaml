@@ -70,6 +70,9 @@ spec:
         {{- with (include "cost-collector.collector.apiVolumes" .) }}
         {{- trim . | nindent 8 }}
         {{- end }}
+        {{- with (include "cost-collector.collector.authorizerVolumes" .) }}
+        {{- trim . | nindent 8 }}
+        {{- end }}
         {{- with (include "cost-collector.collector.clickhouseVolumes" .) }}
         {{- trim . | nindent 8 }}
         {{- end }}

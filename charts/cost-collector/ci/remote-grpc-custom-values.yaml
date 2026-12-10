@@ -1,0 +1,26 @@
+# Central collector install. An external authorizer checks the agent tokens and the analytics API tokens
+# (auth.mode custom). The data API keeps the JWK set check (mode jwt).
+mode: remote-grpc
+agent:
+  enabled: false
+collector:
+  ingest:
+    auth:
+      mode: custom
+  analyticsApi:
+    enabled: true
+    auth:
+      mode: custom
+  dataApi:
+    enabled: true
+    auth:
+      jwks:
+        # Public test JWK set (public key only). Do not use this set in production.
+        value: |
+          {"keys":[{"alg":"ES256","crv":"P-256","kid":"ci-api","kty":"EC","use":"sig","x":"4RwdA9lGwq5Dp1D7asVYAK1LZb5XJlbYZ6f6o2v8xPk","y":"RG8qVfyYRxrwXoLzC-1J9FLLxs2aAsG3XlxGGXGeb_I"}]}
+  authorizer:
+    address: dns:///authz.platform.svc:50051
+    tokenSecret:
+      name: authz-secret
+    caSecret: authz-ca
+    timeout: 3s

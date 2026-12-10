@@ -182,6 +182,7 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- end }}
 {{- if .Values.collector.enabled }}
 {{- include "cost-collector.collector.validateApis" . }}
+{{- include "cost-collector.collector.validateAuthorizer" . }}
 {{- end }}
 {{- if and .Values.collector.enabled .Values.collector.pricing.enabled }}
 {{- if not .Values.collector.pricing.regions }}
@@ -372,11 +373,114 @@ checksum/{{ .name }}: {{ .auth.jwks.value | sha256sum }}
 {{/*
 Runs one jwt* helper for one verifier.
 Call it with (dict "ctx" . "verifier" "auth"|"analyticsApi"|"dataApi" "helper" "jwtArgs").
+In auth.mode custom the verifier has no JWK set: jwtValidate checks only the mode, jwtArgs renders only
+--<flagPrefix>-mode=custom and the other helpers print nothing. Any other mode than jwt or custom fails.
 */}}
 {{- define "cost-collector.collector.jwt" -}}
 {{- $p := include (printf "cost-collector.collector.%sParams" .verifier) .ctx | fromYaml }}
 {{- $_ := set $p "ctx" .ctx }}
+{{- $mode := toString (default "jwt" $p.auth.mode) }}
+{{- if not (has $mode (list "jwt" "custom")) }}
+{{- fail (printf "%s.mode must be jwt or custom, not %q." $p.path $mode) }}
+{{- end }}
+{{- if eq $mode "custom" }}
+{{- if eq .helper "jwtArgs" }}
+- "--{{ $p.flagPrefix }}-mode=custom"
+{{- end }}
+{{- else }}
 {{- include (printf "cost-collector.collector.%s" .helper) $p }}
+{{- end }}
+{{- end }}
+
+{{/* "true" when the verifier of one values block (collector.ingest.auth, ...) is in mode custom. Call it with the auth values. */}}
+{{- define "cost-collector.collector.isCustom" -}}
+{{- if eq (toString (default "jwt" .mode)) "custom" }}true{{ end }}
+{{- end }}
+
+{{/*
+"true" when a verifier in use is in mode custom. In use: the agent verifier in remote-grpc and remote-nats,
+and each enabled HTTP API.
+*/}}
+{{- define "cost-collector.collector.customInUse" -}}
+{{- $v := list }}
+{{- /* .Values.mode, not the mode helper: the mode helper runs the validation that calls this helper. */}}
+{{- if ne .Values.mode "local-grpc" }}{{ $v = append $v .Values.collector.ingest.auth }}{{ end }}
+{{- range $k := splitList " " (include "cost-collector.collector.enabledApis" .) }}
+{{- if $k }}{{ $v = append $v (index $.Values.collector $k).auth }}{{ end }}
+{{- end }}
+{{- range $a := $v }}{{ include "cost-collector.collector.isCustom" $a }}{{ end }}
+{{- end }}
+
+{{/* Checks of collector.authorizer. It prints nothing. It needs a verifier in mode custom. */}}
+{{- define "cost-collector.collector.validateAuthorizer" -}}
+{{- if include "cost-collector.collector.customInUse" . }}
+{{- $z := .Values.collector.authorizer }}
+{{- if not $z.address }}
+{{- fail "a verifier with auth.mode=custom needs collector.authorizer.address." }}
+{{- end }}
+{{- if not $z.tokenSecret.name }}
+{{- fail "a verifier with auth.mode=custom needs collector.authorizer.tokenSecret.name (Secret with the shared secret of the authorizer)." }}
+{{- end }}
+{{- if and $z.insecure $z.caSecret }}
+{{- fail "collector.authorizer.insecure and collector.authorizer.caSecret exclude each other." }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* The collector --authorizer-* arguments. Empty without a verifier in mode custom. Timeout and cache TTL only when not the default. */}}
+{{- define "cost-collector.collector.authorizerArgs" -}}
+{{- if include "cost-collector.collector.customInUse" . }}
+{{- $z := .Values.collector.authorizer }}
+- {{ printf "--authorizer-address=%s" $z.address | quote }}
+- "--authorizer-token-file=/var/run/cost-collector/authorizer/{{ $z.tokenSecret.key }}"
+{{- if $z.caSecret }}
+- "--authorizer-ca-file=/var/run/cost-collector/authorizer-ca/{{ $z.caKey }}"
+{{- end }}
+{{- if $z.insecure }}
+- "--authorizer-insecure"
+{{- end }}
+{{- if ne (toString $z.timeout) "2s" }}
+- "--authorizer-timeout={{ $z.timeout }}"
+{{- end }}
+{{- if ne (toString $z.maxCacheTtl) "5m" }}
+- "--authorizer-max-cache-ttl={{ $z.maxCacheTtl }}"
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* The collector volume mounts of the authorizer secret and CA bundle. Empty without a verifier in mode custom. */}}
+{{- define "cost-collector.collector.authorizerVolumeMounts" -}}
+{{- if include "cost-collector.collector.customInUse" . }}
+- name: authorizer
+  mountPath: /var/run/cost-collector/authorizer
+  readOnly: true
+{{- if .Values.collector.authorizer.caSecret }}
+- name: authorizer-ca
+  mountPath: /var/run/cost-collector/authorizer-ca
+  readOnly: true
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* The collector volumes of the authorizer secret and CA bundle. Empty without a verifier in mode custom. */}}
+{{- define "cost-collector.collector.authorizerVolumes" -}}
+{{- if include "cost-collector.collector.customInUse" . }}
+{{- $z := .Values.collector.authorizer }}
+- name: authorizer
+  secret:
+    secretName: {{ $z.tokenSecret.name }}
+    items:
+      - key: {{ $z.tokenSecret.key }}
+        path: {{ $z.tokenSecret.key }}
+{{- if $z.caSecret }}
+- name: authorizer-ca
+  secret:
+    secretName: {{ $z.caSecret }}
+    items:
+      - key: {{ $z.caKey }}
+        path: {{ $z.caKey }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/* The enabled HTTP APIs as a space-separated list of value keys: analyticsApi, dataApi. */}}
@@ -397,12 +501,16 @@ only in remote-grpc and remote-nats.
 {{- define "cost-collector.collector.validateApis" -}}
 {{- $on := list }}
 {{- if ne .Values.mode "local-grpc" }}
+{{- if not (include "cost-collector.collector.isCustom" .Values.collector.ingest.auth) }}
 {{- $on = append $on (dict "path" "collector.ingest.auth" "auth" .Values.collector.ingest.auth) }}
+{{- end }}
 {{- end }}
 {{- range $k := splitList " " (include "cost-collector.collector.enabledApis" .) }}
 {{- if $k }}
 {{- include "cost-collector.collector.jwt" (dict "ctx" $ "verifier" $k "helper" "jwtValidate") }}
+{{- if not (include "cost-collector.collector.isCustom" (index $.Values.collector $k).auth) }}
 {{- $on = append $on (dict "path" (printf "collector.%s.auth" $k) "auth" (index $.Values.collector $k).auth) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- range $i, $a := $on }}
@@ -712,6 +820,9 @@ only in remote-grpc and remote-nats.
     {{- with include "cost-collector.collector.apiArgs" . | trim }}
     {{- . | nindent 4 }}
     {{- end }}
+    {{- with include "cost-collector.collector.authorizerArgs" . | trim }}
+    {{- . | nindent 4 }}
+    {{- end }}
     {{- if .Values.collector.clickhouse.url }}
     {{- include "cost-collector.collector.clickhouseArgs" (dict "ctx" . "path" (include "cost-collector.collector.clickhouseDir" .) "username" .Values.collector.clickhouse.username "secret" (include "cost-collector.collector.clickhouseSecret" .)) | nindent 4 }}
     {{- end }}
@@ -818,6 +929,9 @@ only in remote-grpc and remote-nats.
     {{- end }}
     {{- end }}
     {{- with include "cost-collector.collector.apiVolumeMounts" . | trim }}
+    {{- . | nindent 4 }}
+    {{- end }}
+    {{- with include "cost-collector.collector.authorizerVolumeMounts" . | trim }}
     {{- . | nindent 4 }}
     {{- end }}
     {{- if $chSecret }}

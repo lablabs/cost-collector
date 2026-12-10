@@ -1,7 +1,7 @@
 {{- if .Values.collector.enabled }}
 {{- range $k := list "analyticsApi" "dataApi" }}
 {{- $api := index $.Values.collector $k }}
-{{- if and $api.enabled $api.auth.jwks.value }}
+{{- if and $api.enabled $api.auth.jwks.value (ne (toString $api.auth.mode) "custom") }}
 ---
 # Public JWK set that verifies the tokens of the {{ $k | kebabcase | replace "-" " " }}. It holds public keys only.
 apiVersion: v1

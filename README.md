@@ -248,6 +248,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.nats.persistence.size` | `1Gi` | Size of the JetStream volume of each pod (mounted at `/data`) in `remote-grpc` and `remote-nats`. `local-grpc` uses an `emptyDir`. |
 | `collector.nats.persistence.storageClassName` | `""` | StorageClass of the volume. Empty means the cluster default. |
 | `collector.nats.networkPolicy.enabled` | `false` | Create a NetworkPolicy that allows the route and monitor ports only from collector pods (`remote-grpc`, `remote-nats`). The other collector ports stay open. The API server service proxy to the monitor port can then be blocked. |
+| `collector.ingest.auth.mode` | `jwt` | How the collector checks the agent tokens (`--auth-ingest-mode`): `jwt` (public JWK set) or `custom` (external authorizer, see `collector.authorizer.*`). In `custom`, the `jwks.*` and claim values are ignored and the chart renders only `--auth-ingest-mode=custom`. |
 | `collector.ingest.auth.jwks.value` | `""` | Public JWK set (JSON) inline (`remote-grpc`, `remote-nats`). The chart creates the ConfigMap `<fullname>-collector-jwks` from it and sets `--auth-ingest-jwks-file`. The `checksum/jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
 | `collector.ingest.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set. |
 | `collector.ingest.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set. |
@@ -264,7 +265,16 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.ingest.auth.requiredRole` | `cost-agent` | Role that the token must have (`--auth-ingest-required-role`). |
 | `collector.ingest.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-ingest-algorithms`). |
 | `collector.ingest.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-ingest-clock-skew`). |
+| `collector.authorizer.address` | `""` | gRPC target of the external authorizer (`--authorizer-address`), for example `dns:///authz.example.svc:50051`. Needed when a verifier in use has `auth.mode=custom`. The chart renders the `--authorizer-*` flags only then. |
+| `collector.authorizer.tokenSecret.name` | `""` | Secret with the shared secret for the authorizer. Needed with `custom`. It mounts at `/var/run/cost-collector/authorizer/<key>` (`--authorizer-token-file`). |
+| `collector.authorizer.tokenSecret.key` | `token` | Key of the shared secret in `collector.authorizer.tokenSecret.name`. |
+| `collector.authorizer.caSecret` | `""` | Secret with a PEM CA bundle for TLS to the authorizer (`--authorizer-ca-file`). Empty means the system CAs. Excludes `collector.authorizer.insecure`. |
+| `collector.authorizer.caKey` | `ca.crt` | Key of the CA bundle in `collector.authorizer.caSecret`. It mounts at `/var/run/cost-collector/authorizer-ca/<caKey>`. |
+| `collector.authorizer.insecure` | `false` | Plaintext gRPC to the authorizer (`--authorizer-insecure`). Use it only for an authorizer in the same cluster, tests and development. |
+| `collector.authorizer.timeout` | `2s` | Deadline of one authorizer call (`--authorizer-timeout`). The chart renders the flag only for a non-default value. |
+| `collector.authorizer.maxCacheTtl` | `5m` | Upper limit for the cache time of an authorizer answer (`--authorizer-max-cache-ttl`). `0` turns the cache off. |
 | `collector.analyticsApi.enabled` | `false` | Mount the analytics API under `/api/v1/analytics/` on the HTTP port (`--analytics-api-enabled`), in all modes. Needs exactly one `collector.analyticsApi.auth.jwks.*` source. |
+| `collector.analyticsApi.auth.mode` | `jwt` | How the collector checks the analytics API tokens (`--auth-analytics-api-mode`): `jwt` (public JWK set) or `custom` (external authorizer, see `collector.authorizer.*`). In `custom`, the `jwks.*` and claim values are ignored and the chart renders only `--auth-analytics-api-mode=custom`. |
 | `collector.analyticsApi.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the analytics API tokens. The chart creates the ConfigMap `<fullname>-collector-analytics-api-jwks` from it and sets `--auth-analytics-api-jwks-file`. The `checksum/analytics-api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
 | `collector.analyticsApi.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the analytics API tokens. |
 | `collector.analyticsApi.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the analytics API tokens. |
@@ -282,6 +292,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.analyticsApi.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-analytics-api-algorithms`). |
 | `collector.analyticsApi.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-analytics-api-clock-skew`). |
 | `collector.dataApi.enabled` | `false` | Mount the data API under `/api/v1/data/` on the HTTP port (`--data-api-enabled`), in all modes. Needs exactly one `collector.dataApi.auth.jwks.*` source. |
+| `collector.dataApi.auth.mode` | `jwt` | How the collector checks the data API tokens (`--auth-data-api-mode`): `jwt` (public JWK set) or `custom` (external authorizer, see `collector.authorizer.*`). In `custom`, the `jwks.*` and claim values are ignored and the chart renders only `--auth-data-api-mode=custom`. |
 | `collector.dataApi.auth.jwks.value` | `""` | Public JWK set (JSON) inline for the data API tokens. The chart creates the ConfigMap `<fullname>-collector-data-api-jwks` from it and sets `--auth-data-api-jwks-file`. The `checksum/data-api-jwks` pod annotation restarts the pods when it changes. Never put a private key here. |
 | `collector.dataApi.auth.jwks.existingSecret` | `""` | Existing Secret with the public JWK set for the data API tokens. |
 | `collector.dataApi.auth.jwks.existingConfigMap` | `""` | Existing ConfigMap with the public JWK set for the data API tokens. |

@@ -287,6 +287,9 @@ collector:
     # source: jwks.value, jwks.existingSecret, jwks.existingConfigMap or jwks.url.
     # Create a development key set with `cost-collector jwks generate`.
     auth:
+      # Token check: jwt (public JWK set, the jwks.* values and the claim values below) or custom
+      # (external authorizer, the collector.authorizer values). In custom, the jwks.* and claim values are ignored.
+      mode: jwt
       jwks:
         # Public JWK set (JSON) inline, for example with --set-file collector.ingest.auth.jwks.value=public.jwks.json.
         # The chart creates the ConfigMap <collector fullname>-jwks from it. Never put a private key here.
@@ -322,6 +325,26 @@ collector:
       # Tolerance for exp, nbf and iat.
       clockSkew: 1m
 
+  # External authorizer for the verifiers in mode custom (gRPC service of the platform). The chart renders
+  # the --authorizer-* flags only when a verifier in use has auth.mode=custom: ingest in remote-grpc and
+  # remote-nats, the analytics API and the data API when enabled.
+  authorizer:
+    # gRPC target of the authorizer, for example dns:///authz.example.svc:50051.
+    address: ""
+    # Secret with the shared secret for the authorizer. The file mounts at /var/run/cost-collector/authorizer/<key>.
+    tokenSecret:
+      name: ""
+      key: token
+    # Secret with a PEM CA bundle for TLS to the authorizer. Empty means the system CAs. It mounts at /var/run/cost-collector/authorizer-ca/<caKey>.
+    caSecret: ""
+    caKey: ca.crt
+    # Plaintext gRPC to the authorizer. Use it only for an authorizer in the same cluster, tests and development.
+    insecure: false
+    # Deadline of one authorizer call.
+    timeout: 2s
+    # Upper limit for the cache time of an authorizer answer. 0 turns the cache off.
+    maxCacheTtl: 5m
+
   # Analytics API for Grafana and other services under /api/v1/analytics/ on the HTTP port (all modes).
   # The API always checks the token of each request. It has no mode without auth.
   analyticsApi:
@@ -332,6 +355,9 @@ collector:
     # The ingest, analyticsApi and dataApi verifiers must not accept the same tokens:
     # they need a different JWK set source, issuer, audience or requiredRole.
     auth:
+      # Token check: jwt (public JWK set, the jwks.* values and the claim values below) or custom
+      # (external authorizer, the collector.authorizer values). In custom, the jwks.* and claim values are ignored.
+      mode: jwt
       jwks:
         # Public JWK set (JSON) inline, for example with --set-file collector.analyticsApi.auth.jwks.value=public.jwks.json.
         # The chart creates the ConfigMap <collector fullname>-analytics-api-jwks from it. Never put a private key here.
@@ -377,6 +403,9 @@ collector:
     # The ingest, analyticsApi and dataApi verifiers must not accept the same tokens:
     # they need a different JWK set source, issuer, audience or requiredRole.
     auth:
+      # Token check: jwt (public JWK set, the jwks.* values and the claim values below) or custom
+      # (external authorizer, the collector.authorizer values). In custom, the jwks.* and claim values are ignored.
+      mode: jwt
       jwks:
         # Public JWK set (JSON) inline, for example with --set-file collector.dataApi.auth.jwks.value=public.jwks.json.
         # The chart creates the ConfigMap <collector fullname>-data-api-jwks from it. Never put a private key here.

@@ -61,7 +61,7 @@ spec:
       containers:
         {{- include "cost-collector.collector.container" . | nindent 8 }}
       {{- $vols := list }}
-      {{- range $h := list "authVolumes" "apiVolumes" "clickhouseVolumes" }}
+      {{- range $h := list "authVolumes" "apiVolumes" "authorizerVolumes" "clickhouseVolumes" }}
       {{- with include (printf "cost-collector.collector.%s" $h) $ | trim }}
       {{- $vols = append $vols . }}
       {{- end }}
