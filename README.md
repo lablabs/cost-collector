@@ -37,6 +37,8 @@ helm upgrade --install cost-agent oci://ghcr.io/lablabs/cost-collector/cost-coll
   --set collector.enabled=false \
   --set agent.transport.collectorEndpoint=dns:///cost.example.com:443 \
   --set agent.transport.tls=true \
+  --set agent.tenantId=acme \
+  --set agent.clusterName=prod-eu \
   --set agent.token.existingSecret=cost-agent-token
 ```
 
@@ -66,6 +68,8 @@ helm upgrade --install cost-agent oci://ghcr.io/lablabs/cost-collector/cost-coll
   --set mode=remote-nats \
   --set collector.enabled=false \
   --set agent.transport.natsUrl=wss://nats.example.com:443 \
+  --set agent.tenantId=acme \
+  --set agent.clusterName=prod-eu \
   --set agent.token.existingSecret=cost-agent-token
 ```
 
@@ -93,6 +97,7 @@ Rules:
 - In `local-grpc`, the pod uses the agent ServiceAccount. Pod-level settings (security context, `nodeSelector`, `tolerations`, `affinity`) come from the `collector` values. `collector.service.port`, `agent.health.port` and `agent.metrics.port` must differ.
 - Every mode runs the embedded NATS server for the jobs (stream `COST_JOBS`). The collector needs a writable `/data/nats`. The chart gives it an `emptyDir` in `local-grpc` and a PVC (`collector.nats.persistence`) in the StatefulSet modes.
 - In `remote-grpc`, an enabled agent needs `agent.transport.collectorEndpoint` and a token (`agent.token.value` or `agent.token.existingSecret`). The chart mounts the token at `/var/run/cost-agent/token`.
+- In `remote-grpc` and `remote-nats`, an enabled agent needs `agent.tenantId` (the tenant of the token) and `agent.clusterName`. The chart fails without them.
 - In `remote-nats`, an enabled agent needs `agent.transport.natsUrl` and a token. The URL must use `nats://`, `ws://` or `wss://` and must not contain user info. A `wss://` URL enables TLS. The embedded NATS server has no `tls://` listener, so the chart rejects a `tls://` URL. `agent.transport.tls` is not used.
 - In `remote-grpc` and `remote-nats`, an enabled collector needs exactly one public JWK set source: `collector.ingest.auth.jwks.value`, `collector.ingest.auth.jwks.existingSecret`, `collector.ingest.auth.jwks.existingConfigMap` or `collector.ingest.auth.jwks.url`. The chart fails without one. The JWK set file mounts at `/var/run/cost-collector/jwks/<key>`. `local-grpc` has no auth and ignores `collector.ingest.auth`.
 - In `remote-nats`, an enabled collector needs the callout issuer seed (`collector.nats.issuerSeed.value` or `collector.nats.issuerSeed.existingSecret`). All pods use the same seed.
@@ -188,7 +193,8 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `agent.log.level` | `info` | `debug`, `info`, `error`, or an integer. |
 | `agent.log.encoder` | `json` | `json` or `console`. |
 | `agent.metrics.port` | `8082` | Prometheus metrics port of the agent. |
-| `agent.clusterName` | `""` | Display name of the cluster (`--cluster-name`). |
+| `agent.tenantId` | `""` | Tenant ID of the agent (`--tenant-id`). Required in `remote-grpc` and `remote-nats`. Use the tenant of the agent token. |
+| `agent.clusterName` | `""` | Display name of the cluster (`--cluster-name`), at most 128 characters. Required in `remote-grpc` and `remote-nats`. |
 | `agent.podLabelExclude` | `null` | Glob patterns of the pod label keys that the agent does not send (`--pod-label-exclude`). `null` keeps the default list of the binary. A list replaces it. `[]` sends all labels. |
 | `agent.transport.collectorEndpoint` | `""` | gRPC target of the collector (`remote-grpc`), for example `dns:///cost.example.com:443`. |
 | `agent.transport.tls` | `false` | Use TLS for the collector connection (`remote-grpc`). In `remote-nats`, use a `wss://` `natsUrl`. |
@@ -200,7 +206,6 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `agent.token.value` | `""` | JWT for the collector (`remote-grpc`, `remote-nats`). The chart creates a Secret from it. |
 | `agent.token.existingSecret` | `""` | Existing Secret with the JWT. It replaces `agent.token.value`. |
 | `agent.token.key` | `token` | Key of the JWT in the Secret. |
-| `agent.token.tenantClaim` | `tenant_id` | Name of the token claim with the tenant ID (`--token-tenant-claim`). Must match `collector.ingest.auth.tenantClaim`. |
 | `agent.hostAliases` | `[]` | Extra `/etc/hosts` entries of the agent pod (the local pod in `local-grpc`). Use it when DNS cannot resolve the collector host. |
 | `collector.enabled` | `true` | Deploy cost-collector. |
 | `collector.replicaCount` | `1` | Number of collector pods (`remote-grpc`, `remote-nats`). Each pod is one NATS node: use 1, 3 or 5. In `remote-grpc`, more than 1 needs the issuer seed. `local-grpc` always runs one pod and ignores `collector.replicaCount` and `agent.replicaCount`. |
@@ -348,8 +353,8 @@ Env prefix: `COST_AGENT_`.
 | `--collector-tls` | `false` | Use TLS for the gRPC collector connection (`--transport=grpc` only). Not allowed with a `unix://` endpoint. For NATS, use a `wss://` `--nats-url`. |
 | `--collector-ca-file` | empty | CA bundle that verifies the collector certificate. Requires `--collector-tls` (gRPC) or a `wss://` `--nats-url` (NATS). Every URL in the list must use `wss://`. |
 | `--collector-token-file` | empty | File that holds the JWT for the collector. Required for `--transport=nats`. |
-| `--token-tenant-claim` | `tenant_id` | Name of the token claim that holds the tenant ID. Must match `--auth-ingest-tenant-claim` of the collector. Must not be empty. |
-| `--cluster-name` | empty | Display name of the cluster. |
+| `--tenant-id` | empty | Tenant ID of the agent. It sets the NATS subject `cost.agent.v1.data.<tenant>`. Required with `--collector-token-file`. It must not contain `.`, `*`, `>`, whitespace or control characters. Without a token file, the tenant is `local`. The agent does not read the token. |
+| `--cluster-name` | empty | Display name of the cluster, at most 128 characters. Required with `--collector-token-file`. The agent sends it in every report chunk. |
 | `--pod-label-exclude` | `*-hash`, `pod-template-generation`, `controller-uid`, `batch.kubernetes.io/controller-uid`, `job-name`, `batch.kubernetes.io/job-name`, `statefulset.kubernetes.io/pod-name`, `apps.kubernetes.io/pod-index` | Glob patterns of the pod label keys that the agent does not send. `*` matches any characters, also `/`. `?` matches one character. Repeat the flag or use a comma list. A value replaces the default list. An empty value (`--pod-label-exclude=`) sends all labels. These keys have a value per rollout, job run or pod, so they cannot group cost. |
 | `--report-window` | `15m` | Length of one report window. The leader sends a report at each window end. At least `1s`, whole seconds, and it must divide one hour exactly (3600 s % window = 0), so windows align to the hour. Production: `5m`, `10m`, `15m`, `30m` or `60m`. Tests use `10s`. |
 | `--report-backfill-windows` | `1` | Number of complete windows before the start that the agent reports from the live objects. 0 to 8. |

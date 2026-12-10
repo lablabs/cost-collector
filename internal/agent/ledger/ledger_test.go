@@ -409,3 +409,38 @@ func TestBuildMaxChunkBytes(t *testing.T) {
 		t.Errorf("chunks = %s, want %s", strings.Join(got, ","), want)
 	}
 }
+
+func TestBuildSetsCluster(t *testing.T) {
+	l := New()
+	for i := 0; i < 2500; i++ {
+		l.UpsertPod(PodEntry{UID: fmt.Sprintf("u%04d", i), Namespace: "ns", Name: fmt.Sprintf("p%04d", i), ScheduledAt: hm("09:00:00")})
+	}
+	p := params()
+	p.ClusterID, p.ClusterName = "uid-1", "prod"
+	reps := l.Build(p)
+	if len(reps) != 3 {
+		t.Fatalf("chunks = %d, want 3", len(reps))
+	}
+	for i, r := range reps {
+		if r.GetClusterId() != "uid-1" || r.GetClusterName() != "prod" {
+			t.Errorf("chunk %d: cluster_id = %q, cluster_name = %q; want uid-1 and prod", i, r.GetClusterId(), r.GetClusterName())
+		}
+	}
+}
+
+// TestBuildClusterCountsInChunkSize checks that the size estimate includes the cluster fields.
+func TestBuildClusterCountsInChunkSize(t *testing.T) {
+	l := New()
+	for i := 0; i < 40; i++ {
+		l.UpsertPod(PodEntry{UID: fmt.Sprintf("u%04d", i), Namespace: "ns", Name: fmt.Sprintf("p%04d", i),
+			Labels: bigLabels(1, 900), ScheduledAt: hm("09:00:00")})
+	}
+	p := params()
+	p.ClusterID, p.ClusterName = strings.Repeat("i", 200), strings.Repeat("n", 128)
+	p.MaxChunkBytes = 4000
+	for i, r := range l.Build(p) {
+		if n := proto.Size(r); n > p.MaxChunkBytes {
+			t.Errorf("chunk %d size = %d, want <= %d", i, n, p.MaxChunkBytes)
+		}
+	}
+}

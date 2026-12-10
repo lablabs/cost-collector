@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/pflag"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/lablabs/cost-collector/internal/agent/controller"
 	"github.com/lablabs/cost-collector/internal/agent/ledger"
+	"github.com/lablabs/cost-collector/internal/identity"
 )
 
 const (
@@ -27,6 +29,8 @@ const (
 	minReportWindow = time.Second
 	// maxBackfillWindows is the largest allowed --report-backfill-windows.
 	maxBackfillWindows = 8
+	// maxClusterNameRunes is the largest allowed number of characters in --cluster-name.
+	maxClusterNameRunes = 128
 )
 
 // scheme holds the API types that the agent reads.
@@ -55,8 +59,8 @@ type Options struct {
 	CollectorCAFile string
 	// CollectorTokenFile is the path of the JWT that the agent sends to the collector.
 	CollectorTokenFile string
-	// TokenTenantClaim is the name of the token claim that holds the tenant ID.
-	TokenTenantClaim string
+	// TenantID is the tenant of the agent. It is required with CollectorTokenFile.
+	TenantID string
 	// ClusterName is a display name for the cluster.
 	ClusterName string
 	// ReportWindow is the length of one report window. It divides one hour exactly.
@@ -77,7 +81,6 @@ func NewOptions() *Options {
 		LeaderElect:           true,
 		LeaderElectionID:      "cost-agent.lablabs.io",
 		Transport:             "none",
-		TokenTenantClaim:      "tenant_id",
 		ReportWindow:          15 * time.Minute,
 		ReportBackfillWindows: 1,
 		PodLabelExclude:       slices.Clone(ledger.DefaultPodLabelExclude),
@@ -97,8 +100,8 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.BoolVar(&o.CollectorTLS, "collector-tls", o.CollectorTLS, "Use TLS for the gRPC collector connection (--transport=grpc only). Not allowed with a unix:// endpoint. For NATS, use a wss:// --nats-url.")
 	fs.StringVar(&o.CollectorCAFile, "collector-ca-file", o.CollectorCAFile, "Path of a CA bundle that verifies the collector certificate. Requires --collector-tls, or a wss:// --nats-url.")
 	fs.StringVar(&o.CollectorTokenFile, "collector-token-file", o.CollectorTokenFile, "Path of the file that holds the JWT for the collector. Required for --transport=nats.")
-	fs.StringVar(&o.TokenTenantClaim, "token-tenant-claim", o.TokenTenantClaim, "Name of the token claim that holds the tenant ID. It must match --auth-ingest-tenant-claim of the collector.")
-	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster. The cluster ID comes from the kube-system namespace UID.")
+	fs.StringVar(&o.TenantID, "tenant-id", o.TenantID, "Tenant ID of the agent. It sets the NATS subject. Required with --collector-token-file. Without a token file, the tenant is local.")
+	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster, at most 128 characters. Required with --collector-token-file. The cluster ID comes from the kube-system namespace UID.")
 	fs.DurationVar(&o.ReportWindow, "report-window", o.ReportWindow, "Length of one report window. At least 1s, and it must divide one hour exactly, for example 5m, 15m or 60m. The agent sends a report at each window end.")
 	fs.IntVar(&o.ReportBackfillWindows, "report-backfill-windows", o.ReportBackfillWindows, "Number of complete windows before the start that the agent reports from the live objects, 0 to 8.")
 	fs.StringSliceVar(&o.PodLabelExclude, "pod-label-exclude", o.PodLabelExclude, "Glob patterns of the pod label keys that the agent does not send: * matches any characters (also /), ? matches one character. A value replaces the default list; an empty value sends all labels.")
@@ -123,9 +126,7 @@ func (o *Options) Validate() error {
 	if o.LeaderElect && o.LeaderElectionID == "" {
 		errs = append(errs, errors.New("--leader-election-id must not be empty when --leader-elect is true"))
 	}
-	if o.TokenTenantClaim == "" {
-		errs = append(errs, errors.New("--token-tenant-claim must not be empty"))
-	}
+	errs = append(errs, o.validateIdentity()...)
 	if _, err := ledger.NewLabelFilter(o.PodLabelExclude); err != nil {
 		errs = append(errs, fmt.Errorf("--pod-label-exclude: %w; remove the empty item", err))
 	}
@@ -157,6 +158,29 @@ func (o *Options) Validate() error {
 		errs = append(errs, fmt.Errorf("--report-backfill-windows must be 0 to %d, got %d", maxBackfillWindows, o.ReportBackfillWindows))
 	}
 	return errors.Join(errs...)
+}
+
+// validateIdentity returns the problems of --tenant-id and --cluster-name.
+// A token file needs both, because the collector serves more than one tenant and cluster.
+func (o *Options) validateIdentity() []error {
+	var errs []error
+	if o.CollectorTokenFile != "" {
+		if o.TenantID == "" {
+			errs = append(errs, errors.New("--tenant-id is required with --collector-token-file"))
+		}
+		if o.ClusterName == "" {
+			errs = append(errs, errors.New("--cluster-name is required with --collector-token-file"))
+		}
+	}
+	if o.TenantID != "" {
+		if err := identity.ValidSubjectToken("--tenant-id", o.TenantID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if n := utf8.RuneCountInString(o.ClusterName); n > maxClusterNameRunes {
+		errs = append(errs, fmt.Errorf("--cluster-name must be at most %d characters, got %d", maxClusterNameRunes, n))
+	}
+	return errs
 }
 
 // validateNATS returns the problems of the --transport=nats settings.

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,22 +44,18 @@ func TestLoadIdentityWithToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := NewOptions()
-	o.CollectorTokenFile = path
+	o.CollectorTokenFile, o.TenantID, o.ClusterName = path, "acme", "prod"
 	id, token, err := loadIdentity(context.Background(), readerWithClusterID("uid-1"), o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id.TenantID != "acme" || id.ClusterID != "uid-1" || token != tok {
+	if id.TenantID != "acme" || id.ClusterID != "uid-1" || id.ClusterName != "prod" || token != tok {
 		t.Fatalf("got %+v, token %q", id, token)
 	}
 }
 
 func TestLoadIdentityErrors(t *testing.T) {
 	dir := t.TempDir()
-	bad := filepath.Join(dir, "bad")
-	if err := os.WriteFile(bad, []byte("not-a-jwt"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	tests := []struct {
 		name    string
 		reader  client.Reader
@@ -68,7 +63,6 @@ func TestLoadIdentityErrors(t *testing.T) {
 		wantErr string
 	}{
 		{"missing token file", readerWithClusterID("uid-1"), filepath.Join(dir, "missing"), "collector token file"},
-		{"bad token", readerWithClusterID("uid-1"), bad, "collector token file"},
 		{"no kube-system", fake.NewClientBuilder().WithScheme(scheme).Build(), "", "cluster ID"},
 		{"cluster ID with dot", readerWithClusterID("a.b"), "", "cluster_id"},
 		{"cluster ID with space", readerWithClusterID("a b"), "", "cluster_id"},
@@ -82,54 +76,5 @@ func TestLoadIdentityErrors(t *testing.T) {
 				t.Fatalf("loadIdentity() error = %v, want an error that contains %q", err, tt.wantErr)
 			}
 		})
-	}
-}
-
-// unsignedToken returns a token with the given payload JSON and no valid signature.
-func unsignedToken(payload string) string {
-	enc := base64.RawURLEncoding
-	return enc.EncodeToString([]byte(`{"alg":"none"}`)) + "." + enc.EncodeToString([]byte(payload)) + ".sig"
-}
-
-func TestTenantFromToken(t *testing.T) {
-	iss := authtest.NewIssuer(t, "ES256")
-	signed := iss.AgentToken(t, "acme", time.Now().Add(time.Hour))
-	if got, err := tenantFromToken(signed, "tenant_id"); err != nil || got != "acme" {
-		t.Fatalf("tenant_id claim: got %q, %v; want acme", got, err)
-	}
-	custom := iss.Token(t, map[string]any{"org": "globex", "exp": time.Now().Add(time.Hour).Unix()})
-	if got, err := tenantFromToken(custom, "org"); err != nil || got != "globex" {
-		t.Fatalf("custom claim: got %q, %v; want globex", got, err)
-	}
-	tests := []struct{ name, token, claim string }{
-		{"missing claim", signed, "org"},
-		{"numeric claim", unsignedToken(`{"tenant_id":5}`), "tenant_id"},
-		{"dot in value", unsignedToken(`{"tenant_id":"a.b"}`), "tenant_id"},
-		{"empty value", unsignedToken(`{"tenant_id":""}`), "tenant_id"},
-		{"not a jwt", "garbage", "tenant_id"},
-		{"bad base64", "a.!!!.c", "tenant_id"},
-		{"bad json", unsignedToken(`nope`), "tenant_id"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got, err := tenantFromToken(tt.token, tt.claim); err == nil {
-				t.Fatalf("tenantFromToken() = %q, nil; want an error", got)
-			}
-		})
-	}
-}
-
-func TestLoadIdentityCustomTenantClaim(t *testing.T) {
-	iss := authtest.NewIssuer(t, "ES256")
-	tok := iss.Token(t, map[string]any{"org": "globex", "exp": time.Now().Add(time.Hour).Unix()})
-	path := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(path, []byte(tok), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	o := NewOptions()
-	o.CollectorTokenFile, o.TokenTenantClaim = path, "org"
-	id, _, err := loadIdentity(context.Background(), readerWithClusterID("uid-1"), o)
-	if err != nil || id.TenantID != "globex" {
-		t.Fatalf("got %+v, %v; want tenant globex", id, err)
 	}
 }

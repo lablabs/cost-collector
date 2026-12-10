@@ -47,8 +47,8 @@ Decided: the agent sends each report chunk with **one unary gRPC call** to the c
 | Transport | Unary gRPC call (`cost.v1.IngestService/Report`), plaintext h2c behind an ingress or gateway that ends TLS. |
 | Encoding | Protobuf. The schema is in `proto/cost/v1`. [api.md](api.md) is generated from it. |
 | Authentication | Signed JWT, checked against a public JWK set ([auth.md](auth.md)). `authorization: Bearer <jwt>` on `tcp` listeners. No auth on `unix` listeners by default. |
-| Identity | Tenant ID from the token. Cluster ID from the metadata `cost-cluster-id`. |
-| Broker | NATS JetStream, embedded in the collector. Subject `cost.agent.v1.data.<tenant_id>.<cluster_id>`, stream `COST_INGEST`. Token check through the NATS auth callout. |
+| Identity | Tenant ID from the token. Cluster ID and cluster name from the fields `cluster_id` and `cluster_name` of `ReportRequest`. |
+| Broker | NATS JetStream, embedded in the collector. Subject `cost.agent.v1.data.<tenant_id>`, stream `COST_INGEST`. Token check through the NATS auth callout. |
 
 [grpc.md](grpc.md) has the listener syntax, the metadata, `grpcurl` examples and the exposure options.
 [nats.md](nats.md) has the subject, the stream, the accounts, the cluster sizing and the exposure options.

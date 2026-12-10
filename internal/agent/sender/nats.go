@@ -20,10 +20,8 @@ import (
 )
 
 const (
-	// NATSSubjectPrefix is the subject prefix of agent data. The full subject adds the tenant ID and the cluster ID.
+	// NATSSubjectPrefix is the subject prefix of agent data. The full subject adds the tenant ID.
 	NATSSubjectPrefix = "cost.agent.v1.data."
-	// NATSHeaderClusterName is the message header with the cluster name. It equals natsserver.HeaderClusterName.
-	NATSHeaderClusterName = "Cost-Cluster-Name"
 
 	defaultPublishTimeout   = 10 * time.Second
 	defaultCloseTimeout     = 5 * time.Second
@@ -40,12 +38,10 @@ type NATSConfig struct {
 	URL string
 	// Token is the JWT sent as the NATS token.
 	Token string
-	// TenantID is the tenant from the token. It is a subject token and the inbox prefix token.
+	// TenantID is the tenant of the agent (--tenant-id). It is the last subject token and the inbox prefix token.
 	TenantID string
-	// ClusterID is the cluster subject token.
+	// ClusterID is the cluster ID in the report ID, which is the JetStream dedup ID.
 	ClusterID string
-	// ClusterName is sent in a header when it is not empty.
-	ClusterName string
 	// CAFile is a CA bundle that verifies the server certificate. Empty means system roots.
 	CAFile string
 	// PublishTimeout limits one publish when the Send ctx has no deadline. Zero means 10 s.
@@ -102,7 +98,7 @@ func NewNATSSender(cfg NATSConfig, log logr.Logger) (Sender, error) {
 	}
 	n := &natsSender{
 		cfg:     cfg,
-		subject: NATSSubjectPrefix + cfg.TenantID + "." + cfg.ClusterID,
+		subject: NATSSubjectPrefix + cfg.TenantID,
 		log:     log,
 		closed:  make(chan struct{}),
 	}
@@ -234,9 +230,6 @@ func (n *natsSender) Send(ctx context.Context, c Chunk) error {
 	}
 	msg := nats.NewMsg(n.subject)
 	msg.Data = c.Data
-	if n.cfg.ClusterName != "" {
-		msg.Header.Set(NATSHeaderClusterName, n.cfg.ClusterName)
-	}
 	if _, err := js.PublishMsg(ctx, msg, jetstream.WithMsgID(c.ID(n.cfg.ClusterID))); err != nil {
 		return natsError(fmt.Errorf("publish to %s: %w", n.subject, err))
 	}

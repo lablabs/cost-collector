@@ -28,6 +28,8 @@ type ReporterConfig struct {
 	BackfillWindows int
 	Session         string
 	AgentVersion    string
+	ClusterID       string                                // cluster_id of every chunk
+	ClusterName     string                                // cluster_name of every chunk
 	Clock           clock.WithTicker                      // nil: clock.RealClock{}
 	Jitter          func(max time.Duration) time.Duration // nil: random in [0, max)
 	ChunkSize       int                                   // 0: 1000
@@ -164,6 +166,8 @@ func (r *Reporter) enqueue(start, observedFrom, observedTo time.Time) {
 		ComputedAt:   r.cfg.Clock.Now(),
 		Session:      r.cfg.Session,
 		AgentVersion: r.cfg.AgentVersion,
+		ClusterID:    r.cfg.ClusterID,
+		ClusterName:  r.cfg.ClusterName,
 		ChunkSize:    r.cfg.ChunkSize,
 	})
 	q := &queuedReport{windowStart: start}

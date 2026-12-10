@@ -26,10 +26,10 @@ type fakeReportSender struct {
 	mu       sync.Mutex
 	attempts []*costv1.ReportRequest
 	acked    []*costv1.ReportRequest
-	failN    int                                   // fail the next failN attempts
-	failAll  bool                                  // fail every attempt
-	block    bool                                  // block until ctx is done
-	errFor   func(r *costv1.ReportRequest) error   // when set, its error fails the attempt
+	failN    int                                 // fail the next failN attempts
+	failAll  bool                                // fail every attempt
+	block    bool                                // block until ctx is done
+	errFor   func(r *costv1.ReportRequest) error // when set, its error fails the attempt
 	closed   int
 	closedCh chan struct{}
 }
@@ -249,6 +249,17 @@ func TestReporterSendsAtWindowEnd(t *testing.T) {
 	}
 	if len(r.GetPods()) != 1 || r.GetPods()[0].GetRunSeconds() != 900 {
 		t.Fatalf("pods = %v, want abc with 900 s", r.GetPods())
+	}
+}
+
+func TestReporterSetsCluster(t *testing.T) {
+	s := newFakeReportSender()
+	startReporter(t, ReporterConfig{BackfillWindows: 1, ClusterID: "uid-1", ClusterName: "prod"}, s, ledger.New(), logr.Discard())
+
+	eventually(t, "one ack", func() bool { return len(s.ackedCopy()) == 1 })
+	r := s.ackedCopy()[0]
+	if r.GetClusterId() != "uid-1" || r.GetClusterName() != "prod" {
+		t.Fatalf("cluster_id = %q, cluster_name = %q; want uid-1 and prod", r.GetClusterId(), r.GetClusterName())
 	}
 }
 

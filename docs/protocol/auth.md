@@ -67,10 +67,9 @@ Validation rules:
 - `--auth-ingest-jwks-url` must use `https`.
 - The tenant claim, the role claim and the required role must not be empty.
 
-The agent flag `--token-tenant-claim` (default `tenant_id`) names the tenant claim that the agent reads from its own token.
-It must match `--auth-ingest-tenant-claim` of the collector.
-The agent reads the claim without a signature check, to build the NATS subject and the inbox prefix.
-This is safe: the collector verifies the token and sets the permissions.
+The agent does not read its token. The agent flag `--tenant-id` sets the tenant of the NATS subject and the inbox prefix.
+It must be the tenant of the token. Else the NATS callout rejects the publish, because the user permissions allow only the subject of the token tenant.
+gRPC ingest ignores the agent tenant. The collector takes the tenant only from the token.
 
 ## Key sources
 

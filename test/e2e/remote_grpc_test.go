@@ -94,6 +94,7 @@ var _ = Describe("remote-grpc mode", Ordered, func() {
 		Expect(helmInstall(agentRelease, agentNS,
 			"--set", "mode=remote-grpc",
 			"--set", "collector.enabled=false",
+			"--set", "agent.tenantId="+tenant,
 			"--set", "agent.clusterName="+clusterName,
 			"--set", "agent.transport.collectorEndpoint=dns:///"+host+":443",
 			"--set", "agent.transport.tls=true",

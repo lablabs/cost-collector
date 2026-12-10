@@ -105,7 +105,6 @@ func TestValidateTransport(t *testing.T) {
 		{"grpc with nats url", func(o *Options) {
 			o.Transport, o.CollectorEndpoint, o.NATSURL = "grpc", "dns:///x:443", "nats://n:4222"
 		}, "--nats-url"},
-		{"empty token tenant claim", func(o *Options) { o.TokenTenantClaim = "" }, "--token-tenant-claim"},
 		{"cluster name with space", func(o *Options) { o.ClusterName = "a b" }, ""},
 	}
 	for _, tt := range tests {
@@ -160,6 +159,7 @@ func TestValidateNATSTransport(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			o := NewOptions()
 			o.Transport, o.NATSURL, o.CollectorTokenFile = "nats", "nats://nats:4222", "/token"
+			o.TenantID, o.ClusterName = "acme", "prod"
 			tt.mutate(o)
 			err := o.Validate()
 			if tt.wantErr == "" {
@@ -179,6 +179,7 @@ func TestValidateNATSURLHidesSecrets(t *testing.T) {
 	for _, u := range []string{"nats://user:secret@nats:4222", "secret@nats:4222", "user:secret@nats:4222", "tls://user:secret@nats:4222"} {
 		o := NewOptions()
 		o.Transport, o.NATSURL, o.CollectorTokenFile = "nats", u, "/token"
+		o.TenantID, o.ClusterName = "acme", "prod"
 		err := o.Validate()
 		if err == nil {
 			t.Fatalf("Validate(%q) = nil, want an error", u)
@@ -320,5 +321,65 @@ func TestPodLabelExcludeFlag(t *testing.T) {
 		if len(o.PodLabelExclude) != len(tt.want) || !slices.Equal(o.PodLabelExclude, tt.want) {
 			t.Errorf("%v: PodLabelExclude = %q, want %q", tt.args, o.PodLabelExclude, tt.want)
 		}
+	}
+}
+
+func TestValidateTenantID(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(o *Options)
+		wantErr string
+	}{
+		{"token file with tenant and cluster name", func(o *Options) {}, ""},
+		{"token file without tenant", func(o *Options) { o.TenantID = "" }, "--tenant-id is required with --collector-token-file"},
+		{"tenant with dot", func(o *Options) { o.TenantID = "a.b" }, `--tenant-id "a.b" must not contain`},
+		{"token file without cluster name", func(o *Options) { o.ClusterName = "" }, "--cluster-name is required with --collector-token-file"},
+		{"cluster name of 128 runes", func(o *Options) { o.ClusterName = strings.Repeat("é", 128) }, ""},
+		{"cluster name of 129 runes", func(o *Options) { o.ClusterName = strings.Repeat("é", 129) }, "--cluster-name"},
+		{"no token file", func(o *Options) { o.CollectorTokenFile, o.TenantID, o.ClusterName = "", "", "" }, ""},
+		{"no token file, long cluster name", func(o *Options) {
+			o.CollectorTokenFile, o.TenantID, o.ClusterName = "", "", strings.Repeat("a", 129)
+		}, "--cluster-name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := NewOptions()
+			o.Transport, o.CollectorEndpoint = "grpc", "dns:///collector:9090"
+			o.CollectorTokenFile, o.TenantID, o.ClusterName = "/token", "acme", "prod"
+			tt.mutate(o)
+			err := o.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() = %v, want error that contains %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestTenantIDFlagAndEnv(t *testing.T) {
+	t.Setenv("COST_AGENT_TENANT_ID", "t1")
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"--health-probe-bind-address="})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	_ = cmd.ExecuteContext(context.Background())
+	got, err := cmd.Flags().GetString("tenant-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "t1" {
+		t.Fatalf("tenant-id = %q, want t1", got)
+	}
+}
+
+func TestTokenTenantClaimFlagRemoved(t *testing.T) {
+	if _, err := execute(t, "--token-tenant-claim=org"); err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("error = %v, want unknown flag", err)
 	}
 }

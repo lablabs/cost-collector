@@ -138,7 +138,7 @@ func TestNATSSenderPublishes(t *testing.T) {
 	e, clogs := startNATSCollector(t)
 	slogs := &logBuf{}
 	s, err := NewNATSSender(NATSConfig{
-		URL: e.ClientURL(), Token: devToken(t, "acme"), TenantID: "acme", ClusterID: "c1", ClusterName: "prod",
+		URL: e.ClientURL(), Token: devToken(t, "acme"), TenantID: "acme", ClusterID: "c1",
 	}, slogs.logger())
 	if err != nil {
 		t.Fatalf("NewNATSSender: %v", err)
@@ -146,7 +146,9 @@ func TestNATSSenderPublishes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, n := range []int{1, 1, 2} {
-		if err := s.Send(ctx, mustChunk(t, rep(n))); err != nil {
+		r := rep(n)
+		r.ClusterName = "prod"
+		if err := s.Send(ctx, mustChunk(t, r)); err != nil {
 			t.Fatalf("Send %d: %v", n, err)
 		}
 	}
@@ -189,9 +191,22 @@ func TestNATSSenderPublishesOverWebSocket(t *testing.T) {
 	clogs.waitFor(t, `"received" "transport"="nats" "tenantID"="acme" "clusterID"="c1"`, 1)
 }
 
-func TestNATSSenderNoClusterNameHeader(t *testing.T) {
+// TestNATSSubject checks that the agent publishes to the subject of its tenant, without a cluster name header.
+func TestNATSSubject(t *testing.T) {
 	e, clogs := startNATSCollector(t)
-	s, err := NewNATSSender(NATSConfig{URL: e.ClientURL(), Token: devToken(t, "acme"), TenantID: "acme", ClusterID: "c1"}, logr.Discard())
+	nc, err := e.ConnectCollector()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	sub, err := nc.SubscribeSync("cost.agent.v1.>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewNATSSender(NATSConfig{URL: e.ClientURL(), Token: devToken(t, "t1"), TenantID: "t1", ClusterID: "c1"}, logr.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,9 +214,19 @@ func TestNATSSenderNoClusterNameHeader(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.Send(ctx, mustChunk(t, rep(1))); err != nil {
-		t.Fatal(err)
+		t.Fatalf("Send: %v", err)
 	}
-	clogs.waitFor(t, `"clusterName"="" `+idOf(1), 1)
+	m, err := sub.NextMsg(5 * time.Second)
+	if err != nil {
+		t.Fatalf("NextMsg: %v", err)
+	}
+	if m.Subject != "cost.agent.v1.data.t1" {
+		t.Errorf("subject = %q, want cost.agent.v1.data.t1", m.Subject)
+	}
+	if got := m.Header.Get("Cost-Cluster-Name"); got != "" {
+		t.Errorf("header Cost-Cluster-Name = %q, want none", got)
+	}
+	clogs.waitFor(t, `"tenantID"="t1" "clusterID"="c1"`, 1)
 }
 
 func TestNATSSenderValidatesConfig(t *testing.T) {
@@ -353,14 +378,6 @@ func TestNATSSenderPublishTimeout(t *testing.T) {
 	}
 }
 
-func TestNATSConstantsMatchCollector(t *testing.T) {
-	if NATSHeaderClusterName != natsserver.HeaderClusterName {
-		t.Fatalf("NATSHeaderClusterName = %q, want %q", NATSHeaderClusterName, natsserver.HeaderClusterName)
-	}
-}
-
-// TestNATSSenderKeepsRetryingAfterAuthErrors checks that repeated auth errors do not close the connection,
-// and that a later sender with a valid token works.
 func TestNATSSenderKeepsRetryingAfterAuthErrors(t *testing.T) {
 	e, clogs := startNATSCollector(t)
 	blogs := &logBuf{}
@@ -472,7 +489,7 @@ func TestNATSSendReportMsgID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer nc.Close()
-	sub, err := nc.SubscribeSync(NATSSubjectPrefix + "acme.c1")
+	sub, err := nc.SubscribeSync(NATSSubjectPrefix + "acme")
 	if err != nil {
 		t.Fatal(err)
 	}

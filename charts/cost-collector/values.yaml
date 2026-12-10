@@ -71,7 +71,12 @@ agent:
     # Must differ from collector.service.port in local-grpc (same pod).
     port: 8082
 
-  # Display name of the cluster. Empty means no --cluster-name flag.
+  # Tenant ID of the agent (--tenant-id). It sets the NATS subject. Required in remote-grpc and remote-nats.
+  # It is the tenant of agent.token. Empty means no --tenant-id flag (local-grpc: tenant local).
+  tenantId: ""
+
+  # Display name of the cluster (--cluster-name), at most 128 characters. Required in remote-grpc and remote-nats.
+  # Empty means no --cluster-name flag.
   clusterName: ""
 
   # Glob patterns of the pod label keys that the agent does not send (--pod-label-exclude).
@@ -100,7 +105,7 @@ agent:
     # Number of complete windows before the start that the agent reports from the live objects, 0 to 8.
     backfillWindows: 1
 
-  # JWT for the collector (remote-grpc and remote-nats). It holds the claim tenant_id.
+  # Token for the collector (remote-grpc and remote-nats). The agent does not read it; the collector checks it.
   token:
     # Token value. The chart creates a Secret from it when existingSecret is empty.
     value: ""
@@ -108,8 +113,6 @@ agent:
     existingSecret: ""
     # Key of the token in the Secret.
     key: token
-    # Name of the token claim that holds the tenant ID. It must match collector.ingest.auth.tenantClaim.
-    tenantClaim: tenant_id
 
   rbac:
     create: true
@@ -304,7 +307,7 @@ collector:
       issuer: ""
       # Required aud value. Empty means no check.
       audience: ""
-      # Name of the claim with the tenant ID. It must match agent.token.tenantClaim.
+      # Name of the claim with the tenant ID.
       tenantClaim: tenant_id
       # Name of the claim with the role.
       roleClaim: role

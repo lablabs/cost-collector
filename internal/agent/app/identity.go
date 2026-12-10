@@ -2,9 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -23,7 +20,8 @@ const localTenant = "local"
 const clusterIDTimeout = 30 * time.Second
 
 // loadIdentity reads the collector token file and the cluster ID, and returns the agent identity and the token.
-// Without --collector-token-file, the tenant is "local" and the token is empty.
+// The tenant is --tenant-id. Without --collector-token-file, the tenant is "local" and the token is empty.
+// The agent does not parse the token; only the collector checks it.
 // The reader must work before the manager cache starts, for example the manager API reader.
 func loadIdentity(ctx context.Context, reader client.Reader, o *Options) (identity.Identity, string, error) {
 	id := identity.Identity{TenantID: localTenant, ClusterName: o.ClusterName}
@@ -34,9 +32,7 @@ func loadIdentity(ctx context.Context, reader client.Reader, o *Options) (identi
 			return identity.Identity{}, "", fmt.Errorf("read collector token file: %w", err)
 		}
 		token = strings.TrimSpace(string(b))
-		if id.TenantID, err = tenantFromToken(token, o.TokenTenantClaim); err != nil {
-			return identity.Identity{}, "", fmt.Errorf("collector token file %q: %w", o.CollectorTokenFile, err)
-		}
+		id.TenantID = o.TenantID
 	}
 	idCtx, cancel := context.WithTimeout(ctx, clusterIDTimeout)
 	defer cancel()
@@ -49,29 +45,4 @@ func loadIdentity(ctx context.Context, reader client.Reader, o *Options) (identi
 	}
 	id.ClusterID = clusterID
 	return id, token, nil
-}
-
-// tenantFromToken returns the tenant ID in the claim of token without a signature check.
-// This is safe: the collector verifies the token and its permissions.
-func tenantFromToken(token, claim string) (string, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return "", errors.New("token must have 3 segments")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return "", fmt.Errorf("decode token payload: %w", err)
-	}
-	var claims map[string]any
-	if err := json.Unmarshal(raw, &claims); err != nil {
-		return "", fmt.Errorf("parse token payload: %w", err)
-	}
-	tenant, ok := claims[claim].(string)
-	if !ok {
-		return "", fmt.Errorf("token claim %s must be a string", claim)
-	}
-	if err := identity.ValidSubjectToken(claim, tenant); err != nil {
-		return "", err
-	}
-	return tenant, nil
 }

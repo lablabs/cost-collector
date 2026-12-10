@@ -3,6 +3,9 @@ mode: remote-nats
 collector:
   enabled: false
 agent:
+  # The tenant of the token, and the display name of the cluster.
+  tenantId: acme
+  clusterName: prod
   transport:
     # NATS client Service of the collector install in namespace cost-collector-central.
     natsUrl: nats://cost-collector-collector-nats.cost-collector-central:4222

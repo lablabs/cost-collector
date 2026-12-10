@@ -40,8 +40,10 @@ type Ledger struct {
 type BuildParams struct {
 	WindowStart, WindowEnd, ObservedFrom, ObservedTo, ComputedAt time.Time
 	Session, AgentVersion                                        string
-	ChunkSize                                                    int // <= 0 means 1000
-	MaxChunkBytes                                                int // <= 0 means 512 KiB
+	// ClusterID and ClusterName go into every chunk.
+	ClusterID, ClusterName string
+	ChunkSize              int // <= 0 means 1000
+	MaxChunkBytes          int // <= 0 means 512 KiB
 }
 
 // New returns an empty Ledger with the options opts.
@@ -214,6 +216,8 @@ func (l *Ledger) Build(p BuildParams) []*costv1.ReportRequest {
 			ComputedAt:   timestamppb.New(p.ComputedAt),
 			AgentSession: p.Session,
 			AgentVersion: p.AgentVersion,
+			ClusterId:    p.ClusterID,
+			ClusterName:  p.ClusterName,
 			ChunkIndex:   uint32(i),
 			ChunkCount:   uint32(len(bounds)),
 			Pods:         pods[b[0]:b[1]:b[1]],
@@ -237,6 +241,8 @@ func headerSize(p BuildParams) int {
 		ComputedAt:   timestamppb.New(p.ComputedAt),
 		AgentSession: p.Session,
 		AgentVersion: p.AgentVersion,
+		ClusterId:    p.ClusterID,
+		ClusterName:  p.ClusterName,
 		ChunkIndex:   math.MaxUint32,
 		ChunkCount:   math.MaxUint32,
 	})

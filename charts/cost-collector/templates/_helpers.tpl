@@ -104,6 +104,12 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- if not (or .Values.agent.token.value .Values.agent.token.existingSecret) }}
 {{- fail "mode remote-nats with agent.enabled=true needs agent.token.value or agent.token.existingSecret." }}
 {{- end }}
+{{- if not .Values.agent.tenantId }}
+{{- fail "mode remote-nats with agent.enabled=true needs agent.tenantId." }}
+{{- end }}
+{{- if not .Values.agent.clusterName }}
+{{- fail "mode remote-nats with agent.enabled=true needs agent.clusterName." }}
+{{- end }}
 {{- $allWss := true }}
 {{- range $u := splitList "," $url }}
 {{- $u = trim $u }}
@@ -148,6 +154,12 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- end }}
 {{- if not (or .Values.agent.token.value .Values.agent.token.existingSecret) }}
 {{- fail "mode remote-grpc with agent.enabled=true needs agent.token.value or agent.token.existingSecret." }}
+{{- end }}
+{{- if not .Values.agent.tenantId }}
+{{- fail "mode remote-grpc with agent.enabled=true needs agent.tenantId." }}
+{{- end }}
+{{- if not .Values.agent.clusterName }}
+{{- fail "mode remote-grpc with agent.enabled=true needs agent.clusterName." }}
 {{- end }}
 {{- if and .Values.agent.transport.caSecret.name (not .Values.agent.transport.tls) }}
 {{- fail "agent.transport.caSecret needs agent.transport.tls=true." }}
@@ -588,8 +600,8 @@ only in remote-grpc and remote-nats.
     {{- end }}
     - "--report-window={{ .Values.agent.report.window }}"
     - "--report-backfill-windows={{ .Values.agent.report.backfillWindows }}"
-    {{- if and (ne $mode "local-grpc") (ne .Values.agent.token.tenantClaim "tenant_id") }}
-    - "--token-tenant-claim={{ .Values.agent.token.tenantClaim }}"
+    {{- with .Values.agent.tenantId }}
+    - "--tenant-id={{ . }}"
     {{- end }}
     {{- with .Values.agent.clusterName }}
     - "--cluster-name={{ . }}"

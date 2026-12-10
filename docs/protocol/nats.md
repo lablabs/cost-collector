@@ -23,7 +23,7 @@ The agent publishes each report chunk to one subject:
 cost.agent.v1.data.<tenant_id>
 ```
 
-- `tenant_id` comes from the token claim `tenant_id`.
+- The agent takes `tenant_id` from its flag `--tenant-id`. It must be the tenant of the token: the callout allows only the subject of the token tenant.
 - The cluster ID and the cluster name are the fields `cluster_id` and `cluster_name` of the message. They are not in the subject.
 - The tenant ID must not be empty. It must not contain `.`, `*`, `>`, whitespace or control characters. The agent checks this at start.
 

@@ -113,13 +113,15 @@ func addReporter(ctx context.Context, mgr ctrl.Manager, l *ledger.Ledger, o *Opt
 		BackfillWindows: o.ReportBackfillWindows,
 		Session:         string(uuid.NewUUID()),
 		AgentVersion:    version.String(),
+		ClusterID:       id.ClusterID,
+		ClusterName:     id.ClusterName,
 	}, ctrl.Log.WithName("reporter"))
 	if err := mgr.Add(r); err != nil {
 		_ = s.Close()
 		return fmt.Errorf("add reporter: %w", err)
 	}
 	log.Info("reporter added", "transport", o.Transport, "endpoint", endpoint,
-		"tenantID", id.TenantID, "clusterID", id.ClusterID,
+		"tenantID", id.TenantID, "clusterID", id.ClusterID, "clusterName", id.ClusterName,
 		"window", o.ReportWindow, "backfillWindows", o.ReportBackfillWindows)
 	return nil
 }
@@ -133,12 +135,11 @@ func newSender(o *Options, id identity.Identity, token string, log logr.Logger) 
 			log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", url)
 		}
 		s, err := sender.NewNATSSender(sender.NATSConfig{
-			URL:         o.NATSURL,
-			Token:       token,
-			TenantID:    id.TenantID,
-			ClusterID:   id.ClusterID,
-			ClusterName: id.ClusterName,
-			CAFile:      o.CollectorCAFile,
+			URL:       o.NATSURL,
+			Token:     token,
+			TenantID:  id.TenantID,
+			ClusterID: id.ClusterID,
+			CAFile:    o.CollectorCAFile,
 		}, slog)
 		return s, url, err
 	}
@@ -146,12 +147,10 @@ func newSender(o *Options, id identity.Identity, token string, log logr.Logger) 
 		log.Info("WARNING: the collector token goes over a connection without TLS", "endpoint", o.CollectorEndpoint)
 	}
 	s, err := sender.NewGRPCSender(sender.GRPCConfig{
-		Endpoint:    o.CollectorEndpoint,
-		TLS:         o.CollectorTLS,
-		CAFile:      o.CollectorCAFile,
-		Token:       token,
-		ClusterID:   id.ClusterID,
-		ClusterName: id.ClusterName,
+		Endpoint: o.CollectorEndpoint,
+		TLS:      o.CollectorTLS,
+		CAFile:   o.CollectorCAFile,
+		Token:    token,
 	})
 	return s, o.CollectorEndpoint, err
 }

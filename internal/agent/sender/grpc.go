@@ -21,11 +21,6 @@ import (
 )
 
 const (
-	// MDClusterID is the metadata key that carries the cluster ID. It equals ingest.MDClusterID.
-	MDClusterID = "cost-cluster-id"
-	// MDClusterName is the metadata key that carries the cluster name. It equals ingest.MDClusterName.
-	MDClusterName = "cost-cluster-name"
-
 	defaultCallTimeout = 10 * time.Second
 
 	// The collector allows a ping every 5 minutes by default. A shorter period makes it close the connection.
@@ -43,10 +38,6 @@ type GRPCConfig struct {
 	CAFile string
 	// Token is the JWT sent as a Bearer token. Empty means no token.
 	Token string
-	// ClusterID is sent in the metadata of each call.
-	ClusterID string
-	// ClusterName is sent in the metadata of each call when it is not empty.
-	ClusterName string
 	// CallTimeout limits one Report call when the Send ctx has no deadline. Zero means 10 s.
 	CallTimeout time.Duration
 }
@@ -80,10 +71,7 @@ func NewGRPCSender(cfg GRPCConfig) (Sender, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create gRPC client for %q: %w", cfg.Endpoint, err)
 	}
-	md := metadata.Pairs(MDClusterID, cfg.ClusterID)
-	if cfg.ClusterName != "" {
-		md.Set(MDClusterName, cfg.ClusterName)
-	}
+	md := metadata.MD{}
 	if cfg.Token != "" {
 		md.Set("authorization", "Bearer "+cfg.Token)
 	}
@@ -123,7 +111,7 @@ func loadCAPool(caFile string) (*x509.CertPool, error) {
 
 // Send decodes c and sends it with one Report call. It returns the call error.
 // The codes InvalidArgument and ResourceExhausted, and a chunk that does not decode, give a permanent error.
-// Each call carries the identity metadata. Without a ctx deadline, CallTimeout limits the call.
+// Each call carries the token metadata. Without a ctx deadline, CallTimeout limits the call.
 func (g *grpcSender) Send(ctx context.Context, c Chunk) error {
 	r := &costv1.ReportRequest{}
 	if err := proto.Unmarshal(c.Data, r); err != nil {

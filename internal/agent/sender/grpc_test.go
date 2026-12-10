@@ -83,12 +83,6 @@ func startServer(t *testing.T, spec string, l net.Listener, v identity.Verifier,
 	return stop
 }
 
-func TestMetadataKeysMatchCollector(t *testing.T) {
-	if MDClusterID != ingest.MDClusterID || MDClusterName != ingest.MDClusterName {
-		t.Fatal("metadata keys differ from the collector keys")
-	}
-}
-
 // testReport returns a valid one-chunk report.
 func testReport() *costv1.ReportRequest {
 	ws := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
@@ -98,6 +92,7 @@ func testReport() *costv1.ReportRequest {
 		ObservedFrom: timestamppb.New(ws),
 		ObservedTo:   timestamppb.New(ws.Add(15 * time.Minute)),
 		ComputedAt:   timestamppb.New(ws.Add(15*time.Minute + time.Second)),
+		ClusterId:    "c1",
 		ChunkCount:   1,
 		Pods:         []*costv1.PodUsage{{Name: "web", RunSeconds: 60}},
 	}
@@ -144,7 +139,7 @@ func startFake(t *testing.T, f *fakeIngest) string {
 func TestGRPCSendReport(t *testing.T) {
 	f := &fakeIngest{}
 	addr := startFake(t, f)
-	s, err := NewGRPCSender(GRPCConfig{Endpoint: addr, Token: "tok", ClusterID: "c1", ClusterName: "prod"})
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: addr, Token: "tok"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,16 +154,15 @@ func TestGRPCSendReport(t *testing.T) {
 		t.Fatalf("server got %v, want one copy of the report", f.reqs)
 	}
 	md := f.mds[0]
-	for k, want := range map[string]string{"authorization": "Bearer tok", MDClusterID: "c1", MDClusterName: "prod"} {
-		if got := md.Get(k); len(got) != 1 || got[0] != want {
-			t.Errorf("metadata %s = %v, want %q", k, got, want)
-		}
+	if got := md.Get("authorization"); len(got) != 1 || got[0] != "Bearer tok" {
+		t.Errorf("metadata authorization = %v, want %q", got, "Bearer tok")
 	}
 }
 
-func TestGRPCSendNoOptionalMetadata(t *testing.T) {
+// TestGRPCNoClusterMetadata checks that the cluster goes in the message only, not in the metadata.
+func TestGRPCNoClusterMetadata(t *testing.T) {
 	f := &fakeIngest{}
-	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1"})
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), Token: "tok"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,14 +172,37 @@ func TestGRPCSendNoOptionalMetadata(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if md := f.mds[0]; len(md.Get("authorization")) != 0 || len(md.Get(MDClusterName)) != 0 {
-		t.Fatalf("metadata = %v, want no authorization and no cluster name", md)
+	md := f.mds[0]
+	for _, k := range []string{"cost-cluster-id", "cost-cluster-name"} {
+		if got := md.Get(k); len(got) != 0 {
+			t.Errorf("metadata %s = %v, want none", k, got)
+		}
+	}
+	if len(md.Get("authorization")) != 1 {
+		t.Errorf("metadata = %v, want authorization", md)
+	}
+}
+
+func TestGRPCSendNoOptionalMetadata(t *testing.T) {
+	f := &fakeIngest{}
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.Send(context.Background(), mustChunk(t, testReport())); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if md := f.mds[0]; len(md.Get("authorization")) != 0 {
+		t.Fatalf("metadata = %v, want no authorization", md)
 	}
 }
 
 func TestGRPCSendError(t *testing.T) {
 	f := &fakeIngest{fn: func(context.Context) error { return status.Error(codes.InvalidArgument, "bad report") }}
-	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1"})
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +218,7 @@ func TestGRPCSendCallTimeout(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}}
-	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1", CallTimeout: 100 * time.Millisecond})
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), CallTimeout: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +234,7 @@ func TestGRPCSendCallTimeout(t *testing.T) {
 }
 
 func TestGRPCSendDefaultCallTimeout(t *testing.T) {
-	s, err := NewGRPCSender(GRPCConfig{Endpoint: "127.0.0.1:1", ClusterID: "c1"})
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: "127.0.0.1:1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +250,7 @@ func TestGRPCSendCtxDeadline(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}}
-	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1", CallTimeout: time.Minute})
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), CallTimeout: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,14 +278,16 @@ func TestGRPCSendToCollector(t *testing.T) {
 
 	token := devToken(t, "acme")
 	s, err := NewGRPCSender(GRPCConfig{
-		Endpoint: l.Addr().String(), Token: token, ClusterID: "c1", ClusterName: "prod",
+		Endpoint: l.Addr().String(), Token: token,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	r := testReport()
+	r.ClusterName = "prod"
 	for range 2 {
 		// Unary calls carry the metadata on each call.
-		if err := s.Send(context.Background(), mustChunk(t, testReport())); err != nil {
+		if err := s.Send(context.Background(), mustChunk(t, r)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -285,7 +304,7 @@ func TestGRPCSendRejectedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	startServer(t, "tcp://"+l.Addr().String()+"?auth=token", l, sharedIssuer(t).Verifier(t), logr.Discard())
-	s, err := NewGRPCSender(GRPCConfig{Endpoint: l.Addr().String(), Token: "not-a-token", ClusterID: "c1"})
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: l.Addr().String(), Token: "not-a-token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +315,7 @@ func TestGRPCSendRejectedToken(t *testing.T) {
 }
 
 func TestGRPCCloseClosesConnection(t *testing.T) {
-	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, &fakeIngest{}), ClusterID: "c1"})
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, &fakeIngest{})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +341,7 @@ func TestGRPCSendPermanentErrors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.code.String(), func(t *testing.T) {
 			f := &fakeIngest{fn: func(context.Context) error { return status.Error(tc.code, "x") }}
-			s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1"})
+			s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -340,7 +359,7 @@ func TestGRPCSendPermanentErrors(t *testing.T) {
 
 func TestGRPCSendBadChunkIsPermanent(t *testing.T) {
 	f := &fakeIngest{}
-	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f), ClusterID: "c1"})
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,9 @@ mode: remote-grpc
 collector:
   enabled: false
 agent:
+  # The tenant of the token, and the display name of the cluster.
+  tenantId: acme
+  clusterName: prod
   transport:
     collectorEndpoint: dns:///cost.example.com:443
     tls: true

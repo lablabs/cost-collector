@@ -239,7 +239,7 @@ case="local-grpc"
 render --set-file collector.ingest.auth.jwks.value="$jwksfile"
 hasnot "--auth-"
 hasnot "kind: ConfigMap"
-hasnot "--token-tenant-claim"
+hasnot "--tenant-id"
 
 case="local-grpc with the analytics API and no JWK set source"
 rejects "collector.analyticsApi.auth.jwks" --set collector.analyticsApi.enabled=true
@@ -315,12 +315,25 @@ has "--auth-data-api-algorithms=ES256"
 has "--auth-data-api-clock-skew=30s"
 hasnot "--auth-ingest-required-role"
 
-case="agent with the default tenant claim"
-render --set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:443 --set agent.token.value=x
+agrpc=(--set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:443 --set agent.token.value=x)
+anats=(--set mode=remote-nats --set collector.enabled=false --set agent.transport.natsUrl=nats://c:4222 --set agent.token.value=x)
+case="remote-grpc agent without tenantId"
+rejects "mode remote-grpc with agent.enabled=true needs agent.tenantId." "${agrpc[@]}" --set agent.clusterName=prod
+case="remote-grpc agent without clusterName"
+rejects "mode remote-grpc with agent.enabled=true needs agent.clusterName." "${agrpc[@]}" --set agent.tenantId=t1
+case="remote-nats agent without tenantId"
+rejects "mode remote-nats with agent.enabled=true needs agent.tenantId." "${anats[@]}" --set agent.clusterName=prod
+case="remote-nats agent without clusterName"
+rejects "mode remote-nats with agent.enabled=true needs agent.clusterName." "${anats[@]}" --set agent.tenantId=t1
+case="remote-grpc agent with tenantId and clusterName"
+render "${agrpc[@]}" --set agent.tenantId=t1 --set agent.clusterName=prod
+has "--tenant-id=t1"
+has "--cluster-name=prod"
 hasnot "--token-tenant-claim"
-case="agent with a custom tenant claim"
-render --set mode=remote-nats --set collector.enabled=false --set agent.transport.natsUrl=nats://c:4222 --set agent.token.value=x --set agent.token.tenantClaim=org
-has "--token-tenant-claim=org"
+case="remote-nats agent with tenantId and clusterName"
+render "${anats[@]}" --set agent.tenantId=t1 --set agent.clusterName=prod
+has "--tenant-id=t1"
+has "--cluster-name=prod"
 
 # ClickHouse users from AWS Secrets Manager through External Secrets (collector.clickhouse.externalSecret).
 chgrpc=("${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.clickhouse.url=clickhouse://ch:9000)
@@ -378,7 +391,8 @@ case="namespace local-grpc"
 render -n ns-check --set collector.clickhouse.url=clickhouse://ch:9000
 allns
 case="namespace remote-grpc agent"
-render -n ns-check --set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:9090 --set agent.token.value=tok
+render -n ns-check --set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:9090 --set agent.token.value=tok \
+  --set agent.tenantId=t1 --set agent.clusterName=prod
 allns
 case="namespace remote-grpc collector, all extras"
 render -n ns-check "${chgrpc[@]}" --set collector.replicaCount=3 --set collector.nats.issuerSeed.value=SEED \
