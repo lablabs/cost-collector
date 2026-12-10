@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/lablabs/cost-collector/internal/auth"
+	"github.com/lablabs/cost-collector/internal/authz"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
 	"github.com/lablabs/cost-collector/internal/collector/store"
 )
@@ -31,6 +32,7 @@ type Options struct {
 	IngestAuth       AuthOptions
 	AnalyticsAPI     APIOptions
 	DataAPI          APIOptions
+	Authorizer       AuthorizerOptions
 	Pricing          PricingOptions
 	Cost             CostOptions
 
@@ -55,8 +57,15 @@ type NATSOptions struct {
 	MonitorListen   string
 }
 
+// Auth modes of a verifier: jwt checks the token against a JWK set, custom asks the external authorizer.
+const (
+	authModeJWT    = "jwt"
+	authModeCustom = "custom"
+)
+
 // AuthOptions holds the settings of the token verifier.
 type AuthOptions struct {
+	Mode                                        string
 	JWKSFile, JWKSURL, JWKSCAFile               string
 	JWKSRefreshInterval, JWKSMinRefreshInterval time.Duration
 	Issuer, Audience                            string
@@ -67,6 +76,7 @@ type AuthOptions struct {
 	prefix      string // flag prefix: "auth-ingest", "auth-analytics-api" or "auth-data-api"
 	neededBy    string // text in the errors that names the consumer of the verifier
 	multiTenant bool   // the tenant claim can hold many tenant IDs
+	defaultRole string // default of RequiredRole
 
 	firstLoadMsg string // log text when the first load of a JWK set URL fails
 	logName      string // logger name of the verifier; empty keeps the logger as it is
@@ -80,6 +90,19 @@ const (
 
 // agentAuthNeededBy names the consumers of the agent verifier in error texts.
 const agentAuthNeededBy = "a gRPC listener with auth=token or --ingest-nats-enabled"
+
+// AuthorizerOptions holds the settings of the external authorizer that the verifiers in mode custom use.
+type AuthorizerOptions struct {
+	Address, TokenFile, CAFile string
+	Insecure                   bool
+	Timeout, MaxCacheTTL       time.Duration
+}
+
+// Defaults of the authorizer flags.
+const (
+	defaultAuthorizerTimeout     = 2 * time.Second
+	defaultAuthorizerMaxCacheTTL = 5 * time.Minute
+)
 
 // APIOptions holds the settings of one HTTP API: the analytics API or the data API.
 type APIOptions struct {
@@ -100,6 +123,7 @@ func NewOptions() *Options {
 			firstLoadAPIMsg, "auth-analytics-api", true)},
 		DataAPI: APIOptions{Auth: newAuthOptions("auth-data-api", "cost-user", "--data-api-enabled",
 			firstLoadAPIMsg, "auth-data-api", true)},
+		Authorizer: AuthorizerOptions{Timeout: defaultAuthorizerTimeout, MaxCacheTTL: defaultAuthorizerMaxCacheTTL},
 		NATS: NATSOptions{
 			ClientListen:   ":4222",
 			ClusterName:    "cost",
@@ -140,11 +164,12 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 	o.ClickHouse.AddFlags(fs)
 	o.IngestAuth.addFlags(fs)
 	fs.BoolVar(&o.AnalyticsAPI.Enabled, "analytics-api-enabled", o.AnalyticsAPI.Enabled,
-		"Mount the analytics API (Grafana, services) under /api/v1/analytics/. It needs the --auth-analytics-api-jwks-* flags.")
+		"Mount the analytics API (Grafana, services) under /api/v1/analytics/. In mode jwt it needs the --auth-analytics-api-jwks-* flags.")
 	o.AnalyticsAPI.Auth.addFlags(fs)
 	fs.BoolVar(&o.DataAPI.Enabled, "data-api-enabled", o.DataAPI.Enabled,
-		"Mount the data API (UI) under /api/v1/data/. It needs the --auth-data-api-jwks-* flags.")
+		"Mount the data API (UI) under /api/v1/data/. In mode jwt it needs the --auth-data-api-jwks-* flags.")
 	o.DataAPI.Auth.addFlags(fs)
+	o.Authorizer.addFlags(fs)
 	o.addPricingFlags(fs)
 	o.addCostFlags(fs)
 }
@@ -153,6 +178,8 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 func newAuthOptions(prefix, requiredRole, neededBy, firstLoadMsg, logName string, multiTenant bool) AuthOptions {
 	d := auth.DefaultConfig()
 	return AuthOptions{
+		Mode:                   authModeJWT,
+		defaultRole:            requiredRole,
 		prefix:                 prefix,
 		neededBy:               neededBy,
 		multiTenant:            multiTenant,
@@ -174,6 +201,8 @@ func (a *AuthOptions) flag(name string) string { return "--" + a.prefix + "-" + 
 // addFlags registers the flags of the token verifier.
 func (a *AuthOptions) addFlags(fs *pflag.FlagSet) {
 	n := func(name string) string { return a.prefix + "-" + name }
+	fs.StringVar(&a.Mode, n("mode"), a.Mode,
+		"Token check: jwt (JWK set, the "+a.flag("jwks-*")+" flags) or custom (external authorizer, the --authorizer-* flags).")
 	fs.StringVar(&a.JWKSFile, n("jwks-file"), a.JWKSFile, "Path of the public JWK set file. Set this or "+a.flag("jwks-url")+".")
 	fs.StringVar(&a.JWKSURL, n("jwks-url"), a.JWKSURL, "HTTPS URL of the public JWK set. Set this or "+a.flag("jwks-file")+".")
 	fs.StringVar(&a.JWKSCAFile, n("jwks-ca-file"), a.JWKSCAFile, "PEM file with the CA certificates for "+a.flag("jwks-url")+".")
@@ -199,9 +228,19 @@ func (a *AuthOptions) config() auth.Config {
 	}
 }
 
+// custom reports whether the verifier is in use and in mode custom.
+func (a *AuthOptions) custom(needed bool) bool { return needed && a.Mode == authModeCustom }
+
 // validate returns all problems in the auth settings. needed tells that a consumer uses the verifier.
+// In mode custom, the JWT flags must stay at their defaults.
 func (a *AuthOptions) validate(needed bool) []error {
 	var errs []error
+	if a.Mode != authModeJWT && a.Mode != authModeCustom {
+		errs = append(errs, fmt.Errorf("%s must be jwt or custom, got %q", a.flag("mode"), a.Mode))
+	}
+	if a.custom(needed) {
+		return append(errs, a.validateCustom()...)
+	}
 	file, url := a.flag("jwks-file"), a.flag("jwks-url")
 	switch {
 	case needed && a.JWKSFile == "" && a.JWKSURL == "":
@@ -229,13 +268,39 @@ func (a *AuthOptions) validate(needed bool) []error {
 	return errs
 }
 
+// validateCustom returns an error for each JWT flag that is not at its default. These flags apply only to mode jwt.
+func (a *AuthOptions) validateCustom() []error {
+	d := auth.DefaultConfig()
+	changed := []struct {
+		name string
+		set  bool
+	}{
+		{"jwks-file", a.JWKSFile != ""},
+		{"jwks-url", a.JWKSURL != ""},
+		{"jwks-ca-file", a.JWKSCAFile != ""},
+		{"issuer", a.Issuer != ""},
+		{"audience", a.Audience != ""},
+		{"required-role", a.RequiredRole != a.defaultRole},
+		{"tenant-claim", a.TenantClaim != d.TenantClaim},
+		{"role-claim", a.RoleClaim != d.RoleClaim},
+		{"algorithms", !slices.Equal(a.Algorithms, d.Algorithms)},
+	}
+	var errs []error
+	for _, c := range changed {
+		if c.set {
+			errs = append(errs, fmt.Errorf("%s applies only to mode jwt", a.flag(c.name)))
+		}
+	}
+	return errs
+}
+
 // sameTokens reports whether a token that passes a also passes b: same JWK set source, issuer, audience and role.
 func (a *AuthOptions) sameTokens(b *AuthOptions) bool {
 	return a.JWKSFile == b.JWKSFile && a.JWKSURL == b.JWKSURL &&
 		a.Issuer == b.Issuer && a.Audience == b.Audience && a.RequiredRole == b.RequiredRole
 }
 
-// validateTokenSeparation returns an error for each pair of enabled verifiers that accept the same tokens.
+// validateTokenSeparation returns an error for each pair of enabled jwt verifiers that accept the same tokens.
 // One difference in the JWK set source, the issuer, the audience or the role keeps the tokens apart.
 func (o *Options) validateTokenSeparation() []error {
 	type verifier struct {
@@ -246,6 +311,10 @@ func (o *Options) validateTokenSeparation() []error {
 		{o.verifierNeeded(), &o.IngestAuth},
 		{o.AnalyticsAPI.Enabled, &o.AnalyticsAPI.Auth},
 		{o.DataAPI.Enabled, &o.DataAPI.Auth},
+	}
+	// Two custom verifiers are kept apart by the api field of the request; the authorizer is responsible.
+	for i := range vs {
+		vs[i].on = vs[i].on && vs[i].opts.Mode == authModeJWT
 	}
 	var errs []error
 	for i, a := range vs {
@@ -264,6 +333,63 @@ func (o *Options) validateTokenSeparation() []error {
 func (o *Options) verifierNeeded() bool {
 	// Add each new consumer of the verifier here.
 	return o.NATS.IngestEnabled || slices.ContainsFunc(o.grpcSpecs, func(s ingest.ListenSpec) bool { return s.Auth == ingest.AuthToken })
+}
+
+// customInUse reports whether a verifier that a consumer uses is in mode custom.
+func (o *Options) customInUse() bool {
+	return o.IngestAuth.custom(o.verifierNeeded()) || o.AnalyticsAPI.Auth.custom(o.AnalyticsAPI.Enabled) ||
+		o.DataAPI.Auth.custom(o.DataAPI.Enabled)
+}
+
+// addFlags registers the flags of the external authorizer.
+func (z *AuthorizerOptions) addFlags(fs *pflag.FlagSet) {
+	fs.StringVar(&z.Address, "authorizer-address", z.Address,
+		"gRPC target of the external authorizer, for example dns:///authz.example.svc:50051. Required when a verifier is in mode custom.")
+	fs.StringVar(&z.TokenFile, "authorizer-token-file", z.TokenFile,
+		"File with the shared secret for the authorizer. The collector reads it again when the file changes. "+
+			"Required when a verifier is in mode custom.")
+	fs.StringVar(&z.CAFile, "authorizer-ca-file", z.CAFile, "PEM file with the CA certificates for TLS. Empty means the system CAs.")
+	fs.BoolVar(&z.Insecure, "authorizer-insecure", z.Insecure,
+		"Use plaintext gRPC to the authorizer. Use it only for an authorizer in the same cluster, tests and development.")
+	fs.DurationVar(&z.Timeout, "authorizer-timeout", z.Timeout,
+		"Deadline of one authorizer call on gRPC ingest and HTTP. The NATS callout keeps its limit of 1.5s.")
+	fs.DurationVar(&z.MaxCacheTTL, "authorizer-max-cache-ttl", z.MaxCacheTTL,
+		"Upper limit for the cache time of an authorizer answer. 0 turns the cache off.")
+}
+
+// validateAuthorizer returns all problems in the authorizer settings.
+// The --authorizer-* flags need a verifier in mode custom; their defaults do not count as set.
+func (o *Options) validateAuthorizer() []error {
+	z := &o.Authorizer
+	var errs []error
+	if o.customInUse() {
+		if z.Address == "" {
+			errs = append(errs, errors.New("--authorizer-address is required when a verifier is in mode custom"))
+		}
+		if z.TokenFile == "" {
+			errs = append(errs, errors.New("--authorizer-token-file is required when a verifier is in mode custom"))
+		}
+	} else if z.Address != "" || z.TokenFile != "" || z.CAFile != "" || z.Insecure ||
+		z.Timeout != defaultAuthorizerTimeout || z.MaxCacheTTL != defaultAuthorizerMaxCacheTTL {
+		errs = append(errs, errors.New("--authorizer-* flags need a verifier in mode custom: "+
+			"set --auth-ingest-mode, --auth-analytics-api-mode or --auth-data-api-mode to custom for a verifier in use"))
+	}
+	if z.Insecure && z.CAFile != "" {
+		errs = append(errs, errors.New("--authorizer-insecure and --authorizer-ca-file exclude each other"))
+	}
+	if z.Timeout <= 0 {
+		errs = append(errs, fmt.Errorf("--authorizer-timeout must be greater than 0, got %s", z.Timeout))
+	}
+	if z.MaxCacheTTL < 0 {
+		errs = append(errs, fmt.Errorf("--authorizer-max-cache-ttl must not be negative, got %s", z.MaxCacheTTL))
+	}
+	return errs
+}
+
+// authzConfig returns the authorizer client settings. The cache size is the default of the client.
+func (z *AuthorizerOptions) authzConfig() authz.Config {
+	return authz.Config{Address: z.Address, TokenFile: z.TokenFile, CAFile: z.CAFile, Insecure: z.Insecure,
+		Timeout: z.Timeout, MaxCacheTTL: z.MaxCacheTTL}
 }
 
 // addNATSFlags registers the flags of the embedded NATS server.
@@ -377,6 +503,7 @@ func (o *Options) Validate() error {
 	errs = append(errs, o.IngestAuth.validate(o.verifierNeeded())...)
 	errs = append(errs, o.AnalyticsAPI.Auth.validate(o.AnalyticsAPI.Enabled)...)
 	errs = append(errs, o.DataAPI.Auth.validate(o.DataAPI.Enabled)...)
+	errs = append(errs, o.validateAuthorizer()...)
 	errs = append(errs, o.validateTokenSeparation()...)
 	errs = append(errs, o.Pricing.validate(o.ClickHouse)...)
 	errs = append(errs, o.Cost.validate()...)

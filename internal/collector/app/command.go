@@ -20,7 +20,9 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/spf13/cobra"
 
+	authzv1 "github.com/lablabs/cost-collector/gen/go/cost/authz/v1"
 	"github.com/lablabs/cost-collector/internal/auth"
+	"github.com/lablabs/cost-collector/internal/authz"
 	"github.com/lablabs/cost-collector/internal/cliutil"
 	"github.com/lablabs/cost-collector/internal/collector/api"
 	"github.com/lablabs/cost-collector/internal/collector/costs"
@@ -58,7 +60,7 @@ func NewRootCommand() *cobra.Command {
 			"With --analytics-api-enabled, serve the analytics API (Grafana, services) under /api/v1/analytics/.\n" +
 			"With --data-api-enabled, serve the data API (UI) under /api/v1/data/.\n" +
 			"Each API has its own token verifier. With one of them, serve the documents under /api/docs/.\n" +
-			"/readyz never waits for the API key sources.\n\n" +
+			"/readyz never waits for the API key sources or the external authorizer (mode custom).\n\n" +
 			cliutil.EnvUsage(EnvPrefix, "listen-address"),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -97,13 +99,32 @@ func newDevIssuerSeedCommand() *cobra.Command {
 	}
 }
 
-// newVerifier builds the agent key source and token verifier, and starts the key source with ctx.
-// ready reports the key source state. It returns nil values when no consumer needs a verifier.
-func newVerifier(ctx context.Context, log logr.Logger, o *Options) (v identity.Verifier, ready func() bool, err error) {
-	if !o.verifierNeeded() {
-		return nil, nil, nil
+// newAuthorizer returns the one authorizer client for all verifiers in mode custom, or nil when no verifier uses it.
+// The caller closes it.
+func newAuthorizer(log logr.Logger, o *Options) (*authz.Client, error) {
+	if !o.customInUse() {
+		return nil, nil
 	}
-	return newVerifierFrom(ctx, log, o.IngestAuth)
+	return authz.NewClient(o.Authorizer.authzConfig(), log.WithName("authorizer"))
+}
+
+// newIngestVerifiers builds the agent verifiers for gRPC and NATS. In mode jwt both are the one JWT verifier,
+// and ready reports its key source state. In mode custom each asks the authorizer c, and ready is always true.
+// It returns nil values when no consumer needs a verifier.
+func newIngestVerifiers(ctx context.Context, log logr.Logger, o *Options, c *authz.Client) (grpcV, natsV identity.Verifier, ready func() bool, err error) {
+	if !o.verifierNeeded() {
+		return nil, nil, nil, nil
+	}
+	if o.IngestAuth.Mode == authModeCustom {
+		return authz.NewVerifier(c, authzv1.Api_API_INGEST, authzv1.Transport_TRANSPORT_GRPC),
+			authz.NewVerifier(c, authzv1.Api_API_INGEST, authzv1.Transport_TRANSPORT_NATS),
+			func() bool { return true }, nil
+	}
+	v, ready, err := newVerifierFrom(ctx, log, o.IngestAuth)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return v, v, ready, nil
 }
 
 // newVerifierFrom builds the key source and the token verifier for a, and starts the key source with ctx.
@@ -351,9 +372,13 @@ func (r *natsRuntime) shutdown(ctx context.Context) error {
 }
 
 // newAPIMount returns the verifier of one HTTP API, or nil when the API is off.
-func newAPIMount(ctx context.Context, log logr.Logger, a APIOptions) (*api.Mount, error) {
+// In mode custom the verifier asks the authorizer c with the given api, and the mount has no Ready func.
+func newAPIMount(ctx context.Context, log logr.Logger, a APIOptions, apiKind authzv1.Api, c *authz.Client) (*api.Mount, error) {
 	if !a.Enabled {
 		return nil, nil
+	}
+	if a.Auth.Mode == authModeCustom {
+		return &api.Mount{Verifier: authz.NewVerifier(c, apiKind, authzv1.Transport_TRANSPORT_HTTP)}, nil
 	}
 	v, ready, err := newVerifierFrom(ctx, log, a.Auth)
 	if err != nil {
@@ -369,16 +394,24 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	log := o.newLogger(logOut)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	verifier, authReady, err := newVerifier(ctx, log, o)
+	// One authorizer client serves all verifiers in mode custom. It closes after all consumers stopped.
+	authorizer, err := newAuthorizer(log, o)
+	if err != nil {
+		return err
+	}
+	if authorizer != nil {
+		defer func() { _ = authorizer.Close() }()
+	}
+	grpcVerifier, natsVerifier, authReady, err := newIngestVerifiers(ctx, log, o, authorizer)
 	if err != nil {
 		return err
 	}
 
 	apiCfg := api.HandlerConfig{Log: log.WithName("api")}
-	if apiCfg.Analytics, err = newAPIMount(ctx, log, o.AnalyticsAPI); err != nil {
+	if apiCfg.Analytics, err = newAPIMount(ctx, log, o.AnalyticsAPI, authzv1.Api_API_ANALYTICS, authorizer); err != nil {
 		return err
 	}
-	if apiCfg.Data, err = newAPIMount(ctx, log, o.DataAPI); err != nil {
+	if apiCfg.Data, err = newAPIMount(ctx, log, o.DataAPI, authzv1.Api_API_DATA, authorizer); err != nil {
 		return err
 	}
 
@@ -420,13 +453,14 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		}
 		return errors.Join(append(errs, closePrices())...)
 	}
-	nr, err := startNATS(ctx, log, o.NATS, verifier, w, stop)
+	nr, err := startNATS(ctx, log, o.NATS, natsVerifier, w, stop)
 	if err != nil {
 		return errors.Join(err, closeStore())
 	}
 	// The schedule list is empty when the price jobs are off.
 	nr.startJobs(ctx, schedules, jobs.RunnerConfig{Replicas: o.NATS.StreamReplicas, JobTimeout: o.Pricing.JobTimeout})
 	// /readyz waits for the ingest consumer only when NATS is public. It never waits for the job runner.
+	// It never waits for the authorizer either, so an authorizer outage does not remove the collector from its Service.
 	ready := func() bool { return true }
 	if o.NATS.IngestEnabled {
 		ready = nr.ready.Load
@@ -469,7 +503,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	grpcErr := make(chan error, 1)
 	if len(specs) > 0 {
 		go func() {
-			err := ingest.Serve(ctx, log, specs, verifier, w, o.ShutdownTimeout)
+			err := ingest.Serve(ctx, log, specs, grpcVerifier, w, o.ShutdownTimeout)
 			if err != nil {
 				stop()
 			}

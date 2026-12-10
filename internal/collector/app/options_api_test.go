@@ -197,3 +197,36 @@ func TestAPIAuthTenantClaimEnv(t *testing.T) {
 		t.Fatalf("claims: analytics %q, data %q, ingest %q", o.AnalyticsAPI.Auth.TenantClaim, o.DataAPI.Auth.TenantClaim, o.IngestAuth.TenantClaim)
 	}
 }
+
+func TestTokenSeparationSkipsCustom(t *testing.T) {
+	authorizer := func(o *Options) { o.Authorizer.Address, o.Authorizer.TokenFile = "dns:///a:50051", "/t" }
+	tests := []struct {
+		name   string
+		mutate func(o *Options)
+	}{
+		{"analytics and data custom", func(o *Options) {
+			authorizer(o)
+			o.AnalyticsAPI.Enabled, o.AnalyticsAPI.Auth.Mode = true, "custom"
+			o.DataAPI.Enabled, o.DataAPI.Auth.Mode = true, "custom"
+		}},
+		{"analytics custom, data jwt", func(o *Options) {
+			authorizer(o)
+			o.AnalyticsAPI.Enabled, o.AnalyticsAPI.Auth.Mode = true, "custom"
+			o.DataAPI.Enabled, o.DataAPI.Auth.JWKSFile = true, "/k"
+		}},
+		{"ingest custom, analytics jwt with the agent role", func(o *Options) {
+			authorizer(o)
+			o.NATS = NATSOptions{IngestEnabled: true, ServerName: "n", IssuerSeedFile: "/s", StreamReplicas: 1}
+			o.IngestAuth.Mode = "custom"
+			o.AnalyticsAPI.Enabled, o.AnalyticsAPI.Auth.JWKSFile, o.AnalyticsAPI.Auth.RequiredRole = true, "/k", "cost-agent"
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := NewOptions()
+			o.IngestGRPCListen = []string{"unix:///run/g.sock"}
+			tt.mutate(o)
+			checkValidate(t, o, "")
+		})
+	}
+}

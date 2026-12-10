@@ -411,7 +411,8 @@ Env prefix: `COST_COLLECTOR_`.
 | `--pricing-job-timeout` | `serve` | `30m` | Maximum run time of one job. The price jobs and the node cost job use it. |
 | `--cost-schedule` | `serve` | `0 5,20,35,50 * * * *` | Cron schedule of the node cost job: 6 fields with seconds first, or `@every <duration>`. The job runs when `--clickhouse-url` is set. |
 | `--cost-recompute-period` | `serve` | `2h` | How far back each node cost run computes the 15-minute windows. Min `15m`. |
-| `--auth-ingest-jwks-file` | `serve` | empty | Path of the public JWK set file. Set this or `--auth-ingest-jwks-url` when a gRPC listener has `auth=token` or `--ingest-nats-enabled` is set. The collector reads the file again on each refresh interval. If the first read fails, the collector does not start. |
+| `--auth-ingest-mode` | `serve` | `jwt` | Token check of the agent verifier: `jwt` (JWK set, the `--auth-ingest-*` JWT flags) or `custom` (external authorizer, the `--authorizer-*` flags). In `custom`, the JWT flags (`jwks-*`, `issuer`, `audience`, `required-role`, `tenant-claim`, `role-claim`, `algorithms`) must stay at their defaults. See [docs/protocol/authorizer.md](docs/protocol/authorizer.md). |
+| `--auth-ingest-jwks-file` | `serve` | empty | Path of the public JWK set file. In mode `jwt`, set this or `--auth-ingest-jwks-url` when a gRPC listener has `auth=token` or `--ingest-nats-enabled` is set. The collector reads the file again on each refresh interval. If the first read fails, the collector does not start. |
 | `--auth-ingest-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set. If the first fetch fails, the collector starts, but `/readyz` returns 503 until a fetch works. |
 | `--auth-ingest-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-ingest-jwks-url`. Needs `--auth-ingest-jwks-url`. |
 | `--auth-ingest-jwks-refresh-interval` | `serve` | `15m` | Time between two loads of the JWK set. The minimum is `1m`. |
@@ -423,7 +424,8 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-ingest-required-role` | `serve` | `cost-agent` | Role that the token must have. |
 | `--auth-ingest-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
 | `--auth-ingest-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
-| `--analytics-api-enabled` | `serve` | `false` | Mount the analytics API under `/api/v1/analytics/` on the `--listen-address` port. It needs exactly one of `--auth-analytics-api-jwks-file` and `--auth-analytics-api-jwks-url`. The analytics API has no mode without auth. |
+| `--analytics-api-enabled` | `serve` | `false` | Mount the analytics API under `/api/v1/analytics/` on the `--listen-address` port. In mode `jwt` it needs exactly one of `--auth-analytics-api-jwks-file` and `--auth-analytics-api-jwks-url`. The analytics API has no mode without auth. |
+| `--auth-analytics-api-mode` | `serve` | `jwt` | Token check of the analytics API: `jwt` or `custom`. The rules are the same as for `--auth-ingest-mode`. Used only with `--analytics-api-enabled`. |
 | `--auth-analytics-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the analytics API tokens. Allowed only with `--analytics-api-enabled`. |
 | `--auth-analytics-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the analytics API tokens. Allowed only with `--analytics-api-enabled`. |
 | `--auth-analytics-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-analytics-api-jwks-url`. Needs `--auth-analytics-api-jwks-url`. |
@@ -436,7 +438,8 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-analytics-api-required-role` | `serve` | `cost-reader` | Role that the analytics API token must have. See [token separation](docs/protocol/http-apis.md#token-separation). |
 | `--auth-analytics-api-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
 | `--auth-analytics-api-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
-| `--data-api-enabled` | `serve` | `false` | Mount the data API under `/api/v1/data/` on the `--listen-address` port. It needs exactly one of `--auth-data-api-jwks-file` and `--auth-data-api-jwks-url`. The data API has no mode without auth. |
+| `--data-api-enabled` | `serve` | `false` | Mount the data API under `/api/v1/data/` on the `--listen-address` port. In mode `jwt` it needs exactly one of `--auth-data-api-jwks-file` and `--auth-data-api-jwks-url`. The data API has no mode without auth. |
+| `--auth-data-api-mode` | `serve` | `jwt` | Token check of the data API: `jwt` or `custom`. The rules are the same as for `--auth-ingest-mode`. Used only with `--data-api-enabled`. |
 | `--auth-data-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the data API tokens. Allowed only with `--data-api-enabled`. |
 | `--auth-data-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the data API tokens. Allowed only with `--data-api-enabled`. |
 | `--auth-data-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-data-api-jwks-url`. Needs `--auth-data-api-jwks-url`. |
@@ -449,6 +452,12 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-data-api-required-role` | `serve` | `cost-user` | Role that the data API token must have. See [token separation](docs/protocol/http-apis.md#token-separation). |
 | `--auth-data-api-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
 | `--auth-data-api-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
+| `--authorizer-address` | `serve` | empty | gRPC target of the external authorizer, for example `dns:///authz.example.svc:50051`. Required when a verifier in use is in mode `custom`. All `--authorizer-*` flags need such a verifier. |
+| `--authorizer-token-file` | `serve` | empty | File with the shared secret for the authorizer. The collector reads it again when the file changes (Secret rotation). Required when a verifier in use is in mode `custom`. |
+| `--authorizer-ca-file` | `serve` | empty | PEM file with the CA certificates for TLS to the authorizer. Empty means the system CAs. Not allowed with `--authorizer-insecure`. |
+| `--authorizer-insecure` | `serve` | `false` | Use plaintext gRPC to the authorizer. Use it only for an authorizer in the same cluster, tests and development. |
+| `--authorizer-timeout` | `serve` | `2s` | Deadline of one authorizer call on gRPC ingest and HTTP. It must be greater than `0`. The NATS callout keeps its limit of 1.5 s. |
+| `--authorizer-max-cache-ttl` | `serve` | `5m` | Upper limit for the cache time of an authorizer answer. `0` turns the cache off. It must not be negative. |
 | `--alg` | `jwks generate` | `ES256` | Key algorithm: `ES256`, `EdDSA` or `RS256`. |
 | `--kid` | `jwks generate` | random 16 hex characters | Key ID of the new key. |
 | `--private-out` | `jwks generate` | | Path of the private JWK set file, mode `0600`. Required. |

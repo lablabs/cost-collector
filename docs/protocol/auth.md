@@ -11,6 +11,38 @@ The `local-grpc` Unix socket has no auth. See [grpc.md](grpc.md).
 
 This verifier is single-tenant: the tenant claim is one string. The analytics API (`--auth-analytics-api-*`) and the data API (`--auth-data-api-*`) have their own verifiers and allow a tenant claim that is an array. A token must pass only one of the three verifiers. See [http-apis.md](http-apis.md#token-separation).
 
+## Modes
+
+Each verifier has a mode flag: `--auth-ingest-mode`, `--auth-analytics-api-mode` and `--auth-data-api-mode`.
+
+| Mode | Token check |
+|---|---|
+| `jwt` (default) | The collector checks the JWT itself against a public JWK set. The rest of this document describes this mode. |
+| `custom` | The collector asks an external gRPC service, the authorizer. The contract is in [authorizer.md](authorizer.md). |
+
+One authorizer client serves all verifiers in mode `custom`. The `api` field of the request tells them apart.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--authorizer-address` | empty | gRPC target of the authorizer, for example `dns:///authz.example.svc:50051`. Required when a verifier is `custom`. |
+| `--authorizer-token-file` | empty | File with the shared secret. Required when a verifier is `custom`. The collector reads it again when the file changes. |
+| `--authorizer-ca-file` | empty | PEM CA bundle for TLS. Empty means the system CAs. |
+| `--authorizer-insecure` | `false` | Plaintext gRPC. Use it only for an authorizer in the same cluster, tests and development. |
+| `--authorizer-timeout` | `2s` | Deadline of one call on gRPC ingest and HTTP. The NATS callout keeps its limit of 1.5 s. |
+| `--authorizer-max-cache-ttl` | `5m` | Upper limit for the cache time of an answer. `0` turns the cache off. |
+
+Validation rules:
+
+- The mode must be `jwt` or `custom`.
+- A verifier in use in mode `custom` needs `--authorizer-address` and `--authorizer-token-file`. A verifier is in use when its consumer is on: `--analytics-api-enabled`, `--data-api-enabled`, or for ingest a gRPC listener with `auth=token` or `--ingest-nats-enabled`.
+- In mode `custom`, the JWT flags of the verifier must stay at their defaults: `jwks-file`, `jwks-url`, `jwks-ca-file`, `issuer`, `audience`, `required-role`, `tenant-claim`, `role-claim` and `algorithms`.
+- An `--authorizer-*` flag with a value that is not its default needs a verifier in use in mode `custom`.
+- `--authorizer-insecure` and `--authorizer-ca-file` exclude each other.
+- `--authorizer-timeout` must be greater than `0`. `--authorizer-max-cache-ttl` must not be negative.
+- The [token separation](http-apis.md#token-separation) check compares only verifiers in mode `jwt`.
+
+In mode `custom`, an authorizer outage gives gRPC `Unavailable`, a rejected NATS login or HTTP 503. `/readyz` does not depend on the authorizer.
+
 ## Token format
 
 Header:
@@ -60,7 +92,7 @@ Each flag has an env variable `COST_COLLECTOR_<FLAG>`. See the flag table in the
 | `--auth-ingest-algorithms` | `ES256,EdDSA,RS256` | Allowed `alg` values. |
 | `--auth-ingest-clock-skew` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
 
-Validation rules:
+Validation rules (mode `jwt`):
 
 - Set exactly one of `--auth-ingest-jwks-file` and `--auth-ingest-jwks-url` when a consumer needs the verifier. A consumer is a gRPC listener with `auth=token`, or `--ingest-nats-enabled`. Else set neither.
 - `--auth-ingest-jwks-ca-file` needs `--auth-ingest-jwks-url`.

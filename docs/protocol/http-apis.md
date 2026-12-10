@@ -24,6 +24,13 @@ Each flag has an env variable `COST_COLLECTOR_<FLAG>`, for example `COST_COLLECT
 See the rows in the [README](../../README.md#cost-collector). For the chart values, see the [README](../../README.md#helm-values).
 
 The `--auth-analytics-api-*` and `--auth-data-api-*` flags work like the `--auth-ingest-*` flags of the agents in [auth.md](auth.md).
+
+Each API has a mode flag: `--auth-analytics-api-mode` and `--auth-data-api-mode`. The values are `jwt` (default) and `custom`.
+In mode `jwt`, the API checks the JWT against its JWK set (the rules below).
+In mode `custom`, the API asks the external authorizer with `api` = `API_ANALYTICS` or `API_DATA` and `transport` = `TRANSPORT_HTTP`. The `--authorizer-*` flags set the client. See [auth.md](auth.md#modes) and [authorizer.md](authorizer.md).
+In mode `custom`, an authorizer outage gives 503 `{"error":"auth service unavailable"}`. A deny gives 401.
+The mode flag applies only when the API is enabled.
+
 Each API has its own JWK set source, refresh period and claim rules, and its own verifier.
 The three verifiers do not change each other. They can load the same JWK set URL.
 
@@ -43,7 +50,7 @@ The `--auth-ingest-*` verifier of the agents stays single-tenant. Its tenant cla
 ## Token separation
 
 A token must pass only one verifier: the agent verifier, the analytics API verifier or the data API verifier.
-At start, the collector compares each pair of enabled verifiers. Start fails when both verifiers of a pair have all of these:
+At start, the collector compares each pair of enabled verifiers in mode `jwt`. A verifier in mode `custom` is not compared: the `api` field of the request keeps it apart, and the authorizer is responsible. Start fails when both verifiers of a pair have all of these:
 
 - the same JWK set source (the same file or the same URL),
 - the same issuer, or both empty,

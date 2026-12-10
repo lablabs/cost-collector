@@ -715,9 +715,9 @@ func TestNewVerifierOnlyWhenNeeded(t *testing.T) {
 	if err := o.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	v, ready, err := newVerifier(t.Context(), logr.Discard(), o)
-	if v != nil || ready != nil || err != nil {
-		t.Fatalf("newVerifier() = %v, %v, %v; want all nil", v, ready != nil, err)
+	gv, nv, ready, err := newIngestVerifiers(t.Context(), logr.Discard(), o, nil)
+	if gv != nil || nv != nil || ready != nil || err != nil {
+		t.Fatalf("newIngestVerifiers() = %v, %v, %v, %v; want all nil", gv, nv, ready != nil, err)
 	}
 }
 
@@ -728,9 +728,9 @@ func TestNewVerifierForNATSWithFile(t *testing.T) {
 	if err := o.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	v, ready, err := newVerifier(t.Context(), logr.Discard(), o)
-	if err != nil || v == nil || ready == nil || !ready() {
-		t.Fatalf("newVerifier() = %v, %v, %v; want a ready verifier", v, ready != nil, err)
+	gv, nv, ready, err := newIngestVerifiers(t.Context(), logr.Discard(), o, nil)
+	if err != nil || gv == nil || gv != nv || ready == nil || !ready() {
+		t.Fatalf("newIngestVerifiers() = %v, %v, %v, %v; want one ready JWT verifier for both", gv, nv, ready != nil, err)
 	}
 }
 
