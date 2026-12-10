@@ -207,6 +207,8 @@ func startConsumeWith(t *testing.T, w store.Writer) *consumeEnv {
 func testReport(n int) *costv1.ReportRequest {
 	ws := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	return &costv1.ReportRequest{
+		ClusterId:    "c1",
+		ClusterName:  "prod",
 		WindowStart:  timestamppb.New(ws),
 		WindowEnd:    timestamppb.New(ws.Add(15 * time.Minute)),
 		ObservedFrom: timestamppb.New(ws),
@@ -234,14 +236,13 @@ func payload(t *testing.T, n int) []byte {
 	return encode(t, testReport(n))
 }
 
-// publish publishes data to cost.agent.v1.data.acme.c1 with a message ID and a cluster name, like an agent.
+// publish publishes data to cost.agent.v1.data.acme with a message ID, like an agent.
 func (c *consumeEnv) publish(t *testing.T, js jetstream.JetStream, msgID string, data []byte) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	m := nats.NewMsg("cost.agent.v1.data.acme.c1")
+	m := nats.NewMsg("cost.agent.v1.data.acme")
 	m.Data = data
-	m.Header.Set(HeaderClusterName, "prod")
 	if msgID != "" {
 		m.Header.Set(jetstream.MsgIDHeader, msgID)
 	}
@@ -352,13 +353,13 @@ func TestConsumeDropsOtherSubject(t *testing.T) {
 	c := startConsume(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	m := nats.NewMsg("cost.agent.v1.other.acme.c1")
+	m := nats.NewMsg("cost.agent.v1.other.acme")
 	m.Data = payload(t, 1)
 	m.Header.Set(jetstream.MsgIDHeader, "o1")
 	if _, err := c.js.PublishMsg(ctx, m); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
-	c.waitLog(t, `"dropped"`, `"subject"="cost.agent.v1.other.acme.c1"`)
+	c.waitLog(t, `"dropped"`, `"subject"="cost.agent.v1.other.acme"`)
 }
 
 func TestConsumeDedup(t *testing.T) {
@@ -378,8 +379,8 @@ func TestConsumeDedup(t *testing.T) {
 func TestConsumeDropsForgedAck(t *testing.T) {
 	c := startConsume(t)
 	evil := c.connectTenant(t, "evil")
-	m := nats.NewMsg("cost.agent.v1.data.evil.c1")
-	m.Reply = "cost.agent.v1.data.acme.c1"
+	m := nats.NewMsg("cost.agent.v1.data.evil")
+	m.Reply = "cost.agent.v1.data.acme"
 	m.Data = payload(t, 1)
 	m.Header.Set(jetstream.MsgIDHeader, "e1")
 	if err := evil.PublishMsg(m); err != nil {
@@ -389,7 +390,7 @@ func TestConsumeDropsForgedAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.waitLog(t, `"received"`, `"tenantID"="evil"`)
-	c.waitLog(t, `"dropped"`, `"subject"="cost.agent.v1.data.acme.c1"`)
+	c.waitLog(t, `"dropped"`, `"subject"="cost.agent.v1.data.acme"`)
 	// The stream holds the ack as a second message. Wait until the consumer has handled both.
 	time.Sleep(200 * time.Millisecond)
 	if n := c.countLog(`"received"`, `"tenantID"="acme"`); n != 0 {
@@ -399,20 +400,33 @@ func TestConsumeDropsForgedAck(t *testing.T) {
 
 func TestParseDataSubject(t *testing.T) {
 	tests := []struct {
-		subject, tenant, cluster string
-		ok                       bool
+		subject, tenant string
+		ok              bool
 	}{
-		{"cost.agent.v1.data.acme.c1", "acme", "c1", true},
-		{"cost.agent.v1.data.acme", "", "", false},
-		{"cost.agent.v1.data.acme.c1.x", "", "", false},
-		{"cost.agent.v1.other.acme.c1", "", "", false},
-		{"cost.agent.v2.data.acme.c1", "", "", false},
+		{"cost.agent.v1.data.t1", "t1", true},
+		{"cost.agent.v1.data.t1.c1", "", false},
+		{"cost.agent.v1.data.", "", false},
+		{"cost.agent.v1.data", "", false},
+		{"cost.agent.v1.other.t1", "", false},
+		{"cost.agent.v2.data.t1", "", false},
+		{"cost.agent.v1.data.*", "", false},
 	}
 	for _, tt := range tests {
-		tenant, cluster, err := parseDataSubject(tt.subject)
-		if (err == nil) != tt.ok || tenant != tt.tenant || cluster != tt.cluster {
-			t.Errorf("%s: got %q %q %v", tt.subject, tenant, cluster, err)
+		tenant, err := parseDataSubject(tt.subject)
+		if (err == nil) != tt.ok || tenant != tt.tenant {
+			t.Errorf("%s: got %q %v", tt.subject, tenant, err)
 		}
+	}
+}
+
+func TestDecodeMsgMissingClusterID(t *testing.T) {
+	r := testReport(1)
+	r.ClusterId = ""
+	m := &fakeMsg{subject: "cost.agent.v1.data.t1", hdr: nats.Header{}, data: encode(t, r)}
+	m.hdr.Set(jetstream.MsgIDHeader, "x")
+	_, _, err := decodeMsg(m)
+	if err == nil || !strings.Contains(err.Error(), "invalid report") || !strings.Contains(err.Error(), "cluster_id") {
+		t.Fatalf("decodeMsg error = %v, want invalid report with cluster_id", err)
 	}
 }
 
@@ -471,7 +485,7 @@ func (m *fakeMsg) NakWithDelay(d time.Duration) error {
 func TestHandleMsg_WriteErrorAtShutdown(t *testing.T) {
 	logs := &logLines{}
 	log := funcr.New(logs.add, funcr.Options{})
-	m := &fakeMsg{subject: "cost.agent.v1.data.acme.c1", hdr: nats.Header{}, data: payload(t, 1)}
+	m := &fakeMsg{subject: "cost.agent.v1.data.acme", hdr: nats.Header{}, data: payload(t, 1)}
 	m.hdr.Set(jetstream.MsgIDHeader, "c1-r1")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

@@ -50,19 +50,24 @@ Reflection and `grpc.health.v1` are open on every listener. The auth check appli
 | Key | Required | Meaning |
 |---|---|---|
 | `authorization` | On `auth=token` listeners | `Bearer <jwt>`. The JWT holds the claim `tenant_id`. |
-| `cost-cluster-id` | Yes | Cluster ID. It is the UID of the `kube-system` namespace. It must not be empty. It must not contain `.`, `*`, `>`, whitespace or control characters. |
-| `cost-cluster-name` | No | Display name of the cluster. |
+
+The cluster ID and the cluster name are fields of the `ReportRequest` message, not metadata keys. The collector ignores any `cost-cluster-*` metadata.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `cluster_id` | Yes | Cluster ID. It is the UID of the `kube-system` namespace. It must not be empty. It must not contain `.`, `*`, `>`, whitespace or control characters. |
+| `cluster_name` | No | Display name of the cluster. At most 128 characters. |
 
 Errors:
 
 | Code | Cause |
 |---|---|
-| `InvalidArgument` | The report is not valid (for example `chunk_count` is 0), or `cost-cluster-id` is missing or not valid. The status message names the problems. |
+| `InvalidArgument` | The report is not valid (for example `chunk_count` is 0), or `cluster_id` is missing or not valid, or `cluster_name` is too long. The status message names the problems. |
 | `Unauthenticated` | The `authorization` metadata is missing, is not a Bearer token, or the verifier rejects the token. |
 
 On an `auth=none` listener, the tenant ID is `local`.
 
-The identity is `(tenant ID, cluster ID)`. The tenant ID comes from the token. The cluster ID comes from the metadata.
+The identity is `(tenant ID, cluster ID)`. The tenant ID comes from the token. The cluster ID comes from the `cluster_id` field of the message.
 
 ### Token
 
@@ -90,7 +95,6 @@ Use TLS through an ingress or gateway (token listener):
 export TOKEN="$(cost-collector token sign --jwks private.jwks.json --tenant-id acme)"
 grpcurl -cacert ca.crt \
   -H "authorization: Bearer ${TOKEN}" \
-  -H 'cost-cluster-id: 7c1e0a52-3f64-4b0e-9a57-0d1f2a6b8c11' \
   cost.example.com:443 list
 ```
 
@@ -99,9 +103,8 @@ Call `Report` with one JSON message. This is an example with the minimum fields:
 ```bash
 grpcurl -cacert ca.crt \
   -H "authorization: Bearer ${TOKEN}" \
-  -H 'cost-cluster-id: 7c1e0a52-3f64-4b0e-9a57-0d1f2a6b8c11' \
-  -H 'cost-cluster-name: prod-eu' \
-  -d '{"windowStart": "2026-12-03T10:00:00Z", "windowEnd": "2026-12-03T10:15:00Z",
+  -d '{"clusterId": "7c1e0a52-3f64-4b0e-9a57-0d1f2a6b8c11", "clusterName": "prod-eu",
+       "windowStart": "2026-12-03T10:00:00Z", "windowEnd": "2026-12-03T10:15:00Z",
        "observedTo": "2026-12-03T10:15:00Z", "computedAt": "2026-12-03T10:15:01Z", "chunkCount": 1}' \
   cost.example.com:443 cost.v1.IngestService/Report
 ```

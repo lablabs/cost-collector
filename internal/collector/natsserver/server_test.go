@@ -198,7 +198,7 @@ func TestRestartKeepsStream(t *testing.T) {
 	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: "T", Subjects: []string{"cost.agent.v1.>"}}); err != nil {
 		t.Fatalf("CreateStream: %v", err)
 	}
-	if _, err := js.Publish(ctx, "cost.agent.v1.data.a.b", []byte("x")); err != nil {
+	if _, err := js.Publish(ctx, "cost.agent.v1.data.a", []byte("x")); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	nc.Close()

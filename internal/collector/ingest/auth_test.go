@@ -57,12 +57,9 @@ func TestAuthInterceptorRejects(t *testing.T) {
 		md   map[string]string
 		code codes.Code
 	}{
-		{"no token", AuthToken, map[string]string{MDClusterID: "c1"}, codes.Unauthenticated},
-		{"bad token", AuthToken, map[string]string{"authorization": "Bearer not-a-jwt", MDClusterID: "c1"}, codes.Unauthenticated},
-		{"no scheme", AuthToken, map[string]string{"authorization": tok, MDClusterID: "c1"}, codes.Unauthenticated},
-		{"no cluster id", AuthToken, map[string]string{"authorization": "Bearer " + tok}, codes.InvalidArgument},
-		{"dotted cluster id", AuthToken, map[string]string{"authorization": "Bearer " + tok, MDClusterID: "a.b"}, codes.InvalidArgument},
-		{"none, no cluster id", AuthNone, map[string]string{}, codes.InvalidArgument},
+		{"no token", AuthToken, map[string]string{}, codes.Unauthenticated},
+		{"bad token", AuthToken, map[string]string{"authorization": "Bearer not-a-jwt"}, codes.Unauthenticated},
+		{"no scheme", AuthToken, map[string]string{"authorization": tok}, codes.Unauthenticated},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -79,21 +76,22 @@ func TestAuthInterceptorRejects(t *testing.T) {
 
 func TestAuthInterceptorToken(t *testing.T) {
 	got, called, err := runAuth(t, AuthToken, map[string]string{
-		"authorization": "Bearer " + signedToken(t), MDClusterID: "c1", MDClusterName: "prod"})
+		"authorization":   "Bearer " + signedToken(t),
+		"cost-cluster-id": "c1", "cost-cluster-name": "prod"})
 	if err != nil || !called {
 		t.Fatalf("called=%v err=%v", called, err)
 	}
-	if want := (identity.Identity{TenantID: "acme", ClusterID: "c1", ClusterName: "prod"}); got != want {
+	if want := (identity.Identity{TenantID: "acme"}); got != want {
 		t.Fatalf("identity = %+v, want %+v", got, want)
 	}
 }
 
 func TestAuthInterceptorNone(t *testing.T) {
-	got, called, err := runAuth(t, AuthNone, map[string]string{MDClusterID: "c1"})
+	got, called, err := runAuth(t, AuthNone, map[string]string{})
 	if err != nil || !called {
 		t.Fatalf("called=%v err=%v", called, err)
 	}
-	if want := (identity.Identity{TenantID: "local", ClusterID: "c1"}); got != want {
+	if want := (identity.Identity{TenantID: "local"}); got != want {
 		t.Fatalf("identity = %+v, want %+v", got, want)
 	}
 }

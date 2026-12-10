@@ -19,11 +19,42 @@ var (
 
 func valid() *costv1.ReportRequest {
 	return &costv1.ReportRequest{
+		ClusterId:   "c1",
 		WindowStart: timestamppb.New(ws),
 		WindowEnd:   timestamppb.New(we),
 		ObservedTo:  timestamppb.New(we),
 		ComputedAt:  timestamppb.New(we.Add(time.Second)),
 		ChunkCount:  3,
+	}
+}
+
+func TestValidateClusterFields(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(r *costv1.ReportRequest)
+		wantErr string
+	}{
+		{"missing cluster_id", func(r *costv1.ReportRequest) { r.ClusterId = "" }, "cluster_id must not be empty"},
+		{"dotted cluster_id", func(r *costv1.ReportRequest) { r.ClusterId = "a.b" }, "cluster_id"},
+		{"cluster_name 129 runes", func(r *costv1.ReportRequest) { r.ClusterName = strings.Repeat("é", 129) }, "cluster_name"},
+		{"cluster_name 128 runes", func(r *costv1.ReportRequest) { r.ClusterName = strings.Repeat("é", 128) }, ""},
+		{"cluster_name empty", func(r *costv1.ReportRequest) { r.ClusterName = "" }, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := valid()
+			tt.mutate(r)
+			err := report.Validate(r)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate = %v, want error with %q", err, tt.wantErr)
+			}
+		})
 	}
 }
 

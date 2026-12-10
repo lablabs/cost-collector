@@ -21,6 +21,7 @@ import (
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
 	"github.com/lablabs/cost-collector/internal/collector/store"
+	"github.com/lablabs/cost-collector/internal/identity"
 	"github.com/lablabs/cost-collector/internal/report"
 )
 
@@ -116,6 +117,7 @@ func validReport() *costv1.ReportRequest {
 	ws := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	we := ws.Add(900 * time.Second)
 	return &costv1.ReportRequest{
+		ClusterId:   "c1",
 		WindowStart: timestamppb.New(ws),
 		WindowEnd:   timestamppb.New(we),
 		ObservedTo:  timestamppb.New(we),
@@ -125,15 +127,15 @@ func validReport() *costv1.ReportRequest {
 	}
 }
 
-func tokenCtx(t *testing.T, clusterID string) context.Context {
+func tokenCtx(t *testing.T) context.Context {
 	t.Helper()
-	return metadata.AppendToOutgoingContext(context.Background(), MDClusterID, clusterID, "authorization", "Bearer "+signedToken(t))
+	return metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+signedToken(t))
 }
 
 func TestReportLogsReceived(t *testing.T) {
 	conn, rec := reportServer(t, AuthToken)
 	r := validReport()
-	if _, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "c1"), r); err != nil {
+	if _, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t), r); err != nil {
 		t.Fatal(err)
 	}
 	want := report.ID("c1", r)
@@ -151,7 +153,7 @@ func TestReportInvalid(t *testing.T) {
 	conn, _ := reportServer(t, AuthToken)
 	r := validReport()
 	r.ChunkCount = 0
-	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "c1"), r)
+	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t), r)
 	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "chunk_count") {
 		t.Fatalf("err = %v, want InvalidArgument with chunk_count", err)
 	}
@@ -159,7 +161,7 @@ func TestReportInvalid(t *testing.T) {
 
 func TestReportNeedsToken(t *testing.T) {
 	conn, _ := reportServer(t, AuthToken)
-	ctx := metadata.AppendToOutgoingContext(context.Background(), MDClusterID, "c1")
+	ctx := context.Background()
 	_, err := costv1.NewIngestServiceClient(conn).Report(ctx, validReport())
 	if status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("code = %v, want Unauthenticated (%v)", status.Code(err), err)
@@ -168,7 +170,7 @@ func TestReportNeedsToken(t *testing.T) {
 
 func TestReportUnixListenerIsLocal(t *testing.T) {
 	conn, rec := reportServer(t, AuthNone)
-	ctx := metadata.AppendToOutgoingContext(context.Background(), MDClusterID, "c1")
+	ctx := context.Background()
 	if _, err := costv1.NewIngestServiceClient(conn).Report(ctx, validReport()); err != nil {
 		t.Fatal(err)
 	}
@@ -177,11 +179,33 @@ func TestReportUnixListenerIsLocal(t *testing.T) {
 	}
 }
 
-func TestReportBadClusterID(t *testing.T) {
+func TestReportMissingClusterID(t *testing.T) {
 	conn, _ := reportServer(t, AuthToken)
-	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "a.b"), validReport())
-	if status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("code = %v, want InvalidArgument (%v)", status.Code(err), err)
+	r := validReport()
+	r.ClusterId = ""
+	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t), r)
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "cluster_id") {
+		t.Fatalf("err = %v, want InvalidArgument with cluster_id", err)
+	}
+}
+
+func TestReportClusterFromMessage(t *testing.T) {
+	w := &fakeWriter{}
+	conn, _ := reportServerWith(t, AuthToken, w)
+	r := validReport()
+	r.ClusterId, r.ClusterName = "c9", "prod"
+	// The metadata key of the old protocol must have no effect.
+	ctx := metadata.AppendToOutgoingContext(tokenCtx(t), "cost-cluster-id", "other", "cost-cluster-name", "other")
+	if _, err := costv1.NewIngestServiceClient(conn).Report(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	bs := w.got()
+	if len(bs) != 1 {
+		t.Fatalf("batches = %d, want 1", len(bs))
+	}
+	want := identity.Identity{TenantID: "acme", ClusterID: "c9", ClusterName: "prod"}
+	if bs[0].Identity != want || bs[0].ReportID != report.ID("c9", r) {
+		t.Errorf("batch = %+v, want identity %+v", bs[0], want)
 	}
 }
 
@@ -189,7 +213,7 @@ func TestServerReport_Writes(t *testing.T) {
 	w := &fakeWriter{}
 	conn, rec := reportServerWith(t, AuthToken, w)
 	r := validReport()
-	if _, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "c1"), r); err != nil {
+	if _, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t), r); err != nil {
 		t.Fatal(err)
 	}
 	bs := w.got()
@@ -209,7 +233,7 @@ func TestServerReport_Writes(t *testing.T) {
 func TestServerReport_WriteError(t *testing.T) {
 	w := &fakeWriter{err: errors.New("dial ch.internal:9000 refused")}
 	conn, rec := reportServerWith(t, AuthToken, w)
-	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "c1"), validReport())
+	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t), validReport())
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("code = %v, want Unavailable (%v)", status.Code(err), err)
 	}
@@ -231,7 +255,7 @@ func TestServerReport_InvalidNotWritten(t *testing.T) {
 	conn, _ := reportServerWith(t, AuthToken, w)
 	r := validReport()
 	r.ChunkCount = 0
-	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t, "c1"), r)
+	_, err := costv1.NewIngestServiceClient(conn).Report(tokenCtx(t), r)
 	if status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("code = %v, want InvalidArgument", status.Code(err))
 	}

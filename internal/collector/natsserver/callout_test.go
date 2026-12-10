@@ -3,6 +3,7 @@ package natsserver
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -175,7 +176,7 @@ func TestCalloutAcceptsSignedToken(t *testing.T) {
 	js := c.agentJS(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	ack, err := js.Publish(ctx, "cost.agent.v1.data.acme.c1", []byte("x"))
+	ack, err := js.Publish(ctx, "cost.agent.v1.data.acme", []byte("x"))
 	if err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
@@ -192,7 +193,7 @@ func TestCalloutDeniesOtherTenant(t *testing.T) {
 	js := c.agentJS(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if _, err := js.Publish(ctx, "cost.agent.v1.data.other.c1", []byte("x")); err == nil {
+	if _, err := js.Publish(ctx, "cost.agent.v1.data.other", []byte("x")); err == nil {
 		t.Fatal("publish to another tenant: want error")
 	}
 	if n := c.streamMsgs(t); n != 0 {
@@ -247,7 +248,7 @@ func TestCalloutJetStreamAckWithoutJSAPI(t *testing.T) {
 		t.Fatal("AccountInfo: want error, the agent must not have $JS.API permissions")
 	}
 	// A JetStream publish ack still comes back on the tenant inbox _INBOX.acme.
-	if _, err := js.Publish(ctx, "cost.agent.v1.data.acme.c1", []byte("x")); err != nil {
+	if _, err := js.Publish(ctx, "cost.agent.v1.data.acme", []byte("x")); err != nil {
 		t.Fatalf("Publish with only the callout permissions: %v", err)
 	}
 	if n := c.streamMsgs(t); n != 1 {
@@ -290,7 +291,7 @@ func TestCalloutTenantCannotReadOtherInboxes(t *testing.T) {
 	// Tenant acme publishes, and the collector fetches the message.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := c.agentJS(t).Publish(ctx, "cost.agent.v1.data.acme.c1", []byte("secret")); err != nil {
+	if _, err := c.agentJS(t).Publish(ctx, "cost.agent.v1.data.acme", []byte("secret")); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	cons, err := c.js.CreateConsumer(ctx, "DATA", jetstream.ConsumerConfig{AckPolicy: jetstream.AckExplicitPolicy})
@@ -379,6 +380,44 @@ func TestCalloutRejectsUnsafeTenantFromVerifier(t *testing.T) {
 	}
 	if _, err := c.connectToken(t, "good"); err != nil {
 		t.Fatalf("verifier tenant acme: %v", err)
+	}
+}
+
+func TestUserJWTPermissions(t *testing.T) {
+	issuer, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := nkeys.CreateUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	userPub, err := user.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := userJWT(userPub, identity.Principal{TenantID: "t1"}, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uc, err := jwt.DecodeUserClaims(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := []string(uc.Pub.Allow); !slices.Equal(got, []string{"cost.agent.v1.data.t1"}) {
+		t.Errorf("Pub.Allow = %v, want [cost.agent.v1.data.t1]", got)
+	}
+	if got := []string(uc.Sub.Allow); !slices.Equal(got, []string{"_INBOX.t1.>"}) {
+		t.Errorf("Sub.Allow = %v, want [_INBOX.t1.>]", got)
+	}
+}
+
+func TestCalloutDeniesSubjectBelowTenant(t *testing.T) {
+	c := startCallout(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := c.agentJS(t).Publish(ctx, "cost.agent.v1.data.acme.c1", []byte("x")); err == nil {
+		t.Fatal("publish below the tenant subject: want error")
 	}
 }
 

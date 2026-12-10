@@ -22,8 +22,6 @@ const (
 	StreamName = "COST_INGEST"
 	// ConsumerName is the durable name of the collector consumer.
 	ConsumerName = "collector"
-	// HeaderClusterName is the message header with the cluster name.
-	HeaderClusterName = "Cost-Cluster-Name"
 
 	// streamSubjects is the subject filter of the ingest stream.
 	streamSubjects = "cost.agent.v1.>"
@@ -153,7 +151,7 @@ func Consume(ctx context.Context, cons jetstream.Consumer, log logr.Logger, w st
 // If the store fails, it asks JetStream to deliver the message again after nakDelay.
 func handleMsg(ctx context.Context, m jetstream.Msg, log logr.Logger, w store.Writer) {
 	subject := m.Subject()
-	tenantID, clusterID, r, err := decodeMsg(m)
+	tenantID, r, err := decodeMsg(m)
 	if err != nil {
 		log.Info("dropped", "transport", "nats", "subject", subject, "reason", err.Error())
 		if err := m.TermWithReason(err.Error()); err != nil {
@@ -161,7 +159,7 @@ func handleMsg(ctx context.Context, m jetstream.Msg, log logr.Logger, w store.Wr
 		}
 		return
 	}
-	clusterName := m.Headers().Get(HeaderClusterName)
+	clusterID, clusterName := r.GetClusterId(), r.GetClusterName()
 	rid := m.Headers().Get(jetstream.MsgIDHeader)
 	b := store.Batch{
 		Identity:   identity.Identity{TenantID: tenantID, ClusterID: clusterID, ClusterName: clusterName},
@@ -192,28 +190,31 @@ func handleMsg(ctx context.Context, m jetstream.Msg, log logr.Logger, w store.Wr
 
 // decodeMsg checks the message ID header and the subject, decodes the report and validates it.
 // A JetStream PubAck that a tenant directs to a data subject has no headers, so the header check drops it.
-func decodeMsg(m jetstream.Msg) (tenantID, clusterID string, r *costv1.ReportRequest, err error) {
+func decodeMsg(m jetstream.Msg) (tenantID string, r *costv1.ReportRequest, err error) {
 	if m.Headers().Get(jetstream.MsgIDHeader) == "" {
-		return "", "", nil, errors.New("no " + jetstream.MsgIDHeader + " header")
+		return "", nil, errors.New("no " + jetstream.MsgIDHeader + " header")
 	}
-	if tenantID, clusterID, err = parseDataSubject(m.Subject()); err != nil {
-		return "", "", nil, err
+	if tenantID, err = parseDataSubject(m.Subject()); err != nil {
+		return "", nil, err
 	}
 	r = &costv1.ReportRequest{}
 	if err := proto.Unmarshal(m.Data(), r); err != nil {
-		return "", "", nil, fmt.Errorf("decode payload: %w", err)
+		return "", nil, fmt.Errorf("decode payload: %w", err)
 	}
 	if err := report.Validate(r); err != nil {
-		return "", "", nil, fmt.Errorf("invalid report: %w", err)
+		return "", nil, fmt.Errorf("invalid report: %w", err)
 	}
-	return tenantID, clusterID, r, nil
+	return tenantID, r, nil
 }
 
-// parseDataSubject returns the tenant ID and the cluster ID of a subject cost.agent.v1.data.<tenant>.<cluster>.
-func parseDataSubject(subject string) (string, string, error) {
-	t := strings.Split(subject, ".")
-	if len(t) != 6 || !strings.HasPrefix(subject, dataSubjectPrefix) {
-		return "", "", fmt.Errorf("subject %q is not %s<tenant>.<cluster>", subject, dataSubjectPrefix)
+// parseDataSubject returns the tenant ID of a subject cost.agent.v1.data.<tenant>.
+func parseDataSubject(subject string) (string, error) {
+	tenant, ok := strings.CutPrefix(subject, dataSubjectPrefix)
+	if !ok || strings.Contains(tenant, ".") {
+		return "", fmt.Errorf("subject %q is not %s<tenant>", subject, dataSubjectPrefix)
 	}
-	return t[4], t[5], nil
+	if err := identity.ValidSubjectToken("tenant", tenant); err != nil {
+		return "", fmt.Errorf("subject %q: %w", subject, err)
+	}
+	return tenant, nil
 }

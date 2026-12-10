@@ -100,7 +100,7 @@ func userJWT(userNkey string, p identity.Principal, issuer nkeys.KeyPair) (strin
 	uc := jwt.NewUserClaims(userNkey)
 	uc.Name = tenantID
 	uc.Audience = AccountCost
-	uc.Pub.Allow.Add(dataSubjectPrefix + tenantID + ".>")
+	uc.Pub.Allow.Add(dataSubjectPrefix + tenantID)
 	uc.Sub.Allow.Add(tenantInboxPrefix + tenantID + ".>")
 	expires := time.Now().Add(userJWTMaxAge)
 	if !p.ExpiresAt.IsZero() && p.ExpiresAt.Before(expires) {

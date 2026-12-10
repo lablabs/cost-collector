@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/identity"
 )
 
 // ID returns the ID of one report chunk: cluster ID, window start, computed_at in nanoseconds and chunk index.
@@ -25,9 +27,18 @@ func ChunkID(clusterID string, windowStart, computedAt time.Time, chunkIndex uin
 	return fmt.Sprintf("%s-%d-%d-%d", clusterID, windowStart.Unix(), computedAt.UnixNano(), chunkIndex)
 }
 
+// maxClusterNameRunes is the longest cluster_name in characters.
+const maxClusterNameRunes = 128
+
 // Validate checks a ReportRequest and returns all problems joined in one error.
 func Validate(r *costv1.ReportRequest) error {
 	var errs []error
+	if err := identity.ValidSubjectToken("cluster_id", r.GetClusterId()); err != nil {
+		errs = append(errs, err)
+	}
+	if n := utf8.RuneCountInString(r.GetClusterName()); n > maxClusterNameRunes {
+		errs = append(errs, fmt.Errorf("cluster_name has %d characters, the limit is %d", n, maxClusterNameRunes))
+	}
 	ws, we := r.GetWindowStart(), r.GetWindowEnd()
 	var windowSeconds int64
 	if ws == nil {

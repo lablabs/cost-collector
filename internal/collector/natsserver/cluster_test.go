@@ -114,7 +114,7 @@ func publishUntilAck(t *testing.T, js jetstream.JetStream, msgID string) {
 	waitFor(t, "publish ack for "+msgID, func() string {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_, err := js.Publish(ctx, "cost.agent.v1.data.acme.c1", []byte(msgID), jetstream.WithMsgID(msgID))
+		_, err := js.Publish(ctx, "cost.agent.v1.data.acme", []byte(msgID), jetstream.WithMsgID(msgID))
 		if err != nil {
 			return err.Error()
 		}

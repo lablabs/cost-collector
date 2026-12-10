@@ -20,17 +20,16 @@ See [auth.md](auth.md) for the token format, the flags and key rotation.
 The agent publishes each report chunk to one subject:
 
 ```text
-cost.agent.v1.data.<tenant_id>.<cluster_id>
+cost.agent.v1.data.<tenant_id>
 ```
 
 - `tenant_id` comes from the token claim `tenant_id`.
-- `cluster_id` is the UID of the `kube-system` namespace.
-- Each token must not be empty. It must not contain `.`, `*`, `>`, whitespace or control characters. The agent checks this at start.
+- The cluster ID and the cluster name are the fields `cluster_id` and `cluster_name` of the message. They are not in the subject.
+- The tenant ID must not be empty. It must not contain `.`, `*`, `>`, whitespace or control characters. The agent checks this at start.
 
 | Header | Required | Meaning |
 |---|---|---|
 | `Nats-Msg-Id` | Yes | Report ID. JetStream drops a second message with the same ID in the duplicate window. |
-| `Cost-Cluster-Name` | No | Display name of the cluster. |
 
 The payload is one protobuf `cost.v1.ReportRequest`, with no wrapper.
 
@@ -72,7 +71,7 @@ The consumer logs `received` and acknowledges each valid report.
 It logs `dropped` with a `reason` and terminates the message in these cases:
 
 - The message has no `Nats-Msg-Id` header.
-- The subject is not `cost.agent.v1.data.<tenant_id>.<cluster_id>`.
+- The subject is not `cost.agent.v1.data.<tenant_id>`.
 - The payload is not a valid protobuf `ReportRequest`.
 - The report is not valid (the same checks as the gRPC `Report` call).
 
@@ -115,7 +114,7 @@ Each pod handles logins one at a time. A slow verifier can delay other logins on
 
 | Permission | Subject |
 |---|---|
-| Publish | `cost.agent.v1.data.<tenant_id>.>` |
+| Publish | `cost.agent.v1.data.<tenant_id>` (exactly this subject) |
 | Subscribe | `_INBOX.<tenant_id>.>` |
 
 - The agent uses the inbox prefix `_INBOX.<tenant_id>`. The JetStream publish acks come back on this inbox.

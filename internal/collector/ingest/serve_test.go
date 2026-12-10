@@ -121,7 +121,7 @@ func TestServeUnixSocket(t *testing.T) {
 		t.Fatalf("health = %v", hresp.Status)
 	}
 
-	mctx := metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1")
+	mctx := ctx
 	if err := reportOne(mctx, conn); err != nil {
 		t.Fatal(err)
 	}
@@ -161,13 +161,13 @@ func TestServeTCPNeedsToken(t *testing.T) {
 	}()
 
 	conn := dial(t, l.Addr().String())
-	mctx := metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1")
+	mctx := ctx
 	if err := reportOne(mctx, conn); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("code = %v, want Unauthenticated (%v)", status.Code(err), err)
 	}
 
 	tok := signedToken(t)
-	mctx = metadata.AppendToOutgoingContext(ctx, MDClusterID, "c1", "authorization", "Bearer "+tok)
+	mctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+tok)
 	if err := reportOne(mctx, conn); err != nil {
 		t.Fatal(err)
 	}

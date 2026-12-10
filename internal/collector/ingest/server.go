@@ -34,6 +34,7 @@ func (s *Server) Report(ctx context.Context, r *costv1.ReportRequest) (*costv1.R
 	if err := report.Validate(r); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	id.ClusterID, id.ClusterName = r.GetClusterId(), r.GetClusterName()
 	rid := report.ID(id.ClusterID, r)
 	b := store.Batch{Identity: id, ReportID: rid, Transport: "grpc", ReceivedAt: time.Now().UTC(), Report: r}
 	if err := s.w.Write(ctx, b); err != nil {

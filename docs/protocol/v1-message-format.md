@@ -62,7 +62,7 @@ The agent counts run time also before `observed_from`, for objects that it sees 
 
 ## Messages
 
-The tenant comes from the token. The cluster ID and the cluster name come from the transport (gRPC metadata `cost-cluster-id`, `cost-cluster-name`; NATS subject and header `Cost-Cluster-Name`), as now. They are not in the message.
+The tenant comes from the token (gRPC) or from the subject (NATS). The cluster ID and the cluster name are fields of the message: `cluster_id` (required; it must be a safe subject token), `cluster_name` (optional; at most 128 characters) and `environment` (reserved; v1 agents leave it empty).
 
 ```proto
 service IngestService {
@@ -80,6 +80,9 @@ message ReportRequest {
   string agent_version = 7;
   uint32 chunk_index   = 8;                     // 0-based
   uint32 chunk_count   = 9;                     // >= 1
+  string cluster_id    = 10;                    // UID of kube-system; required
+  string cluster_name  = 11;                    // display name; at most 128 characters
+  string environment   = 12;                    // reserved; empty in v1
   repeated NodeUsage     nodes      = 20;       // chunk 0 only
   repeated NamespaceInfo namespaces = 21;       // chunk 0 only
   repeated PodUsage      pods       = 22;
@@ -152,8 +155,8 @@ All clusters share the stream `COST_INGEST`, and the dedup works per stream. So 
 
 | Transport | Call | Ack | Payload |
 |---|---|---|---|
-| gRPC | unary `IngestService.Report` with the metadata `authorization`, `cost-cluster-id`, `cost-cluster-name` | the response | `ReportRequest` |
-| NATS | JetStream publish to `cost.agent.v1.data.<tenant>.<cluster>` with `Nats-Msg-Id = <report ID>` | the PubAck | `ReportRequest` (protobuf, no wrapper) |
+| gRPC | unary `IngestService.Report` with the metadata `authorization` | the response | `ReportRequest` |
+| NATS | JetStream publish to `cost.agent.v1.data.<tenant>` with `Nats-Msg-Id = <report ID>` | the PubAck | `ReportRequest` (protobuf, no wrapper) |
 
 The NATS subject, the stream `COST_INGEST` and the auth callout do not change.
 
@@ -207,7 +210,7 @@ When the context ends (SIGTERM, lost leadership):
 
 ## Collector behaviour
 
-1. It checks the report: `window_start` and `window_end` set and `window_end > window_start`, `chunk_count >= 1`, `chunk_index < chunk_count`, `observed_to` set, `computed_at` set, and each `run_seconds <= window_end - window_start`.
+1. It checks the report: `cluster_id` set and a safe subject token, `cluster_name` at most 128 characters, `window_start` and `window_end` set and `window_end > window_start`, `chunk_count >= 1`, `chunk_index < chunk_count`, `observed_to` set, `computed_at` set, and each `run_seconds <= window_end - window_start`.
 2. A bad report: gRPC returns `InvalidArgument`. NATS terminates the message and logs `dropped`.
 3. A good report: it logs one `received` line and acks. Fields: `transport`, `tenantID`, `clusterID`, `clusterName`, `id`, `windowStart`, `windowEnd`, `observedFrom`, `observedTo`, `chunk` (`i/n`), `pods`, `nodes`, `namespaces`.
 

@@ -13,11 +13,6 @@ import (
 )
 
 const (
-	// MDClusterID is the metadata key that carries the cluster ID.
-	MDClusterID = "cost-cluster-id"
-	// MDClusterName is the metadata key that carries the optional cluster name.
-	MDClusterName = "cost-cluster-name"
-
 	// localTenant is the tenant ID of calls on listeners without authentication.
 	localTenant = "local"
 )
@@ -40,7 +35,7 @@ func listenerUnaryInterceptor(name string) grpc.UnaryServerInterceptor {
 	}
 }
 
-// authenticate checks the token and the metadata of a call and returns its identity.
+// authenticate checks the token of a call and returns its tenant identity. The cluster comes from the message.
 func authenticate(ctx context.Context, mode AuthMode, v identity.Verifier) (identity.Identity, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	id := identity.Identity{TenantID: localTenant}
@@ -61,15 +56,6 @@ func authenticate(ctx context.Context, mode AuthMode, v identity.Verifier) (iden
 		id.TenantID = p.TenantID
 	}
 
-	if vals := md.Get(MDClusterID); len(vals) > 0 {
-		id.ClusterID = vals[0]
-	}
-	if err := identity.ValidSubjectToken("cluster_id", id.ClusterID); err != nil {
-		return id, status.Errorf(codes.InvalidArgument, "metadata %s: %v", MDClusterID, err)
-	}
-	if vals := md.Get(MDClusterName); len(vals) > 0 {
-		id.ClusterName = vals[0]
-	}
 	return id, nil
 }
 
