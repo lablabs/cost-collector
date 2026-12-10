@@ -100,7 +100,7 @@ func run(ctx context.Context, o *Options) error {
 // addReporter builds the sender of o.Transport and adds the Reporter to mgr.
 func addReporter(ctx context.Context, mgr ctrl.Manager, l *ledger.Ledger, o *Options, log logr.Logger) error {
 	// The API reader is a direct client. It works before the cache starts.
-	id, token, err := loadIdentity(ctx, mgr.GetAPIReader(), o)
+	id, token, err := loadIdentity(ctx, mgr.GetAPIReader(), o, log)
 	if err != nil {
 		return err
 	}

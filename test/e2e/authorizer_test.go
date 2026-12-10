@@ -181,12 +181,13 @@ var _ = Describe("custom auth mode", Ordered, func() {
 
 	It("denied agent becomes not ready", func() {
 		By("installing a gRPC agent with an unknown token, without waiting for it to be ready")
-		Expect(helmInstallNoWait(denyAgentRelease, denyAgentNS, grpcAgent(unknownToken, fastThreshold)...)).To(Succeed())
+		// Register the cleanup before the install, so a failed install is still removed.
 		// Dump the logs before the uninstall, then remove the agent, so it stops its retries.
 		DeferCleanup(func() {
 			dumpLogs(denyAgentNS, agentPods)
 			helmUninstall(denyAgentRelease, denyAgentNS)
 		})
+		Expect(helmInstallNoWait(denyAgentRelease, denyAgentNS, grpcAgent(unknownToken, fastThreshold)...)).To(Succeed())
 
 		Eventually(func(g Gomega) {
 			ready, err := agentReady(denyAgentNS)

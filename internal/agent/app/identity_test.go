@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -27,7 +29,7 @@ func readerWithClusterID(uid string) client.Reader {
 func TestLoadIdentityWithoutToken(t *testing.T) {
 	o := NewOptions()
 	o.ClusterName = "prod"
-	id, token, err := loadIdentity(context.Background(), readerWithClusterID("uid-1"), o)
+	id, token, err := loadIdentity(context.Background(), readerWithClusterID("uid-1"), o, logr.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +47,7 @@ func TestLoadIdentityWithToken(t *testing.T) {
 	}
 	o := NewOptions()
 	o.CollectorTokenFile, o.TenantID, o.ClusterName = path, "acme", "prod"
-	id, token, err := loadIdentity(context.Background(), readerWithClusterID("uid-1"), o)
+	id, token, err := loadIdentity(context.Background(), readerWithClusterID("uid-1"), o, logr.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,9 +73,40 @@ func TestLoadIdentityErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			o := NewOptions()
 			o.CollectorTokenFile = tt.file
-			_, _, err := loadIdentity(context.Background(), tt.reader, o)
+			_, _, err := loadIdentity(context.Background(), tt.reader, o, logr.Discard())
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("loadIdentity() error = %v, want an error that contains %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadIdentityIgnoredTenantID(t *testing.T) {
+	const msg = "--tenant-id is ignored without --collector-token-file; the tenant is local"
+	tests := []struct {
+		name     string
+		tenantID string
+		wantLog  bool
+	}{
+		{"tenant without token file", "acme", true},
+		{"no tenant", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var lines []string
+			log := funcr.New(func(prefix, args string) { lines = append(lines, args) }, funcr.Options{})
+			o := NewOptions()
+			o.TenantID = tt.tenantID
+			id, _, err := loadIdentity(context.Background(), readerWithClusterID("uid-1"), o, log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id.TenantID != "local" {
+				t.Fatalf("tenant %q, want local", id.TenantID)
+			}
+			got := strings.Contains(strings.Join(lines, "\n"), msg)
+			if got != tt.wantLog {
+				t.Fatalf("log lines %q; want message %v", lines, tt.wantLog)
 			}
 		})
 	}

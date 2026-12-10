@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/lablabs/cost-collector/internal/agent/clusterid"
@@ -23,9 +24,13 @@ const clusterIDTimeout = 30 * time.Second
 // The tenant is --tenant-id. Without --collector-token-file, the tenant is "local" and the token is empty.
 // The agent does not parse the token; only the collector checks it.
 // The reader must work before the manager cache starts, for example the manager API reader.
-func loadIdentity(ctx context.Context, reader client.Reader, o *Options) (identity.Identity, string, error) {
+// log gets one Info line when --tenant-id is set without --collector-token-file.
+func loadIdentity(ctx context.Context, reader client.Reader, o *Options, log logr.Logger) (identity.Identity, string, error) {
 	id := identity.Identity{TenantID: localTenant, ClusterName: o.ClusterName}
 	var token string
+	if o.CollectorTokenFile == "" && o.TenantID != "" {
+		log.Info("--tenant-id is ignored without --collector-token-file; the tenant is local", "tenantID", o.TenantID)
+	}
 	if o.CollectorTokenFile != "" {
 		b, err := os.ReadFile(o.CollectorTokenFile)
 		if err != nil {

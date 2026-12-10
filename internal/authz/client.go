@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -24,6 +25,18 @@ import (
 
 // defaultTimeout is the call deadline when Config.Timeout is 0.
 const defaultTimeout = 2 * time.Second
+
+// connectParams caps the reconnect backoff at 5s, so the client finds a restarted authorizer quickly.
+// The gRPC default caps it at 120s.
+var connectParams = grpc.ConnectParams{
+	Backoff: backoff.Config{
+		BaseDelay:  250 * time.Millisecond,
+		Multiplier: 1.6,
+		Jitter:     0.2,
+		MaxDelay:   5 * time.Second,
+	},
+	MinConnectTimeout: time.Second,
+}
 
 // ErrDenied is the error for a DENY answer and for an ALLOW answer that fails the checks; it is not identity.ErrUnavailable.
 var ErrDenied = errors.New("token denied")
@@ -63,7 +76,10 @@ func NewClient(cfg Config, log logr.Logger, opts ...grpc.DialOption) (*Client, e
 	if err != nil {
 		return nil, err
 	}
-	conn, err := grpc.NewClient(cfg.Address, append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, opts...)...)
+	conn, err := grpc.NewClient(cfg.Address, append([]grpc.DialOption{
+		grpc.WithTransportCredentials(creds),
+		grpc.WithConnectParams(connectParams),
+	}, opts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("authorizer client: %w", err)
 	}
