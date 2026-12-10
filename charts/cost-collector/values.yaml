@@ -325,7 +325,7 @@ collector:
       # Tolerance for exp, nbf and iat.
       clockSkew: 1m
 
-  # External authorizer for the verifiers in mode custom (gRPC service of the platform). The chart renders
+  # External authorizer for the verifiers in mode custom (the authorizer gRPC service). The chart renders
   # the --authorizer-* flags only when a verifier in use has auth.mode=custom: ingest in remote-grpc and
   # remote-nats, the analytics API and the data API when enabled.
   authorizer:

@@ -13,7 +13,7 @@ In `custom` auth mode, the collector does not check a JWT itself. It asks an ext
 | `token` | The bearer token as the client sent it |
 | `api` | `API_INGEST`, `API_ANALYTICS` or `API_DATA` |
 | `transport` | `TRANSPORT_GRPC`, `TRANSPORT_NATS` or `TRANSPORT_HTTP` |
-| `context` | Optional facts, for example `cluster_id`. It can be empty. |
+| `context` | Reserved for later facts. It is empty in v1. |
 
 The response has `decision`, `tenant_ids`, `subject`, `token_id`, `expires_at`, `cache_ttl`, `attributes` and `reason`.
 
@@ -42,6 +42,8 @@ The response has `decision`, `tenant_ids`, `subject`, `token_id`, `expires_at`, 
 | Answer in cache | no call | no call | no call |
 
 The collector never allows a request without an `ALLOW` answer (fresh or cached).
+
+NATS gives the client no reason for a rejected login. Over NATS the agent cannot tell a rejected token from an authorizer outage; both count as `token_rejected`. Check the collector log line `login rejected` and its reason.
 
 ## Sequence per transport
 
@@ -133,4 +135,4 @@ V3 is an example of a policy of one authorizer: it allows only the APIs that its
 
 ## New fields in `ReportRequest`
 
-The agent sends `cluster_id` (the UID of the `kube-system` namespace), `cluster_name` (at most 128 characters) and `environment` (reserved; v1 agents leave it empty). The collector passes `cluster_id` to the authorizer in `context`.
+The agent sends `cluster_id` (the UID of the `kube-system` namespace), `cluster_name` (at most 128 characters) and `environment` (reserved; v1 agents leave it empty). The collector does not pass these fields to the authorizer: the auth check runs before the collector reads the message. `context` is empty in v1. It is reserved for later facts.

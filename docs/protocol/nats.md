@@ -106,6 +106,7 @@ The static users `callout` and `collector` accept only in-process connections. T
 4. The callout service checks the tenant ID from the verifier. It must be a safe subject token (see [Subject and headers](#subject-and-headers)). Else the login is rejected.
 5. If the token is valid, the callout service issues a user JWT in account `COST`. The issuer seed signs the JWT.
 6. If the token or the tenant ID is not valid, the callout service answers `login rejected`. The server closes the connection.
+   The callout service also answers `login rejected` when the authorizer is not available (mode `custom`). Over NATS the agent cannot tell a rejected token from an authorizer outage; both count as `token_rejected`. Check the collector log line `login rejected` and its reason.
 
 The callout service subscribes in the queue group `cost-callout`, so one collector pod answers each request.
 Each pod handles logins one at a time. A slow verifier can delay other logins on the same pod. For example, a slow JWK set URL can do this after an unknown `kid`. This is a known limit. Add bounded concurrency later.
