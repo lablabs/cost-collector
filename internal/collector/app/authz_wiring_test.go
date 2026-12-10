@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,12 +24,28 @@ import (
 // wiringSecret is the shared secret between the collector and the fake authorizer.
 const wiringSecret = "wiring-secret"
 
-// fakeAuthorizer allows the token "good" for tenant t1 and denies all other tokens.
+// fakeAuthorizer allows the token "good" for tenant t1, denies all other tokens and records each request.
 type fakeAuthorizer struct {
 	authzv1.UnimplementedAuthorizerServiceServer
+
+	mu   sync.Mutex
+	reqs []*authzv1.AuthorizeRequest
 }
 
-func (fakeAuthorizer) Authorize(ctx context.Context, req *authzv1.AuthorizeRequest) (*authzv1.AuthorizeResponse, error) {
+// last returns the last request that the fake received.
+func (f *fakeAuthorizer) last() *authzv1.AuthorizeRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reqs) == 0 {
+		return nil
+	}
+	return f.reqs[len(f.reqs)-1]
+}
+
+func (f *fakeAuthorizer) Authorize(ctx context.Context, req *authzv1.AuthorizeRequest) (*authzv1.AuthorizeResponse, error) {
+	f.mu.Lock()
+	f.reqs = append(f.reqs, req)
+	f.mu.Unlock()
 	md, _ := metadata.FromIncomingContext(ctx)
 	if v := md.Get("authorization"); len(v) == 0 || v[0] != "Bearer "+wiringSecret {
 		return nil, status.Error(codes.Unauthenticated, "bad secret")
@@ -42,15 +59,30 @@ func (fakeAuthorizer) Authorize(ctx context.Context, req *authzv1.AuthorizeReque
 // startFakeAuthorizer starts the fake authorizer on a local TCP port and returns its address and its stop function.
 func startFakeAuthorizer(t *testing.T) (string, func()) {
 	t.Helper()
+	addr, _, stop := startAuthorizerServer(t)
+	return addr, stop
+}
+
+// startRecordingAuthorizer starts the fake authorizer on a local TCP port and returns its address and the fake.
+func startRecordingAuthorizer(t *testing.T) (string, *fakeAuthorizer) {
+	t.Helper()
+	addr, f, _ := startAuthorizerServer(t)
+	return addr, f
+}
+
+// startAuthorizerServer starts the fake authorizer and returns its address, the fake and the stop function.
+func startAuthorizerServer(t *testing.T) (string, *fakeAuthorizer, func()) {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := grpc.NewServer()
-	authzv1.RegisterAuthorizerServiceServer(s, fakeAuthorizer{})
+	f := &fakeAuthorizer{}
+	authzv1.RegisterAuthorizerServiceServer(s, f)
 	go func() { _ = s.Serve(l) }()
 	t.Cleanup(s.Stop)
-	return l.Addr().String(), s.Stop
+	return l.Addr().String(), f, s.Stop
 }
 
 // shortSocketPath returns a Unix socket path that is short enough for macOS.

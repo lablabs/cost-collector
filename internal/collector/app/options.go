@@ -278,6 +278,8 @@ func (a *AuthOptions) validateCustom() []error {
 		{"jwks-file", a.JWKSFile != ""},
 		{"jwks-url", a.JWKSURL != ""},
 		{"jwks-ca-file", a.JWKSCAFile != ""},
+		{"jwks-refresh-interval", a.JWKSRefreshInterval != auth.DefaultRefreshInterval},
+		{"jwks-min-refresh-interval", a.JWKSMinRefreshInterval != auth.DefaultMinRefreshInterval},
 		{"issuer", a.Issuer != ""},
 		{"audience", a.Audience != ""},
 		{"required-role", a.RequiredRole != a.defaultRole},

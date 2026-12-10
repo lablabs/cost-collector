@@ -33,9 +33,9 @@ One authorizer client serves all verifiers in mode `custom`. The `api` field of 
 
 Validation rules:
 
-- The mode must be `jwt` or `custom`.
+- The mode must be `jwt` or `custom`. The collector always checks the mode value, also for a verifier that is not in use. The mode takes effect only when the verifier is in use.
 - A verifier in use in mode `custom` needs `--authorizer-address` and `--authorizer-token-file`. A verifier is in use when its consumer is on: `--analytics-api-enabled`, `--data-api-enabled`, or for ingest a gRPC listener with `auth=token` or `--ingest-nats-enabled`.
-- In mode `custom`, the JWT flags of the verifier must stay at their defaults: `jwks-file`, `jwks-url`, `jwks-ca-file`, `issuer`, `audience`, `required-role`, `tenant-claim`, `role-claim` and `algorithms`.
+- In mode `custom`, the JWT flags of the verifier must stay at their defaults: `jwks-file`, `jwks-url`, `jwks-ca-file`, `jwks-refresh-interval`, `jwks-min-refresh-interval`, `issuer`, `audience`, `required-role`, `tenant-claim`, `role-claim` and `algorithms`.
 - An `--authorizer-*` flag with a value that is not its default needs a verifier in use in mode `custom`.
 - `--authorizer-insecure` and `--authorizer-ca-file` exclude each other.
 - `--authorizer-timeout` must be greater than `0`. `--authorizer-max-cache-ttl` must not be negative.

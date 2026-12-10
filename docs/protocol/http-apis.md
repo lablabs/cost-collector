@@ -29,7 +29,7 @@ Each API has a mode flag: `--auth-analytics-api-mode` and `--auth-data-api-mode`
 In mode `jwt`, the API checks the JWT against its JWK set (the rules below).
 In mode `custom`, the API asks the external authorizer with `api` = `API_ANALYTICS` or `API_DATA` and `transport` = `TRANSPORT_HTTP`. The `--authorizer-*` flags set the client. See [auth.md](auth.md#modes) and [authorizer.md](authorizer.md).
 In mode `custom`, an authorizer outage gives 503 `{"error":"auth service unavailable"}`. A deny gives 401.
-The mode flag applies only when the API is enabled.
+The collector always checks the mode value, also for a disabled API. The mode takes effect only when the API is enabled.
 
 Each API has its own JWK set source, refresh period and claim rules, and its own verifier.
 The three verifiers do not change each other. They can load the same JWK set URL.

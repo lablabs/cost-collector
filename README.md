@@ -411,7 +411,7 @@ Env prefix: `COST_COLLECTOR_`.
 | `--pricing-job-timeout` | `serve` | `30m` | Maximum run time of one job. The price jobs and the node cost job use it. |
 | `--cost-schedule` | `serve` | `0 5,20,35,50 * * * *` | Cron schedule of the node cost job: 6 fields with seconds first, or `@every <duration>`. The job runs when `--clickhouse-url` is set. |
 | `--cost-recompute-period` | `serve` | `2h` | How far back each node cost run computes the 15-minute windows. Min `15m`. |
-| `--auth-ingest-mode` | `serve` | `jwt` | Token check of the agent verifier: `jwt` (JWK set, the `--auth-ingest-*` JWT flags) or `custom` (external authorizer, the `--authorizer-*` flags). In `custom`, the JWT flags (`jwks-*`, `issuer`, `audience`, `required-role`, `tenant-claim`, `role-claim`, `algorithms`) must stay at their defaults. See [docs/protocol/authorizer.md](docs/protocol/authorizer.md). |
+| `--auth-ingest-mode` | `serve` | `jwt` | Token check of the agent verifier: `jwt` (JWK set, the `--auth-ingest-*` JWT flags) or `custom` (external authorizer, the `--authorizer-*` flags). In `custom`, the JWT flags (`jwks-*` with the refresh intervals, `issuer`, `audience`, `required-role`, `tenant-claim`, `role-claim`, `algorithms`) must stay at their defaults. See [docs/protocol/authorizer.md](docs/protocol/authorizer.md). |
 | `--auth-ingest-jwks-file` | `serve` | empty | Path of the public JWK set file. In mode `jwt`, set this or `--auth-ingest-jwks-url` when a gRPC listener has `auth=token` or `--ingest-nats-enabled` is set. The collector reads the file again on each refresh interval. If the first read fails, the collector does not start. |
 | `--auth-ingest-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set. If the first fetch fails, the collector starts, but `/readyz` returns 503 until a fetch works. |
 | `--auth-ingest-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-ingest-jwks-url`. Needs `--auth-ingest-jwks-url`. |
@@ -425,7 +425,7 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-ingest-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
 | `--auth-ingest-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
 | `--analytics-api-enabled` | `serve` | `false` | Mount the analytics API under `/api/v1/analytics/` on the `--listen-address` port. In mode `jwt` it needs exactly one of `--auth-analytics-api-jwks-file` and `--auth-analytics-api-jwks-url`. The analytics API has no mode without auth. |
-| `--auth-analytics-api-mode` | `serve` | `jwt` | Token check of the analytics API: `jwt` or `custom`. The rules are the same as for `--auth-ingest-mode`. Used only with `--analytics-api-enabled`. |
+| `--auth-analytics-api-mode` | `serve` | `jwt` | Token check of the analytics API: `jwt` or `custom`. The rules are the same as for `--auth-ingest-mode`. The value is always checked. The mode takes effect only with `--analytics-api-enabled`. |
 | `--auth-analytics-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the analytics API tokens. Allowed only with `--analytics-api-enabled`. |
 | `--auth-analytics-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the analytics API tokens. Allowed only with `--analytics-api-enabled`. |
 | `--auth-analytics-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-analytics-api-jwks-url`. Needs `--auth-analytics-api-jwks-url`. |
@@ -439,7 +439,7 @@ Env prefix: `COST_COLLECTOR_`.
 | `--auth-analytics-api-algorithms` | `serve` | `ES256,EdDSA,RS256` | Allowed `alg` values. `none` and `HS*` are rejected. |
 | `--auth-analytics-api-clock-skew` | `serve` | `1m` | Tolerance for `exp`, `nbf` and `iat`. |
 | `--data-api-enabled` | `serve` | `false` | Mount the data API under `/api/v1/data/` on the `--listen-address` port. In mode `jwt` it needs exactly one of `--auth-data-api-jwks-file` and `--auth-data-api-jwks-url`. The data API has no mode without auth. |
-| `--auth-data-api-mode` | `serve` | `jwt` | Token check of the data API: `jwt` or `custom`. The rules are the same as for `--auth-ingest-mode`. Used only with `--data-api-enabled`. |
+| `--auth-data-api-mode` | `serve` | `jwt` | Token check of the data API: `jwt` or `custom`. The rules are the same as for `--auth-ingest-mode`. The value is always checked. The mode takes effect only with `--data-api-enabled`. |
 | `--auth-data-api-jwks-file` | `serve` | empty | Path of the public JWK set file for the data API tokens. Allowed only with `--data-api-enabled`. |
 | `--auth-data-api-jwks-url` | `serve` | empty | HTTPS URL of the public JWK set for the data API tokens. Allowed only with `--data-api-enabled`. |
 | `--auth-data-api-jwks-ca-file` | `serve` | empty | PEM file with the CA certificates for `--auth-data-api-jwks-url`. Needs `--auth-data-api-jwks-url`. |
