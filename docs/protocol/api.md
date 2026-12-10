@@ -3,6 +3,18 @@
 
 ## Table of Contents
 
+- [cost/authz/v1/authorizer.proto](#cost_authz_v1_authorizer-proto)
+    - [AuthorizeRequest](#cost-authz-v1-AuthorizeRequest)
+    - [AuthorizeRequest.ContextEntry](#cost-authz-v1-AuthorizeRequest-ContextEntry)
+    - [AuthorizeResponse](#cost-authz-v1-AuthorizeResponse)
+    - [AuthorizeResponse.AttributesEntry](#cost-authz-v1-AuthorizeResponse-AttributesEntry)
+  
+    - [Api](#cost-authz-v1-Api)
+    - [Decision](#cost-authz-v1-Decision)
+    - [Transport](#cost-authz-v1-Transport)
+  
+    - [AuthorizerService](#cost-authz-v1-AuthorizerService)
+  
 - [cost/v1/ingest.proto](#cost_v1_ingest-proto)
     - [NamespaceInfo](#cost-v1-NamespaceInfo)
     - [NamespaceInfo.LabelsEntry](#cost-v1-NamespaceInfo-LabelsEntry)
@@ -23,6 +35,145 @@
     - [IngestService](#cost-v1-IngestService)
   
 - [Scalar Value Types](#scalar-value-types)
+
+
+
+<a name="cost_authz_v1_authorizer-proto"></a>
+<p align="right"><a href="#top">Top</a></p>
+
+## cost/authz/v1/authorizer.proto
+
+
+
+<a name="cost-authz-v1-AuthorizeRequest"></a>
+
+### AuthorizeRequest
+AuthorizeRequest asks for the decision about one token.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| token | [string](#string) |  | token is the bearer token as the client sent it. |
+| api | [Api](#cost-authz-v1-Api) |  | api is the API that received the token. |
+| transport | [Transport](#cost-authz-v1-Transport) |  | transport is the way the token reached the collector. |
+| context | [AuthorizeRequest.ContextEntry](#cost-authz-v1-AuthorizeRequest-ContextEntry) | repeated | context has optional facts, for example cluster_id. It can be empty. |
+
+
+
+
+
+
+<a name="cost-authz-v1-AuthorizeRequest-ContextEntry"></a>
+
+### AuthorizeRequest.ContextEntry
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| key | [string](#string) |  |  |
+| value | [string](#string) |  |  |
+
+
+
+
+
+
+<a name="cost-authz-v1-AuthorizeResponse"></a>
+
+### AuthorizeResponse
+AuthorizeResponse is the decision and the identity behind the token.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| decision | [Decision](#cost-authz-v1-Decision) |  | decision is allow or deny. |
+| tenant_ids | [string](#string) | repeated | tenant_ids are the tenants of the token. They are required with ALLOW. |
+| subject | [string](#string) |  | subject is who uses the token. The collector uses it for logs. |
+| token_id | [string](#string) |  | token_id is a stable ID of the token. It is for logs. It is never the secret. |
+| expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | expires_at is the end of the token. Empty means no end. |
+| cache_ttl | [google.protobuf.Duration](#google-protobuf-Duration) |  | cache_ttl is how long the collector can reuse this answer. Empty or 0 means no reuse. |
+| attributes | [AuthorizeResponse.AttributesEntry](#cost-authz-v1-AuthorizeResponse-AttributesEntry) | repeated | attributes are extra attributes. The collector logs none of them in v1. |
+| reason | [string](#string) |  | reason is for the collector log only. The collector never sends it to the client. |
+
+
+
+
+
+
+<a name="cost-authz-v1-AuthorizeResponse-AttributesEntry"></a>
+
+### AuthorizeResponse.AttributesEntry
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| key | [string](#string) |  |  |
+| value | [string](#string) |  |  |
+
+
+
+
+
+ 
+
+
+<a name="cost-authz-v1-Api"></a>
+
+### Api
+Api is the collector API that received the token.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| API_UNSPECIFIED | 0 | API_UNSPECIFIED is not a valid API. The authorizer denies it. |
+| API_INGEST | 1 | API_INGEST is the agent report API. |
+| API_ANALYTICS | 2 | API_ANALYTICS is the HTTP API under /api/v1/analytics/. |
+| API_DATA | 3 | API_DATA is the HTTP API under /api/v1/data/. |
+
+
+
+<a name="cost-authz-v1-Decision"></a>
+
+### Decision
+Decision is the answer of the authorizer.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| DECISION_UNSPECIFIED | 0 | DECISION_UNSPECIFIED is treated as deny. |
+| DECISION_ALLOW | 1 | DECISION_ALLOW lets the request pass. |
+| DECISION_DENY | 2 | DECISION_DENY rejects the request. |
+
+
+
+<a name="cost-authz-v1-Transport"></a>
+
+### Transport
+Transport is the way the token reached the collector.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| TRANSPORT_UNSPECIFIED | 0 | TRANSPORT_UNSPECIFIED is an unknown transport. |
+| TRANSPORT_GRPC | 1 | TRANSPORT_GRPC is a gRPC call. |
+| TRANSPORT_NATS | 2 | TRANSPORT_NATS is a NATS login. |
+| TRANSPORT_HTTP | 3 | TRANSPORT_HTTP is an HTTP request. |
+
+
+ 
+
+ 
+
+
+<a name="cost-authz-v1-AuthorizerService"></a>
+
+### AuthorizerService
+AuthorizerService decides if a bearer token may use one API of cost-collector.
+
+| Method Name | Request Type | Response Type | Description |
+| ----------- | ------------ | ------------- | ------------|
+| Authorize | [AuthorizeRequest](#cost-authz-v1-AuthorizeRequest) | [AuthorizeResponse](#cost-authz-v1-AuthorizeResponse) | Authorize returns the decision for one token and one API. |
+
+ 
 
 
 
@@ -230,6 +381,9 @@ ReportRequest is one chunk of the report of one window.
 | agent_version | [string](#string) |  | agent_version is the version of the agent. |
 | chunk_index | [uint32](#uint32) |  | chunk_index is the 0-based index of this chunk. |
 | chunk_count | [uint32](#uint32) |  | chunk_count is the number of chunks of the report. It is at least 1. |
+| cluster_id | [string](#string) |  | cluster_id is the UID of the kube-system namespace of the sending cluster. |
+| cluster_name | [string](#string) |  | cluster_name is the display name of the cluster, at most 128 characters. |
+| environment | [string](#string) |  | environment is reserved for a later design; v1 agents leave it empty. |
 | nodes | [NodeUsage](#cost-v1-NodeUsage) | repeated | nodes are the Node rows. Only chunk 0 has them. |
 | namespaces | [NamespaceInfo](#cost-v1-NamespaceInfo) | repeated | namespaces are the Namespace rows. Only chunk 0 has them. |
 | pods | [PodUsage](#cost-v1-PodUsage) | repeated | pods are the Pod rows of this chunk. |

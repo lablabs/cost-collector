@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package cost.authz.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/lablabs/cost-collector/gen/go/cost/authz/v1;authzv1";
+
+// AuthorizerService decides if a bearer token may use one API of cost-collector.
+service AuthorizerService {
+  // Authorize returns the decision for one token and one API.
+  rpc Authorize(AuthorizeRequest) returns (AuthorizeResponse);
+}
+
+// Api is the collector API that received the token.
+enum Api {
+  // API_UNSPECIFIED is not a valid API. The authorizer denies it.
+  API_UNSPECIFIED = 0;
+  // API_INGEST is the agent report API.
+  API_INGEST = 1;
+  // API_ANALYTICS is the HTTP API under /api/v1/analytics/.
+  API_ANALYTICS = 2;
+  // API_DATA is the HTTP API under /api/v1/data/.
+  API_DATA = 3;
+}
+
+// Transport is the way the token reached the collector.
+enum Transport {
+  // TRANSPORT_UNSPECIFIED is an unknown transport.
+  TRANSPORT_UNSPECIFIED = 0;
+  // TRANSPORT_GRPC is a gRPC call.
+  TRANSPORT_GRPC = 1;
+  // TRANSPORT_NATS is a NATS login.
+  TRANSPORT_NATS = 2;
+  // TRANSPORT_HTTP is an HTTP request.
+  TRANSPORT_HTTP = 3;
+}
+
+// AuthorizeRequest asks for the decision about one token.
+message AuthorizeRequest {
+  // token is the bearer token as the client sent it.
+  string token = 1;
+  // api is the API that received the token.
+  Api api = 2;
+  // transport is the way the token reached the collector.
+  Transport transport = 3;
+  // context has optional facts, for example cluster_id. It can be empty.
+  map<string, string> context = 4;
+}
+
+// Decision is the answer of the authorizer.
+enum Decision {
+  // DECISION_UNSPECIFIED is treated as deny.
+  DECISION_UNSPECIFIED = 0;
+  // DECISION_ALLOW lets the request pass.
+  DECISION_ALLOW = 1;
+  // DECISION_DENY rejects the request.
+  DECISION_DENY = 2;
+}
+
+// AuthorizeResponse is the decision and the identity behind the token.
+message AuthorizeResponse {
+  // decision is allow or deny.
+  Decision decision = 1;
+  // tenant_ids are the tenants of the token. They are required with ALLOW.
+  repeated string tenant_ids = 2;
+  // subject is who uses the token. The collector uses it for logs.
+  string subject = 3;
+  // token_id is a stable ID of the token. It is for logs. It is never the secret.
+  string token_id = 4;
+  // expires_at is the end of the token. Empty means no end.
+  google.protobuf.Timestamp expires_at = 5;
+  // cache_ttl is how long the collector can reuse this answer. Empty or 0 means no reuse.
+  google.protobuf.Duration cache_ttl = 6;
+  // attributes are extra attributes. The collector logs none of them in v1.
+  map<string, string> attributes = 7;
+  // reason is for the collector log only. The collector never sends it to the client.
+  string reason = 8;
+}

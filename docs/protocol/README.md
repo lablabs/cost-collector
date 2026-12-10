@@ -13,6 +13,7 @@ This folder defines what `cost-agent` sends to `cost-collector`, and how it send
 | [auth.md](auth.md) | Agent token authentication: JWT format, JWK set sources, key rotation, the development CLI | Implemented |
 | [http-apis.md](http-apis.md) | The HTTP APIs: token rules, tenant path rule, error format, Swagger UI, the cost endpoints, how to add an endpoint | Implemented |
 | [cost-model.md](cost-model.md) | The cost model v1: node price lookup, split by pod run time, DaemonSet setting, node cost job, limits, path to v2 and v3 | Implemented |
+| [authorizer.md](authorizer.md) | The custom authorizer contract (`cost.authz.v1`): rules, failure table, sequence per transport, test vectors | Contract |
 | [nats.md](nats.md) | The NATS transport: subject, stream, consumer, accounts, callout, cluster sizing, exposure | Decided |
 | [api.md](api.md) | The generated reference of the protobuf messages | Generated |
 | [v1-message-format.md](v1-message-format.md) | Protocol v1: windowed report, unary gRPC `Report`, NATS message ID, agent and collector behaviour | Implemented |

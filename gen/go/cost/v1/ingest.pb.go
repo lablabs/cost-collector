@@ -100,6 +100,12 @@ type ReportRequest struct {
 	ChunkIndex uint32 `protobuf:"varint,8,opt,name=chunk_index,json=chunkIndex,proto3" json:"chunk_index,omitempty"`
 	// chunk_count is the number of chunks of the report. It is at least 1.
 	ChunkCount uint32 `protobuf:"varint,9,opt,name=chunk_count,json=chunkCount,proto3" json:"chunk_count,omitempty"`
+	// cluster_id is the UID of the kube-system namespace of the sending cluster.
+	ClusterId string `protobuf:"bytes,10,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	// cluster_name is the display name of the cluster, at most 128 characters.
+	ClusterName string `protobuf:"bytes,11,opt,name=cluster_name,json=clusterName,proto3" json:"cluster_name,omitempty"`
+	// environment is reserved for a later design; v1 agents leave it empty.
+	Environment string `protobuf:"bytes,12,opt,name=environment,proto3" json:"environment,omitempty"`
 	// nodes are the Node rows. Only chunk 0 has them.
 	Nodes []*NodeUsage `protobuf:"bytes,20,rep,name=nodes,proto3" json:"nodes,omitempty"`
 	// namespaces are the Namespace rows. Only chunk 0 has them.
@@ -201,6 +207,27 @@ func (x *ReportRequest) GetChunkCount() uint32 {
 		return x.ChunkCount
 	}
 	return 0
+}
+
+func (x *ReportRequest) GetClusterId() string {
+	if x != nil {
+		return x.ClusterId
+	}
+	return ""
+}
+
+func (x *ReportRequest) GetClusterName() string {
+	if x != nil {
+		return x.ClusterName
+	}
+	return ""
+}
+
+func (x *ReportRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
 }
 
 func (x *ReportRequest) GetNodes() []*NodeUsage {
@@ -665,7 +692,7 @@ var File_cost_v1_ingest_proto protoreflect.FileDescriptor
 
 const file_cost_v1_ingest_proto_rawDesc = "" +
 	"\n" +
-	"\x14cost/v1/ingest.proto\x12\acost.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd9\x04\n" +
+	"\x14cost/v1/ingest.proto\x12\acost.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xbd\x05\n" +
 	"\rReportRequest\x12=\n" +
 	"\fwindow_start\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\vwindowStart\x129\n" +
 	"\n" +
@@ -680,7 +707,12 @@ const file_cost_v1_ingest_proto_rawDesc = "" +
 	"\vchunk_index\x18\b \x01(\rR\n" +
 	"chunkIndex\x12\x1f\n" +
 	"\vchunk_count\x18\t \x01(\rR\n" +
-	"chunkCount\x12(\n" +
+	"chunkCount\x12\x1d\n" +
+	"\n" +
+	"cluster_id\x18\n" +
+	" \x01(\tR\tclusterId\x12!\n" +
+	"\fcluster_name\x18\v \x01(\tR\vclusterName\x12 \n" +
+	"\venvironment\x18\f \x01(\tR\venvironment\x12(\n" +
 	"\x05nodes\x18\x14 \x03(\v2\x12.cost.v1.NodeUsageR\x05nodes\x126\n" +
 	"\n" +
 	"namespaces\x18\x15 \x03(\v2\x16.cost.v1.NamespaceInfoR\n" +

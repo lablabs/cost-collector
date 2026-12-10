@@ -32,6 +32,12 @@ message ReportRequest {
   uint32 chunk_index = 8;
   // chunk_count is the number of chunks of the report. It is at least 1.
   uint32 chunk_count = 9;
+  // cluster_id is the UID of the kube-system namespace of the sending cluster.
+  string cluster_id = 10;
+  // cluster_name is the display name of the cluster, at most 128 characters.
+  string cluster_name = 11;
+  // environment is reserved for a later design; v1 agents leave it empty.
+  string environment = 12;
   // nodes are the Node rows. Only chunk 0 has them.
   repeated NodeUsage nodes = 20;
   // namespaces are the Namespace rows. Only chunk 0 has them.

@@ -8,4 +8,5 @@ plugins:
     opt: paths=source_relative
   - local: protoc-gen-doc
     out: docs/protocol
+    strategy: all
     opt: markdown,api.md
