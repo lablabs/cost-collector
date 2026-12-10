@@ -601,3 +601,111 @@ func TestNATSSenderLogsLoginExpiryAsInfo(t *testing.T) {
 		t.Fatalf("other error log = %v, want one error line", slogs.lines)
 	}
 }
+
+// TestNATSClassify checks that a failed Send matches ErrTokenRejected after an auth error and ErrUnreachable otherwise.
+func TestNATSClassify(t *testing.T) {
+	authErrs := map[string]func(ns *natsSender, err error){
+		"error handler":      func(ns *natsSender, err error) { ns.onError(nil, nil, err) },
+		"disconnect handler": func(ns *natsSender, err error) { ns.onDisconnect(nil, err) },
+		"reconnect error":    func(ns *natsSender, err error) { ns.onReconnectErr(nil, err) },
+	}
+	errs := []error{
+		nats.ErrAuthorization,
+		nats.ErrAuthExpired,
+		nats.ErrAuthRevoked,
+		fmt.Errorf("%w: permissions violation for publish to x", nats.ErrPermissionViolation),
+	}
+	for name, handle := range authErrs {
+		for _, authErr := range errs {
+			t.Run(name+"/"+authErr.Error(), func(t *testing.T) {
+				s, err := NewNATSSender(NATSConfig{URL: "nats://127.0.0.1:1", Token: "x", TenantID: "acme", ClusterID: "c1"}, logr.Discard())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = s.Close() }()
+				ns := s.(*natsSender)
+				if err := s.Send(context.Background(), mustChunk(t, rep(1))); !errors.Is(err, ErrUnreachable) || errors.Is(err, ErrTokenRejected) {
+					t.Fatalf("Send before an auth error = %v, want only ErrUnreachable", err)
+				}
+				handle(ns, authErr)
+				if err := s.Send(context.Background(), mustChunk(t, rep(2))); !errors.Is(err, ErrTokenRejected) || errors.Is(err, ErrUnreachable) {
+					t.Fatalf("Send after %v = %v, want only ErrTokenRejected", authErr, err)
+				}
+				ns.onReconnect(nil)
+				if err := s.Send(context.Background(), mustChunk(t, rep(3))); !errors.Is(err, ErrUnreachable) {
+					t.Fatalf("Send after a reconnect = %v, want ErrUnreachable", err)
+				}
+			})
+		}
+	}
+	t.Run("other errors", func(t *testing.T) {
+		s, err := NewNATSSender(NATSConfig{URL: "nats://127.0.0.1:1", Token: "x", TenantID: "acme", ClusterID: "c1"}, logr.Discard())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		ns := s.(*natsSender)
+		ns.onError(nil, nil, nats.ErrSlowConsumer)
+		ns.onDisconnect(nil, io.EOF)
+		ns.onReconnectErr(nil, errors.New("dial tcp: connection refused"))
+		if err := s.Send(context.Background(), mustChunk(t, rep(1))); !errors.Is(err, ErrUnreachable) {
+			t.Fatalf("Send = %v, want ErrUnreachable", err)
+		}
+	})
+	t.Run("connect clears", func(t *testing.T) {
+		s, err := NewNATSSender(NATSConfig{URL: "nats://127.0.0.1:1", Token: "x", TenantID: "acme", ClusterID: "c1"}, logr.Discard())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		ns := s.(*natsSender)
+		ns.onError(nil, nil, nats.ErrAuthorization)
+		ns.onConnect(nil)
+		if err := s.Send(context.Background(), mustChunk(t, rep(1))); !errors.Is(err, ErrUnreachable) {
+			t.Fatalf("Send after a connect = %v, want ErrUnreachable", err)
+		}
+	})
+	t.Run("PubAck timeout", func(t *testing.T) {
+		s, err := NewNATSSender(NATSConfig{
+			URL: startStalledNATS(t), Token: "x", TenantID: "acme", ClusterID: "c1",
+			PublishTimeout: 200 * time.Millisecond, CloseTimeout: 200 * time.Millisecond,
+		}, logr.Discard())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		if err := s.Send(context.Background(), mustChunk(t, rep(1))); !errors.Is(err, ErrUnreachable) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Send = %v, want ErrUnreachable with DeadlineExceeded", err)
+		}
+	})
+	t.Run("max payload stays permanent", func(t *testing.T) {
+		err := natsError(fmt.Errorf("publish: %w", nats.ErrMaxPayload))
+		if !IsPermanent(err) || errors.Is(err, ErrUnreachable) || errors.Is(err, ErrTokenRejected) {
+			t.Fatalf("natsError = %v, want only a permanent error", err)
+		}
+	})
+}
+
+// TestNATSSendRejectedTokenIsTokenRejected checks that a login that the collector rejects gives ErrTokenRejected.
+func TestNATSSendRejectedTokenIsTokenRejected(t *testing.T) {
+	e, _ := startNATSCollector(t)
+	s, err := NewNATSSender(NATSConfig{
+		URL: e.ClientURL(), Token: "garbage", TenantID: "acme", ClusterID: "c1",
+		ReconnectWait: 10 * time.Millisecond, MaxReconnectWait: 20 * time.Millisecond,
+	}, logr.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := s.Send(context.Background(), mustChunk(t, rep(1)))
+		if errors.Is(err, ErrTokenRejected) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Send = %v, want ErrTokenRejected", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

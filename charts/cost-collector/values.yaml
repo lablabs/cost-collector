@@ -79,6 +79,10 @@ agent:
   # Empty means no --cluster-name flag.
   clusterName: ""
 
+  # Number of failed sends in a row that make the agent readiness check collector fail (--ready-failure-threshold).
+  # At least 1. Only remote-grpc and remote-nats have this check. 5 means no flag (the binary default).
+  readyFailureThreshold: 5
+
   # Glob patterns of the pod label keys that the agent does not send (--pod-label-exclude).
   # null: the default list of the binary (*-hash, job-name, ...). A list replaces it; [] sends all labels.
   podLabelExclude: null

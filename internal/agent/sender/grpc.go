@@ -111,6 +111,7 @@ func loadCAPool(caFile string) (*x509.CertPool, error) {
 
 // Send decodes c and sends it with one Report call. It returns the call error.
 // The codes InvalidArgument and ResourceExhausted, and a chunk that does not decode, give a permanent error.
+// The codes Unauthenticated and PermissionDenied wrap ErrTokenRejected. All other errors wrap ErrUnreachable.
 // Each call carries the token metadata. Without a ctx deadline, CallTimeout limits the call.
 func (g *grpcSender) Send(ctx context.Context, c Chunk) error {
 	r := &costv1.ReportRequest{}
@@ -124,10 +125,14 @@ func (g *grpcSender) Send(ctx context.Context, c Chunk) error {
 	}
 	_, err := g.client.Report(metadata.NewOutgoingContext(ctx, g.md), r)
 	switch status.Code(err) {
+	case codes.OK:
+		return nil
 	case codes.InvalidArgument, codes.ResourceExhausted:
 		return permanent(err)
+	case codes.Unauthenticated, codes.PermissionDenied:
+		return fmt.Errorf("%w: %w", ErrTokenRejected, err)
 	default:
-		return err
+		return fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 }
 

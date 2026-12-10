@@ -69,6 +69,8 @@ type Options struct {
 	ReportBackfillWindows int
 	// PodLabelExclude holds the glob patterns of the pod label keys that the agent does not send.
 	PodLabelExclude []string
+	// ReadyFailureThreshold is the number of failed sends in a row that make the collector check fail.
+	ReadyFailureThreshold int
 	// Zap holds the controller-runtime log settings (--zap-* flags).
 	Zap zap.Options
 }
@@ -84,6 +86,7 @@ func NewOptions() *Options {
 		ReportWindow:          15 * time.Minute,
 		ReportBackfillWindows: 1,
 		PodLabelExclude:       slices.Clone(ledger.DefaultPodLabelExclude),
+		ReadyFailureThreshold: 5,
 	}
 }
 
@@ -104,6 +107,7 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.ClusterName, "cluster-name", o.ClusterName, "Display name of the cluster, at most 128 characters. Required with --collector-token-file. The cluster ID comes from the kube-system namespace UID.")
 	fs.DurationVar(&o.ReportWindow, "report-window", o.ReportWindow, "Length of one report window. At least 1s, and it must divide one hour exactly, for example 5m, 15m or 60m. The agent sends a report at each window end.")
 	fs.IntVar(&o.ReportBackfillWindows, "report-backfill-windows", o.ReportBackfillWindows, "Number of complete windows before the start that the agent reports from the live objects, 0 to 8.")
+	fs.IntVar(&o.ReadyFailureThreshold, "ready-failure-threshold", o.ReadyFailureThreshold, "Number of failed sends in a row that make the readiness check collector fail. At least 1. The agent has this check only with --collector-token-file or --nats-url.")
 	fs.StringSliceVar(&o.PodLabelExclude, "pod-label-exclude", o.PodLabelExclude, "Glob patterns of the pod label keys that the agent does not send: * matches any characters (also /), ? matches one character. A value replaces the default list; an empty value sends all labels.")
 
 	// controller-runtime binds its flags to a stdlib FlagSet. Copy them into pflag.
@@ -156,6 +160,9 @@ func (o *Options) Validate() error {
 	}
 	if o.ReportBackfillWindows < 0 || o.ReportBackfillWindows > maxBackfillWindows {
 		errs = append(errs, fmt.Errorf("--report-backfill-windows must be 0 to %d, got %d", maxBackfillWindows, o.ReportBackfillWindows))
+	}
+	if o.ReadyFailureThreshold < 1 {
+		errs = append(errs, fmt.Errorf("--ready-failure-threshold must be at least 1, got %d", o.ReadyFailureThreshold))
 	}
 	return errors.Join(errs...)
 }

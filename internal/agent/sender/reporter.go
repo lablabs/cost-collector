@@ -38,6 +38,7 @@ type ReporterConfig struct {
 	ShutdownTimeout time.Duration                         // 0: 10 s
 	RetryInitial    time.Duration                         // 0: 1 s
 	RetryMax        time.Duration                         // 0: 5 min
+	Health          *Health                               // nil: no tracking
 }
 
 // queuedReport is one report in the send queue. chunks holds the encoded chunks that are not acked yet.
@@ -203,18 +204,28 @@ func (r *Reporter) popReport() {
 
 // sendHead sends the first chunk of the oldest report. After the ack, it removes the chunk.
 // After a permanent error, it logs "dropped report chunk", removes the chunk and returns nil.
+// It gives each other send result to cfg.Health, which logs the failures. Without Health, it logs them itself.
 func (r *Reporter) sendHead(ctx context.Context) error {
 	head := r.queue[0]
 	chunk := head.chunks[0]
-	if err := r.sender.Send(ctx, chunk); err != nil {
-		if IsPermanent(err) {
-			r.log.Error(err, "dropped report chunk", "windowStart", head.windowStart, "chunk", chunk.Index)
-		} else {
-			if ctx.Err() == nil {
+	err := r.sender.Send(ctx, chunk)
+	switch {
+	case err == nil:
+		if r.cfg.Health != nil {
+			r.cfg.Health.Record(nil)
+		}
+	case IsPermanent(err):
+		r.log.Error(err, "dropped report chunk", "windowStart", head.windowStart, "chunk", chunk.Index)
+	default:
+		// An ended ctx is a shutdown of the agent, not a collector failure.
+		if ctx.Err() == nil {
+			if r.cfg.Health != nil {
+				r.cfg.Health.Record(err)
+			} else {
 				r.log.Error(err, "send report", "windowStart", head.windowStart, "chunk", chunk.Index)
 			}
-			return err
 		}
+		return err
 	}
 	head.chunks[0] = Chunk{}
 	head.chunks = head.chunks[1:]

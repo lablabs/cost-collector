@@ -606,6 +606,9 @@ only in remote-grpc and remote-nats.
     {{- with .Values.agent.clusterName }}
     - "--cluster-name={{ . }}"
     {{- end }}
+    {{- if ne (int .Values.agent.readyFailureThreshold) 5 }}
+    - "--ready-failure-threshold={{ .Values.agent.readyFailureThreshold }}"
+    {{- end }}
     {{- if and (not (kindIs "invalid" .Values.agent.podLabelExclude)) (not (kindIs "slice" .Values.agent.podLabelExclude)) }}
     {{- fail "agent.podLabelExclude must be a list, for example [\"*-hash\", \"job-name\"], or null" }}
     {{- end }}

@@ -2,6 +2,7 @@ package sender
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -371,5 +372,81 @@ func TestGRPCSendBadChunkIsPermanent(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.reqs) != 0 {
 		t.Fatalf("server got %d calls, want 0", len(f.reqs))
+	}
+}
+
+func TestGRPCClassify(t *testing.T) {
+	tests := []struct {
+		name string
+		code codes.Code
+		want Class
+	}{
+		{"unauthenticated", codes.Unauthenticated, ClassTokenRejected},
+		{"permission denied", codes.PermissionDenied, ClassTokenRejected},
+		{"unavailable", codes.Unavailable, ClassUnavailable},
+		{"deadline exceeded", codes.DeadlineExceeded, ClassUnavailable},
+		{"internal", codes.Internal, ClassUnavailable},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeIngest{fn: func(context.Context) error { return status.Error(tc.code, "detail "+tc.name) }}
+			s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			err = s.Send(context.Background(), mustChunk(t, testReport()))
+			if got := Classify(err); got != tc.want {
+				t.Errorf("Classify(%v) = %v, want %v", err, got, tc.want)
+			}
+			if status.Code(err) != tc.code {
+				t.Errorf("status.Code(%v) = %s, want %s", err, status.Code(err), tc.code)
+			}
+			if !strings.Contains(err.Error(), "detail "+tc.name) {
+				t.Errorf("error %q has no status message", err)
+			}
+			if IsPermanent(err) {
+				t.Errorf("IsPermanent(%v) = true", err)
+			}
+		})
+	}
+	t.Run("dial error", func(t *testing.T) {
+		s, err := NewGRPCSender(GRPCConfig{Endpoint: "127.0.0.1:1", CallTimeout: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		err = s.Send(context.Background(), mustChunk(t, testReport()))
+		if !errors.Is(err, ErrUnreachable) {
+			t.Errorf("Send = %v, want ErrUnreachable", err)
+		}
+	})
+	t.Run("permanent codes", func(t *testing.T) {
+		f := &fakeIngest{fn: func(context.Context) error { return status.Error(codes.InvalidArgument, "bad") }}
+		s, err := NewGRPCSender(GRPCConfig{Endpoint: startFake(t, f)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		err = s.Send(context.Background(), mustChunk(t, testReport()))
+		if errors.Is(err, ErrUnreachable) || errors.Is(err, ErrTokenRejected) {
+			t.Errorf("Send = %v, want only a permanent error", err)
+		}
+	})
+}
+
+func TestGRPCSendRejectedTokenIsTokenRejected(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startServer(t, "tcp://"+l.Addr().String()+"?auth=token", l, sharedIssuer(t).Verifier(t), logr.Discard())
+	s, err := NewGRPCSender(GRPCConfig{Endpoint: l.Addr().String(), Token: "not-a-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.Send(context.Background(), mustChunk(t, testReport())); !errors.Is(err, ErrTokenRejected) {
+		t.Fatalf("Send = %v, want ErrTokenRejected", err)
 	}
 }

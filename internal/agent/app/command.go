@@ -108,6 +108,13 @@ func addReporter(ctx context.Context, mgr ctrl.Manager, l *ledger.Ledger, o *Opt
 	if err != nil {
 		return fmt.Errorf("create sender: %w", err)
 	}
+	health := collectorHealth(o, ctrl.Log.WithName("reporter"))
+	if health != nil {
+		if err := mgr.AddReadyzCheck("collector", health.Check); err != nil {
+			_ = s.Close()
+			return fmt.Errorf("add collector ready check: %w", err)
+		}
+	}
 	r := sender.NewReporter(l, controller.SeedLedger(mgr.GetClient()), s, sender.ReporterConfig{
 		Window:          o.ReportWindow,
 		BackfillWindows: o.ReportBackfillWindows,
@@ -115,6 +122,7 @@ func addReporter(ctx context.Context, mgr ctrl.Manager, l *ledger.Ledger, o *Opt
 		AgentVersion:    version.String(),
 		ClusterID:       id.ClusterID,
 		ClusterName:     id.ClusterName,
+		Health:          health,
 	}, ctrl.Log.WithName("reporter"))
 	if err := mgr.Add(r); err != nil {
 		_ = s.Close()
@@ -124,6 +132,15 @@ func addReporter(ctx context.Context, mgr ctrl.Manager, l *ledger.Ledger, o *Opt
 		"tenantID", id.TenantID, "clusterID", id.ClusterID, "clusterName", id.ClusterName,
 		"window", o.ReportWindow, "backfillWindows", o.ReportBackfillWindows)
 	return nil
+}
+
+// collectorHealth returns the Health of the collector ready check for a remote collector (a token file or a
+// NATS URL). It returns nil for a local collector without a token: that collector runs in the same pod.
+func collectorHealth(o *Options, log logr.Logger) *sender.Health {
+	if o.CollectorTokenFile == "" && o.NATSURL == "" {
+		return nil
+	}
+	return sender.NewHealth(o.ReadyFailureThreshold, log)
 }
 
 // newSender builds the sender of o.Transport and returns it with the endpoint that it connects to.

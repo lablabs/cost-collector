@@ -541,3 +541,53 @@ func TestReporterSkipsPermanentChunk(t *testing.T) {
 		t.Errorf("a permanent error is logged as a send retry:\n%s", text)
 	}
 }
+
+// TestReporterRecordsHealth checks that each non-permanent send result goes to Health and a permanent error does not.
+func TestReporterRecordsHealth(t *testing.T) {
+	l := ledger.New()
+	l.UpsertPod(podAt("a", at("08:00:00")))
+	l.UpsertPod(podAt("b", at("08:00:00")))
+	s := newFakeReportSender()
+	tokenFails := 2
+	s.errFor = func(r *costv1.ReportRequest) error {
+		if r.GetChunkIndex() == 0 {
+			return fmt.Errorf("collector: %w", permanent(errors.New("bad chunk")))
+		}
+		if tokenFails > 0 {
+			tokenFails--
+			return fmt.Errorf("%w: %w", ErrTokenRejected, errors.New("unauthenticated"))
+		}
+		return nil
+	}
+	logs := &logSink{}
+	h := NewHealth(2, logs.logger())
+	run := startReporter(t, ReporterConfig{ChunkSize: 1, Health: h}, s, l, logs.logger())
+
+	waitWaiters(t, run.clock, 1)
+	run.clock.SetTime(at("10:15:00"))
+	eventually(t, "first token failure", func() bool { return len(s.attemptsCopy()) == 2 })
+	waitWaiters(t, run.clock, 2)
+	run.clock.Step(time.Second)
+	eventually(t, "second token failure", func() bool { return len(s.attemptsCopy()) == 3 })
+	waitWaiters(t, run.clock, 2)
+	run.clock.Step(2 * time.Second)
+	eventually(t, "ack", func() bool { return len(s.ackedCopy()) == 1 })
+
+	// Threshold 2: the two token failures make the agent not ready, and the ack makes it ready again.
+	// A recorded permanent error would be a third failure with the class collector_unavailable.
+	if err := h.Check(nil); err != nil {
+		t.Errorf("Check after the ack = %v, want nil", err)
+	}
+	text := logs.text()
+	if strings.Contains(text, `"send report"`) {
+		t.Errorf("the reporter logs send report with Health:\n%s", text)
+	}
+	for _, want := range []string{`"failures"=1 "threshold"=2`, `"failures"=2 "threshold"=2`, `"agent not ready"`, `"agent ready again"`} {
+		if strings.Count(text, want) != 1 {
+			t.Errorf("log has %q %d times, want once:\n%s", want, strings.Count(text, want), text)
+		}
+	}
+	if strings.Count(text, "collector rejected the agent token") != 2 || strings.Contains(text, "collector not reachable") {
+		t.Errorf("want 2 token rejected lines and no collector not reachable line:\n%s", text)
+	}
+}

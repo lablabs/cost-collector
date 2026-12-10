@@ -334,6 +334,10 @@ case="remote-nats agent with tenantId and clusterName"
 render "${anats[@]}" --set agent.tenantId=t1 --set agent.clusterName=prod
 has "--tenant-id=t1"
 has "--cluster-name=prod"
+hasnot "--ready-failure-threshold"
+case="remote-nats agent with readyFailureThreshold"
+render "${anats[@]}" --set agent.tenantId=t1 --set agent.clusterName=prod --set agent.readyFailureThreshold=3
+has "--ready-failure-threshold=3"
 
 # ClickHouse users from AWS Secrets Manager through External Secrets (collector.clickhouse.externalSecret).
 chgrpc=("${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.clickhouse.url=clickhouse://ch:9000)

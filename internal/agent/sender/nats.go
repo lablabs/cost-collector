@@ -63,6 +63,8 @@ type natsSender struct {
 	// closing is true after Close starts. The closed callback reads it to tell an expected close.
 	closing atomic.Bool
 	closed  chan struct{}
+	// lastAuthErr is the last NATS auth error since the last connect. Nil means no auth error.
+	lastAuthErr atomic.Pointer[error]
 
 	mu sync.Mutex
 	nc *nats.Conn
@@ -114,18 +116,10 @@ func NewNATSSender(cfg NATSConfig, log logr.Logger) (Sender, error) {
 		// Without this option, two auth errors in a row close the connection for good.
 		nats.IgnoreAuthErrorAbort(),
 		nats.CustomReconnectDelay(n.reconnectDelay),
-		nats.ConnectHandler(func(nc *nats.Conn) {
-			log.Info("connected to NATS", "url", nc.ConnectedUrlRedacted())
-		}),
-		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
-			log.Info("disconnected from NATS", "reason", errString(err))
-		}),
-		nats.ReconnectHandler(func(nc *nats.Conn) {
-			log.Info("reconnected to NATS", "url", nc.ConnectedUrlRedacted())
-		}),
-		nats.ReconnectErrHandler(func(_ *nats.Conn, err error) {
-			log.Info("NATS connect attempt failed", "reason", errString(err))
-		}),
+		nats.ConnectHandler(n.onConnect),
+		nats.DisconnectErrHandler(n.onDisconnect),
+		nats.ReconnectHandler(n.onReconnect),
+		nats.ReconnectErrHandler(n.onReconnectErr),
 		nats.ErrorHandler(n.onError),
 		nats.ClosedHandler(n.onClosed),
 	}
@@ -139,9 +133,58 @@ func NewNATSSender(cfg NATSConfig, log logr.Logger) (Sender, error) {
 	return n, nil
 }
 
-// onError logs an asynchronous NATS error. The user JWT from the collector expires each hour (or at token exp).
+// onConnect logs the first connect and clears the last auth error.
+func (n *natsSender) onConnect(nc *nats.Conn) {
+	n.lastAuthErr.Store(nil)
+	n.log.Info("connected to NATS", "url", nc.ConnectedUrlRedacted())
+}
+
+// onDisconnect logs a lost connection and keeps an auth error.
+func (n *natsSender) onDisconnect(_ *nats.Conn, err error) {
+	n.trackAuthErr(err)
+	n.log.Info("disconnected from NATS", "reason", errString(err))
+}
+
+// onReconnect logs a new connection and clears the last auth error.
+func (n *natsSender) onReconnect(nc *nats.Conn) {
+	n.lastAuthErr.Store(nil)
+	n.log.Info("reconnected to NATS", "url", nc.ConnectedUrlRedacted())
+}
+
+// onReconnectErr logs a failed connect attempt and keeps an auth error. A rejected login comes here.
+func (n *natsSender) onReconnectErr(_ *nats.Conn, err error) {
+	n.trackAuthErr(err)
+	n.log.Info("NATS connect attempt failed", "reason", errString(err))
+}
+
+// trackAuthErr keeps err as the last auth error when the server rejected the token or its permissions.
+func (n *natsSender) trackAuthErr(err error) {
+	if isNATSAuthErr(err) {
+		n.lastAuthErr.Store(&err)
+	}
+}
+
+// isNATSAuthErr reports whether err is a rejected login, an expired or revoked user JWT, or a permission violation.
+func isNATSAuthErr(err error) bool {
+	return errors.Is(err, nats.ErrAuthorization) || errors.Is(err, nats.ErrAuthExpired) ||
+		errors.Is(err, nats.ErrAuthRevoked) || errors.Is(err, nats.ErrPermissionViolation)
+}
+
+// sendError wraps a non-permanent Send error with ErrTokenRejected after an auth error, else with ErrUnreachable.
+func (n *natsSender) sendError(err error) error {
+	if err == nil || IsPermanent(err) {
+		return err
+	}
+	if n.lastAuthErr.Load() != nil {
+		return fmt.Errorf("%w: %w", ErrTokenRejected, err)
+	}
+	return fmt.Errorf("%w: %w", ErrUnreachable, err)
+}
+
+// onError logs an asynchronous NATS error and keeps an auth error. A publish permission violation comes here. The user JWT from the collector expires each hour (or at token exp).
 // The server then closes the connection and the agent logs in again, so that event is an info log.
 func (n *natsSender) onError(_ *nats.Conn, _ *nats.Subscription, err error) {
+	n.trackAuthErr(err)
 	if errors.Is(err, nats.ErrAuthExpired) {
 		n.log.Info("NATS login expired, logging in again", "reason", errString(err))
 		return
@@ -212,8 +255,14 @@ func (n *natsSender) conn() (*nats.Conn, jetstream.JetStream, error) {
 }
 
 // Send publishes the chunk data to JetStream and waits for the ack. The report ID is the JetStream dedup ID.
-// Without a ctx deadline, the publish timeout limits the call.
+// Without a ctx deadline, the publish timeout limits the call. A failed Send wraps ErrTokenRejected after a
+// NATS auth error since the last connect, else ErrUnreachable. A permanent error has no such wrap.
 func (n *natsSender) Send(ctx context.Context, c Chunk) error {
+	return n.sendError(n.send(ctx, c))
+}
+
+// send publishes the chunk and returns the unwrapped error.
+func (n *natsSender) send(ctx context.Context, c Chunk) error {
 	n.mu.Lock()
 	nc, js, err := n.conn()
 	n.mu.Unlock()

@@ -69,3 +69,9 @@ func permanent(err error) error {
 func IsPermanent(err error) bool {
 	return errors.Is(err, ErrPermanent)
 }
+
+// ErrTokenRejected marks a send error where the collector rejected the agent token.
+var ErrTokenRejected = errors.New("collector rejected the token")
+
+// ErrUnreachable marks a send error where the agent got no decision from the collector.
+var ErrUnreachable = errors.New("collector not reachable")

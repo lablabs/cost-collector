@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/pflag"
 
 	"github.com/lablabs/cost-collector/internal/agent/ledger"
@@ -381,5 +382,62 @@ func TestTenantIDFlagAndEnv(t *testing.T) {
 func TestTokenTenantClaimFlagRemoved(t *testing.T) {
 	if _, err := execute(t, "--token-tenant-claim=org"); err == nil || !strings.Contains(err.Error(), "unknown flag") {
 		t.Fatalf("error = %v, want unknown flag", err)
+	}
+}
+
+func TestReadyFailureThresholdValidate(t *testing.T) {
+	o := NewOptions()
+	if o.ReadyFailureThreshold != 5 {
+		t.Fatalf("default = %d, want 5", o.ReadyFailureThreshold)
+	}
+	for _, n := range []int{0, -1} {
+		o.ReadyFailureThreshold = n
+		err := o.Validate()
+		if err == nil || !strings.Contains(err.Error(), "--ready-failure-threshold must be at least 1") {
+			t.Errorf("n=%d: Validate() = %v, want --ready-failure-threshold must be at least 1", n, err)
+		}
+	}
+	o.ReadyFailureThreshold = 1
+	if err := o.Validate(); err != nil {
+		t.Errorf("n=1: Validate() = %v, want nil", err)
+	}
+}
+
+func TestReadyFailureThresholdFlag(t *testing.T) {
+	o := NewOptions()
+	fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
+	o.AddFlags(fs)
+	if err := fs.Parse([]string{"--ready-failure-threshold=7"}); err != nil {
+		t.Fatal(err)
+	}
+	if o.ReadyFailureThreshold != 7 {
+		t.Fatalf("ReadyFailureThreshold = %d, want 7", o.ReadyFailureThreshold)
+	}
+}
+
+func TestCollectorHealth(t *testing.T) {
+	tests := []struct {
+		name string
+		set  func(o *Options)
+		want bool
+	}{
+		{"local grpc", func(o *Options) { o.Transport = "grpc"; o.CollectorEndpoint = "unix:///run/c.sock" }, false},
+		{"remote grpc", func(o *Options) {
+			o.Transport = "grpc"
+			o.CollectorEndpoint = "dns:///c:443"
+			o.CollectorTokenFile = "/t"
+		}, true},
+		{"nats", func(o *Options) {
+			o.Transport = "nats"
+			o.NATSURL = "nats://c:4222"
+			o.CollectorTokenFile = "/t"
+		}, true},
+	}
+	for _, tc := range tests {
+		o := NewOptions()
+		tc.set(o)
+		if got := collectorHealth(o, logr.Discard()) != nil; got != tc.want {
+			t.Errorf("%s: collectorHealth != nil is %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
