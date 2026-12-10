@@ -339,6 +339,8 @@ func curlInCluster(ns string, args ...string) (string, error) {
 }
 
 const (
+	// authorizerNS is the namespace of the fake authorizer and of the collector in mode custom.
+	authorizerNS = "cost-collector-custom"
 	// authorizerName is the name of the fake authorizer Deployment and Service.
 	authorizerName = "authz"
 	// authorizerSecret is the Secret with the shared secret (key token) of the fake authorizer and the collector.
@@ -428,9 +430,10 @@ spec:
 	return err
 }
 
-// scaleAuthorizer sets the replicas of the fake authorizer in ns and waits until the pods match.
+// scaleAuthorizer sets the replicas of the fake authorizer in authorizerNS and waits until the pods match.
 // With 0 it waits until the pods are gone; with more it waits for the rollout.
-func scaleAuthorizer(ns string, replicas int) error { //nolint:unparam // ns keeps the helper usable in other specs.
+func scaleAuthorizer(replicas int) error {
+	ns := authorizerNS
 	if _, err := utils.Kubectl("-n", ns, "scale", "deployment/"+authorizerName,
 		fmt.Sprintf("--replicas=%d", replicas)); err != nil {
 		return err
@@ -461,4 +464,44 @@ func agentReady(ns string) (bool, error) {
 		return false, fmt.Errorf("want one agent pod with a Ready condition in %s, got %d", ns, len(states))
 	}
 	return states[0] == "True", nil
+}
+
+// readyWatch polls the Ready condition of the agent pod in a goroutine and records each sample that is not True.
+type readyWatch struct {
+	done     chan struct{}
+	finished chan struct{}
+	once     sync.Once
+	samples  int
+	notReady []string
+}
+
+// watchReady starts a readyWatch for the agent pod in ns with one sample per second.
+func watchReady(ns string) *readyWatch {
+	w := &readyWatch{done: make(chan struct{}), finished: make(chan struct{})}
+	go func() {
+		defer GinkgoRecover()
+		defer close(w.finished)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			ready, err := agentReady(ns)
+			w.samples++
+			if err != nil || !ready {
+				w.notReady = append(w.notReady, fmt.Sprintf("%s ready=%t err=%v", time.Now().Format(time.TimeOnly), ready, err))
+			}
+			select {
+			case <-w.done:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return w
+}
+
+// stop ends the watch and returns the number of samples and the samples that were not ready. A second call returns the same values.
+func (w *readyWatch) stop() (samples int, notReady []string) {
+	w.once.Do(func() { close(w.done) })
+	<-w.finished
+	return w.samples, w.notReady
 }
