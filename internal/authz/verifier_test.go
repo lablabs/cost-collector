@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	authzv1 "github.com/lablabs/cost-collector/gen/go/cost/authz/v1"
+	"github.com/lablabs/cost-collector/internal/identity"
 )
 
 func TestVerifierPassesApiAndTransport(t *testing.T) {
@@ -80,5 +82,30 @@ func TestNoSecretsInLogs(t *testing.T) {
 	}
 	if strings.Count(out, "\n") < 3 {
 		t.Fatalf("want a log line per call:\n%s", out)
+	}
+}
+
+func TestErrorTextNoEcho(t *testing.T) {
+	const token = "echoed-bearer-token"
+	var buf logBuf
+	log := funcr.New(func(prefix, args string) {
+		buf.mu.Lock()
+		defer buf.mu.Unlock()
+		buf.sb.WriteString(prefix + " " + args + "\n")
+	}, funcr.Options{Verbosity: 10})
+	f := &fakeAuthz{}
+	f.setHandler(func(_ context.Context, req *authzv1.AuthorizeRequest) (*authzv1.AuthorizeResponse, error) {
+		return nil, status.Error(codes.Internal, "bad token "+req.GetToken())
+	})
+	c := startFake(t, f, Config{Timeout: time.Second}, log)
+	_, err := c.Authorize(context.Background(), token, apiIngest, trGRPC)
+	if !errors.Is(err, identity.ErrUnavailable) {
+		t.Fatalf("err %v", err)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("error text has the token: %v", err)
+	}
+	if out := buf.String(); strings.Contains(out, token) || !strings.Contains(out, "Internal") {
+		t.Fatalf("log:\n%s", out)
 	}
 }

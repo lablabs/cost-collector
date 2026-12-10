@@ -162,8 +162,8 @@ func (c *Client) call(ctx context.Context, token string, api authzv1.Api, tr aut
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+secret)
 	resp, err := c.rpc.Authorize(ctx, &authzv1.AuthorizeRequest{Token: token, Api: api, Transport: tr})
 	if err != nil {
-		st := status.Convert(err)
-		return nil, fmt.Errorf("%w: authorizer call failed: %s: %s", identity.ErrUnavailable, st.Code(), st.Message())
+		// Use only the status code: the server message could echo the token.
+		return nil, fmt.Errorf("authorizer call failed: %s: %w", status.Code(err), identity.ErrUnavailable)
 	}
 	return resp, nil
 }
