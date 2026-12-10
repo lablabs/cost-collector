@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -192,4 +193,25 @@ func TestRequireTenantNoPrincipal(t *testing.T) {
 	if rec := do(mux, httptest.NewRequest("GET", "/t/acme", nil)); rec.Code != 403 {
 		t.Fatalf("got %d", rec.Code)
 	}
+}
+
+func TestAuthenticateMiddlewareUnavailable(t *testing.T) {
+	v := errVerifier{fmt.Errorf("x: %w", identity.ErrUnavailable)}
+	r := httptest.NewRequest("GET", "/x", nil)
+	r.Header.Set("Authorization", "Bearer good")
+	rec := do(Authenticate(v, nil)(okHandler(nil)), r)
+	if rec.Code != 503 || strings.TrimSpace(rec.Body.String()) != `{"error":"auth service unavailable"}` {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+	if h := rec.Header().Get("WWW-Authenticate"); h != "" {
+		t.Fatalf("WWW-Authenticate = %q", h)
+	}
+}
+
+// errVerifier is a verifier that always returns err.
+type errVerifier struct{ err error }
+
+// Verify returns the stored error.
+func (e errVerifier) Verify(context.Context, string) (identity.Principal, error) {
+	return identity.Principal{}, e.err
 }

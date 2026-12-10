@@ -3,6 +3,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -17,6 +18,9 @@ type Identity struct {
 }
 
 type ctxKey struct{}
+
+// ErrUnavailable marks a Verify error where the verifier could not decide.
+var ErrUnavailable = errors.New("auth service unavailable")
 
 // ValidSubjectToken returns an error unless s is safe to use as one subject token.
 func ValidSubjectToken(field, s string) error {

@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -51,6 +52,9 @@ func authenticate(ctx context.Context, mode AuthMode, v identity.Verifier) (iden
 		}
 		p, err := v.Verify(ctx, token)
 		if err != nil {
+			if errors.Is(err, identity.ErrUnavailable) {
+				return id, status.Error(codes.Unavailable, "auth service unavailable")
+			}
 			return id, status.Error(codes.Unauthenticated, "invalid token")
 		}
 		id.TenantID = p.TenantID

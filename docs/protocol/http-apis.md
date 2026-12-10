@@ -95,6 +95,7 @@ Each error answer has the content type `application/json` and this body:
 | `403` | `tenant not allowed` | `{tenant}` is not in the token. |
 | `404` | `not found` | The path is not an API route, or its API is off. |
 | `503` | `auth keys not loaded` | The verifier of the API has no JWK set yet. |
+| `503` | `auth service unavailable` | The verifier could not decide, for example when the external authorizer does not answer. The answer has no `WWW-Authenticate` header. |
 
 A request without a token gets `401`, also when no keys are loaded. The `503` check runs after the check for a token.
 The answer for `invalid token` also has the header `WWW-Authenticate: Bearer error="invalid_token"`.
@@ -282,7 +283,7 @@ All errors use the format `{"error":"..."}`.
 | `401` | No token or an invalid token. |
 | `403` | `no tenant in token`. |
 | `500` | `internal error`. The collector logs the cause. |
-| `503` | `storage not configured`, or `auth keys not loaded`. |
+| `503` | `storage not configured`, `auth keys not loaded` or `auth service unavailable`. |
 
 ### Grafana
 

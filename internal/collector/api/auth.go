@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -37,6 +38,10 @@ func Authenticate(v identity.Verifier, ready func() bool) func(http.Handler) htt
 			}
 			p, err := v.Verify(r.Context(), token)
 			if err != nil {
+				if errors.Is(err, identity.ErrUnavailable) {
+					writeError(w, http.StatusServiceUnavailable, "auth service unavailable")
+					return
+				}
 				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 				writeError(w, http.StatusUnauthorized, "invalid token")
 				return

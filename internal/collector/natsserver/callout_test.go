@@ -3,6 +3,7 @@ package natsserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -458,5 +459,29 @@ func TestUserJWTExpiryFromPrincipal(t *testing.T) {
 				t.Errorf("Expires = %s, want about %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// unavailableVerifier blocks until ctx is done and then reports an outage.
+type unavailableVerifier struct{}
+
+// Verify waits for ctx and returns an error that wraps identity.ErrUnavailable.
+func (unavailableVerifier) Verify(ctx context.Context, _ string) (identity.Principal, error) {
+	<-ctx.Done()
+	return identity.Principal{}, fmt.Errorf("authorizer: %w", identity.ErrUnavailable)
+}
+
+func TestCalloutUnavailable(t *testing.T) {
+	c := startCalloutWith(t, func(testing.TB, *authtest.Issuer, logr.Logger) identity.Verifier { return unavailableVerifier{} })
+	start := time.Now()
+	_, err := c.connectToken(t, "any")
+	if err == nil || !strings.Contains(err.Error(), "Authorization Violation") {
+		t.Fatalf("want Authorization Violation, got %v", err)
+	}
+	if d := time.Since(start); d > verifyTimeout+200*time.Millisecond+500*time.Millisecond {
+		t.Errorf("rejection took %s", d)
+	}
+	if !c.logs.contains("login rejected") || !c.logs.contains("auth service unavailable") {
+		t.Errorf("log: %v", c.logs.snapshot())
 	}
 }
