@@ -26,3 +26,7 @@ go.work.sum
 
 # Local Grafana test files: dashboard copy, setup script and the cost-reader token
 /report/grafana/
+
+# Local deploy scripts and settings (secrets, cluster names). Not shared.
+/deploy/local/
+mise.local.toml
