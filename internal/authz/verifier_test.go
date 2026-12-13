@@ -70,12 +70,12 @@ func TestNoSecretsInLogs(t *testing.T) {
 	}
 	out := buf.String()
 	sum := sha256.Sum256([]byte(token))
-	for _, bad := range []string{token, testSecret, "attr-key", "attr-value"} {
+	for _, bad := range []string{token, testSecret, "attr-key", "attr-value", `"subject"`} {
 		if strings.Contains(out, bad) {
 			t.Fatalf("log contains %q:\n%s", bad, out)
 		}
 	}
-	for _, want := range []string{hex.EncodeToString(sum[:])[:8], `"tokenHash"`, `"api"`, `"transport"`, `"decision"`, `"tenantIDs"`, `"subject"`, `"tokenID"`, `"reason"`, "revoked"} {
+	for _, want := range []string{hex.EncodeToString(sum[:])[:8], `"tokenHash"`, `"api"`, `"transport"`, `"decision"`, `"tenantIDs"`, `"tokenID"`, `"reason"`, "revoked"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("log lacks %q:\n%s", want, out)
 		}

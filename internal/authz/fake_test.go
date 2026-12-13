@@ -76,7 +76,7 @@ func answer(resp *authzv1.AuthorizeResponse) func(context.Context, *authzv1.Auth
 }
 
 func allow(ttl time.Duration, expires time.Time, tenants ...string) *authzv1.AuthorizeResponse {
-	r := &authzv1.AuthorizeResponse{Decision: authzv1.Decision_DECISION_ALLOW, TenantIds: tenants, Subject: "u", TokenId: "k1"}
+	r := &authzv1.AuthorizeResponse{Decision: authzv1.Decision_DECISION_ALLOW, TenantIds: tenants, TokenId: "k1"}
 	if ttl != 0 {
 		r.CacheTtl = durationpb.New(ttl)
 	}

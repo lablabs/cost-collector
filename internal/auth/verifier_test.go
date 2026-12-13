@@ -190,7 +190,7 @@ func TestVerifyAcceptsVariants(t *testing.T) {
 func TestVerifyRejects(t *testing.T) {
 	iss := authtest.NewIssuer(t, "ES256")
 	exp := time.Now().Add(time.Hour)
-	base := agentClaims(exp)
+	base := with(agentClaims(exp), "sub", authtest.SubjectEmail)
 
 	// The other issuer has a different key with the same kid.
 	other := authtest.NewIssuer(t, "ES256")
@@ -275,6 +275,9 @@ func TestVerifyRejects(t *testing.T) {
 			}
 			if strings.Contains(logs.String(), tc.token) {
 				t.Fatalf("log contains the token: %q", logs.String())
+			}
+			if strings.Contains(logs.String(), `"sub"`) || strings.Contains(logs.String(), authtest.SubjectEmail) {
+				t.Fatalf("log contains the token subject: %q", logs.String())
 			}
 		})
 	}

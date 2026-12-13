@@ -74,11 +74,15 @@ func (i *Issuer) AgentToken(t testing.TB, tenant string, exp time.Time) string {
 	return i.Token(t, map[string]any{
 		"tenant_id": tenant,
 		"role":      "cost-agent",
+		"sub":       SubjectEmail,
 		"exp":       exp.Unix(),
 		"iat":       time.Now().Unix(),
 		"jti":       randomID(t),
 	})
 }
+
+// SubjectEmail is the sub claim of AgentToken. It is personal data, so tests check that no log contains it.
+const SubjectEmail = "agent.owner@example.com"
 
 // randomID returns 16 random hex characters.
 func randomID(t testing.TB) string {

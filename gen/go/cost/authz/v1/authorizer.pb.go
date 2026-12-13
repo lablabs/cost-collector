@@ -270,8 +270,6 @@ type AuthorizeResponse struct {
 	Decision Decision `protobuf:"varint,1,opt,name=decision,proto3,enum=cost.authz.v1.Decision" json:"decision,omitempty"`
 	// tenant_ids are the tenants of the token. They are required with ALLOW.
 	TenantIds []string `protobuf:"bytes,2,rep,name=tenant_ids,json=tenantIds,proto3" json:"tenant_ids,omitempty"`
-	// subject is who uses the token. The collector uses it for logs.
-	Subject string `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
 	// token_id is a stable ID of the token. It is for logs. It is never the secret.
 	TokenId string `protobuf:"bytes,4,opt,name=token_id,json=tokenId,proto3" json:"token_id,omitempty"`
 	// expires_at is the end of the token. Empty means no end.
@@ -330,13 +328,6 @@ func (x *AuthorizeResponse) GetTenantIds() []string {
 	return nil
 }
 
-func (x *AuthorizeResponse) GetSubject() string {
-	if x != nil {
-		return x.Subject
-	}
-	return ""
-}
-
 func (x *AuthorizeResponse) GetTokenId() string {
 	if x != nil {
 		return x.TokenId
@@ -384,12 +375,11 @@ const file_cost_authz_v1_authorizer_proto_rawDesc = "" +
 	"\acontext\x18\x04 \x03(\v2,.cost.authz.v1.AuthorizeRequest.ContextEntryR\acontext\x1a:\n" +
 	"\fContextEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb8\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xad\x03\n" +
 	"\x11AuthorizeResponse\x123\n" +
 	"\bdecision\x18\x01 \x01(\x0e2\x17.cost.authz.v1.DecisionR\bdecision\x12\x1d\n" +
 	"\n" +
-	"tenant_ids\x18\x02 \x03(\tR\ttenantIds\x12\x18\n" +
-	"\asubject\x18\x03 \x01(\tR\asubject\x12\x19\n" +
+	"tenant_ids\x18\x02 \x03(\tR\ttenantIds\x12\x19\n" +
 	"\btoken_id\x18\x04 \x01(\tR\atokenId\x129\n" +
 	"\n" +
 	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x126\n" +
@@ -400,7 +390,7 @@ const file_cost_authz_v1_authorizer_proto_rawDesc = "" +
 	"\x06reason\x18\b \x01(\tR\x06reason\x1a=\n" +
 	"\x0fAttributesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*K\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\x03\x10\x04R\asubject*K\n" +
 	"\x03Api\x12\x13\n" +
 	"\x0fAPI_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +

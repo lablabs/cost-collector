@@ -89,7 +89,6 @@ AuthorizeResponse is the decision and the identity behind the token.
 | ----- | ---- | ----- | ----------- |
 | decision | [Decision](#cost-authz-v1-Decision) |  | decision is allow or deny. |
 | tenant_ids | [string](#string) | repeated | tenant_ids are the tenants of the token. They are required with ALLOW. |
-| subject | [string](#string) |  | subject is who uses the token. The collector uses it for logs. |
 | token_id | [string](#string) |  | token_id is a stable ID of the token. It is for logs. It is never the secret. |
 | expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | expires_at is the end of the token. Empty means no end. |
 | cache_ttl | [google.protobuf.Duration](#google-protobuf-Duration) |  | cache_ttl is how long the collector can reuse this answer. Empty or 0 means no reuse. |

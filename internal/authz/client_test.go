@@ -36,7 +36,7 @@ func TestClientAllow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.TenantID != "t1" || !slices.Equal(p.TenantIDs, []string{"t1"}) || p.Subject != "u" || p.TokenID != "k1" || p.KeyID != "" || !p.ExpiresAt.Equal(exp) {
+	if p.TenantID != "t1" || !slices.Equal(p.TenantIDs, []string{"t1"}) || p.Subject != "" || p.TokenID != "k1" || p.KeyID != "" || !p.ExpiresAt.Equal(exp) {
 		t.Fatalf("principal %+v", p)
 	}
 	req, auth := f.last()

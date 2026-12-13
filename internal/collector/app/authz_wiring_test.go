@@ -53,7 +53,7 @@ func (f *fakeAuthorizer) Authorize(ctx context.Context, req *authzv1.AuthorizeRe
 	if req.GetToken() != "good" {
 		return &authzv1.AuthorizeResponse{Decision: authzv1.Decision_DECISION_DENY, Reason: "unknown key"}, nil
 	}
-	return &authzv1.AuthorizeResponse{Decision: authzv1.Decision_DECISION_ALLOW, TenantIds: []string{"t1"}, Subject: "s"}, nil
+	return &authzv1.AuthorizeResponse{Decision: authzv1.Decision_DECISION_ALLOW, TenantIds: []string{"t1"}}, nil
 }
 
 // startFakeAuthorizer starts the fake authorizer on a local TCP port and returns its address and its stop function.

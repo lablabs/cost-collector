@@ -37,8 +37,8 @@ func NewJWTVerifier(cfg Config, src KeySource, log logr.Logger) (identity.Verifi
 
 // rejection holds the reason of a rejected token and the token fields that are known at that point.
 type rejection struct {
-	reason        string
-	kid, sub, jti string
+	reason   string
+	kid, jti string
 }
 
 // Verify checks the header, the signature, the time claims, the tenant claim and the role claim of token.
@@ -46,7 +46,8 @@ type rejection struct {
 func (v *jwtVerifier) Verify(ctx context.Context, token string) (identity.Principal, error) {
 	p, rej := v.verify(ctx, token)
 	if rej != nil {
-		v.log.Info("token rejected", "reason", rej.reason, "kid", rej.kid, "sub", rej.sub, "jti", rej.jti)
+		// The sub claim can be personal data (an email address), so the log never contains it.
+		v.log.Info("token rejected", "reason", rej.reason, "kid", rej.kid, "jti", rej.jti)
 		return identity.Principal{}, ErrInvalidToken
 	}
 	return p, nil
@@ -81,7 +82,7 @@ func (v *jwtVerifier) verify(ctx context.Context, token string) (identity.Princi
 	sub, _ := tok.Subject()
 	jti, _ := tok.JwtID()
 	reject := func(format string, args ...any) *rejection {
-		return &rejection{reason: fmt.Sprintf(format, args...), kid: kid, sub: sub, jti: jti}
+		return &rejection{reason: fmt.Sprintf(format, args...), kid: kid, jti: jti}
 	}
 	exp, ok := tok.Expiration()
 	if !ok {

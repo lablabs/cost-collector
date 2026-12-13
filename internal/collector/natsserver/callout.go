@@ -73,10 +73,8 @@ func handleAuthRequest(ctx context.Context, m *nats.Msg, issuer nkeys.KeyPair, v
 		log.Info("login rejected", "reason", err.Error())
 		resp.Error = "login rejected"
 	} else {
+		// No subject: it can be personal data. tokenID (jti) identifies the token.
 		kv := []any{"tenantID", p.TenantID, "kid", p.KeyID}
-		if p.Subject != "" {
-			kv = append(kv, "sub", p.Subject)
-		}
 		if p.TokenID != "" {
 			kv = append(kv, "jti", p.TokenID)
 		}

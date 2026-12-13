@@ -62,7 +62,7 @@ Claims:
 | `iat` | Optional. The verifier rejects it when it is more than the clock skew in the future. |
 | `iss` | Checked when `--auth-ingest-issuer` is set. Exact match. |
 | `aud` | Checked when `--auth-ingest-audience` is set. The `aud` claim (string or array) must contain the value. |
-| `sub` | Optional. The collector logs it when present. |
+| `sub` | Optional. The collector does not log it, because it can be personal data. The data API `whoami` returns it to the caller. |
 | `jti` | Optional. The collector logs it when present. |
 | tenant claim | Name from `--auth-ingest-tenant-claim` (default `tenant_id`). Required. A string that is a safe subject token: not empty, and no `.`, `*`, `>`, whitespace or control characters. |
 | role claim | Name from `--auth-ingest-role-claim` (default `role`). Required. A string or an array of strings. It must contain the value of `--auth-ingest-required-role` (default `cost-agent`). |
@@ -71,7 +71,7 @@ Claim names are top-level names. Nested paths are not supported.
 The clock skew is `--auth-ingest-clock-skew` (default `1m`).
 
 The verifier returns only `invalid token` to the client.
-It logs the real reason at info level with `kid`, `sub` and `jti` when known. It never logs the token.
+It logs the real reason at info level with `kid` and `jti` when known. It never logs the token.
 
 ## Collector flags
 

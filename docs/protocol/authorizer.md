@@ -15,7 +15,7 @@ In `custom` auth mode, the collector does not check a JWT itself. It asks an ext
 | `transport` | `TRANSPORT_GRPC`, `TRANSPORT_NATS` or `TRANSPORT_HTTP` |
 | `context` | Reserved for later facts. It is empty in v1. |
 
-The response has `decision`, `tenant_ids`, `subject`, `token_id`, `expires_at`, `cache_ttl`, `attributes` and `reason`.
+The response has `decision`, `tenant_ids`, `token_id`, `expires_at`, `cache_ttl`, `attributes` and `reason`. Field 3 (`subject`) is reserved. The authorizer must not send personal data such as an email address.
 
 ## Rules
 
@@ -28,7 +28,7 @@ The response has `decision`, `tenant_ids`, `subject`, `token_id`, `expires_at`, 
   - `tenant_ids` is empty, or a value is not a valid tenant ID;
   - the API is `API_INGEST` and `tenant_ids` does not have exactly one value;
   - `expires_at` is set and is not in the future.
-- **Mapping to the principal.** `tenant_ids` gives the tenants. The one tenant is the tenant when there is only one. `subject` and `token_id` are for logs. `expires_at` is the end of the token; empty means no end.
+- **Mapping to the principal.** `tenant_ids` gives the tenants. The one tenant is the tenant when there is only one. `token_id` is for logs. It must identify the token, not a person. `expires_at` is the end of the token; empty means no end.
 - **Cache.** The collector can reuse an answer for `cache_ttl`, and never longer than its own maximum (`--authorizer-max-cache-ttl`). Empty or 0 means no reuse. The collector never uses an answer after `expires_at`.
 - **Secrets.** `token_id` is never the token. The collector never logs the token or the shared secret. `reason` goes to the collector log only. The collector never sends it to the client.
 - **Versioning.** Only additive changes inside `v1`. `buf breaking` checks them.

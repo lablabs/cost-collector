@@ -160,7 +160,7 @@ func (c *Client) Authorize(ctx context.Context, token string, api authzv1.Api, t
 			reason = err.Error()
 		}
 		log.Info("authorizer decision", "decision", "deny", "tenantIDs", resp.GetTenantIds(),
-			"subject", resp.GetSubject(), "tokenID", resp.GetTokenId(), "reason", reason, "cached", false)
+			"tokenID", resp.GetTokenId(), "reason", reason, "cached", false)
 		return identity.Principal{}, err
 	}
 	logAllow(log, p, resp.GetReason(), false)
@@ -210,7 +210,6 @@ func toPrincipal(resp *authzv1.AuthorizeResponse, api authzv1.Api, now time.Time
 	}
 	p := identity.Principal{
 		TenantIDs: append([]string(nil), tenants...),
-		Subject:   resp.GetSubject(),
 		TokenID:   resp.GetTokenId(),
 		ExpiresAt: exp,
 	}
@@ -222,7 +221,7 @@ func toPrincipal(resp *authzv1.AuthorizeResponse, api authzv1.Api, now time.Time
 
 func logAllow(log logr.Logger, p identity.Principal, reason string, cached bool) {
 	log.Info("authorizer decision", "decision", "allow", "tenantIDs", p.TenantIDs,
-		"subject", p.Subject, "tokenID", p.TokenID, "reason", reason, "cached", cached)
+		"tokenID", p.TokenID, "reason", reason, "cached", cached)
 }
 
 // tokenHash returns the first 8 hex digits of sha256(token).

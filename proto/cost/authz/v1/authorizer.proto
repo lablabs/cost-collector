@@ -65,8 +65,9 @@ message AuthorizeResponse {
   Decision decision = 1;
   // tenant_ids are the tenants of the token. They are required with ALLOW.
   repeated string tenant_ids = 2;
-  // subject is who uses the token. The collector uses it for logs.
-  string subject = 3;
+  // Field 3 was subject (who uses the token). It is removed: the collector logs no personal data.
+  reserved 3;
+  reserved "subject";
   // token_id is a stable ID of the token. It is for logs. It is never the secret.
   string token_id = 4;
   // expires_at is the end of the token. Empty means no end.

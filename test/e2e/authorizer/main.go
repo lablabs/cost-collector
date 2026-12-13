@@ -104,7 +104,6 @@ func (a *authorizer) Authorize(ctx context.Context, req *authzv1.AuthorizeReques
 	return &authzv1.AuthorizeResponse{
 		Decision:  authzv1.Decision_DECISION_ALLOW,
 		TenantIds: []string{tenant},
-		Subject:   "e2e",
 		TokenId:   hash(req.GetToken()),
 		CacheTtl:  durationpb.New(0),
 	}, nil

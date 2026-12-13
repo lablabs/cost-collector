@@ -187,6 +187,9 @@ func TestCalloutAcceptsSignedToken(t *testing.T) {
 	if !c.logs.contains("login accepted") || !c.logs.contains(`"tenantID"="acme"`) {
 		t.Errorf("log has no \"login accepted\" with tenantID acme: %v", c.logs.snapshot())
 	}
+	if c.logs.contains(authtest.SubjectEmail) || c.logs.contains(`"sub"`) {
+		t.Errorf("log contains the token subject: %v", c.logs.snapshot())
+	}
 }
 
 func TestCalloutDeniesOtherTenant(t *testing.T) {
