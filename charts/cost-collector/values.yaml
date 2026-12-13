@@ -35,9 +35,8 @@ labels: {}
 # their own image (agent.image, collector.image).
 image:
   # Registry of both images. The release workflow pushes to ghcr.io.
-  # The files in deploy/ override it with an ECR registry.
   registry: ghcr.io
-  # Tag of both images. Defaults to the chart appVersion.
+  # Tag of both images. Defaults to the chart appVersion (the release tag, for example v0.6.0).
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -300,7 +299,7 @@ collector:
         existingConfigMap: ""
         # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/jwks/<key>.
         key: jwks.json
-        # HTTPS URL of the public JWK set, for example the JWKS endpoint of the platform.
+        # HTTPS URL of the public JWK set, for example the JWKS endpoint of your identity provider.
         url: ""
         # Secret with a PEM CA bundle that verifies the url certificate. Empty means the system CAs.
         caSecret: ""
@@ -377,7 +376,7 @@ collector:
         existingConfigMap: ""
         # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/analytics-api-jwks/<key>.
         key: jwks.json
-        # HTTPS URL of the public JWK set, for example the JWKS endpoint of the platform.
+        # HTTPS URL of the public JWK set, for example the JWKS endpoint of your identity provider.
         url: ""
         # Secret with a PEM CA bundle that verifies the url certificate. Empty means the system CAs.
         caSecret: ""
@@ -425,7 +424,7 @@ collector:
         existingConfigMap: ""
         # Key of the JWK set in the ConfigMap or Secret. The file mounts at /var/run/cost-collector/data-api-jwks/<key>.
         key: jwks.json
-        # HTTPS URL of the public JWK set, for example the JWKS endpoint of the platform.
+        # HTTPS URL of the public JWK set, for example the JWKS endpoint of your identity provider.
         url: ""
         # Secret with a PEM CA bundle that verifies the url certificate. Empty means the system CAs.
         caSecret: ""

@@ -1,6 +1,6 @@
 apiVersion: v2
 name: cost-collector
-description: Kubernetes cost inventory. cost-agent runs in each customer cluster; cost-collector receives, stores and analyses the data.
+description: Kubernetes cost inventory and allocation. cost-agent watches the nodes and pods of a cluster; cost-collector receives, stores and prices the data.
 type: application
 version: 0.5.0
 appVersion: "v0.1.0"
@@ -8,5 +8,11 @@ maintainers:
   - name: lablabs
     url: https://github.com/lablabs
 home: https://github.com/lablabs/cost-collector
+keywords:
+  - kubernetes
+  - cost
+  - finops
+  - clickhouse
+  - nats
 sources:
   - https://github.com/lablabs/cost-collector

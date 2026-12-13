@@ -1,14 +1,21 @@
-name: Release image and Helm chart
+name: Release
+
+# A tag vX.Y.Z publishes one release:
+#   - images ghcr.io/<owner>/cost-agent and ghcr.io/<owner>/cost-collector (linux/amd64, linux/arm64),
+#     tags vX.Y.Z, X.Y.Z, X.Y and latest (latest only for a tag without a pre-release suffix);
+#   - Helm chart oci://ghcr.io/<owner>/charts/cost-collector, version X.Y.Z, appVersion vX.Y.Z,
+#     so the chart pulls the images of the same release by default;
+#   - a GitHub release with generated notes.
+# The verify job runs lint and unit tests first. Nothing is published when it fails.
 
 on:
-  workflow_dispatch:
   push:
     tags:
-      - 'v*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 env:
   MISE_VERSION: 2026.11.9
@@ -16,10 +23,10 @@ env:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  helm:
+  verify:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -29,24 +36,25 @@ jobs:
         uses: jdx/mise-action@9dc7d5dd454262207dea3ab5a06a3df6afc8ff26 # v3.4.1
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: helm
+          install_args: go golangci-lint helm buf protoc-gen-go protoc-gen-go-grpc go:github.com/pseudomuto/protoc-gen-doc/cmd/protoc-gen-doc go:github.com/swaggo/swag/cmd/swag
 
-      - name: Login to GitHub Container Registry
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.repository_owner }} --password-stdin
+      - name: Lint
+        run: mise run lint
 
-      - name: Package Helm chart
-        run: |
-          helm package "$CHART_DIR" \
-            --version "${GITHUB_REF_NAME}" \
-            --app-version "${GITHUB_REF_NAME}"
+      - name: Check generated code is current
+        run: mise run generate:check
 
-      - name: Push Helm chart to OCI registry
-        run: |
-          CHART_FILE=$(ls cost-collector-*.tgz)
-          helm push "$CHART_FILE" oci://ghcr.io/${{ github.repository }}
+      - name: Unit tests
+        run: mise run test
 
   image:
+    needs: verify
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     strategy:
       matrix:
         # One image per binary: ghcr.io/<owner>/cost-agent and ghcr.io/<owner>/cost-collector.
@@ -61,11 +69,11 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # 3.12.0
 
-      - name: Login to GitHub Packages
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # 3.6.0
         with:
           registry: ghcr.io
-          username: ${{ github.repository_owner }}
+          username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Docker meta
@@ -74,11 +82,14 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.target }}
           flavor: |
-            latest=true
+            latest=auto
           tags: |
             type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
 
       - name: Build and push image ${{ matrix.target }}
+        id: push
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # 6.18.0
         with:
           context: .
@@ -92,6 +103,72 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
           push: true
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ matrix.target }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  chart:
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Setup Mise
+        uses: jdx/mise-action@9dc7d5dd454262207dea3ab5a06a3df6afc8ff26 # v3.4.1
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: helm
+
+      - name: Login to GitHub Container Registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Package Helm chart
+        run: |
+          helm package "$CHART_DIR" \
+            --version "${GITHUB_REF_NAME#v}" \
+            --app-version "${GITHUB_REF_NAME}" \
+            --destination build/chart
+
+      - name: Push Helm chart to OCI registry
+        run: helm push build/chart/cost-collector-*.tgz "oci://ghcr.io/${{ github.repository_owner }}/charts"
+
+  github-release:
+    needs: chart
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          cat > notes.md <<EOF
+          ## Install
+
+          \`\`\`bash
+          helm install cost-collector oci://ghcr.io/${OWNER}/charts/cost-collector --version ${TAG#v}
+          \`\`\`
+
+          Images: \`ghcr.io/${OWNER}/cost-agent:${TAG}\`, \`ghcr.io/${OWNER}/cost-collector:${TAG}\`.
+          EOF
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" \
+            --generate-notes --notes-file notes.md --verify-tag "${prerelease[@]}"
