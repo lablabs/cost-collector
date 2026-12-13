@@ -203,9 +203,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- if not $es.secret }}
 {{- fail "collector.clickhouse.externalSecret.secret must name the AWS Secrets Manager secret of the serve user." }}
 {{- end }}
-{{- if not $es.region }}
-{{- fail "collector.clickhouse.externalSecret.region must name the AWS region of the secrets." }}
 {{- end }}
+{{- if and (include "cost-collector.collector.externalSecretsInUse" .) (not .Values.collector.externalSecrets.region) }}
+{{- fail "collector.externalSecrets.region must name the AWS region of the Secrets Manager secrets." }}
 {{- end }}
 {{- $mode -}}
 {{- end }}
@@ -418,8 +418,11 @@ and each enabled HTTP API.
 {{- if not $z.address }}
 {{- fail "a verifier with auth.mode=custom needs collector.authorizer.address." }}
 {{- end }}
-{{- if not $z.tokenSecret.name }}
-{{- fail "a verifier with auth.mode=custom needs collector.authorizer.tokenSecret.name (Secret with the shared secret of the authorizer)." }}
+{{- if not (include "cost-collector.collector.authorizerSecret" .) }}
+{{- fail "a verifier with auth.mode=custom needs collector.authorizer.tokenSecret.name or collector.authorizer.tokenSecret.externalSecret (Secret with the shared secret of the authorizer)." }}
+{{- end }}
+{{- if and $z.tokenSecret.externalSecret.enabled (not $z.tokenSecret.externalSecret.secret) }}
+{{- fail "collector.authorizer.tokenSecret.externalSecret.secret must name the AWS Secrets Manager secret with the shared secret." }}
 {{- end }}
 {{- if and $z.insecure $z.caSecret }}
 {{- fail "collector.authorizer.insecure and collector.authorizer.caSecret exclude each other." }}
@@ -468,7 +471,7 @@ and each enabled HTTP API.
 {{- $z := .Values.collector.authorizer }}
 - name: authorizer
   secret:
-    secretName: {{ $z.tokenSecret.name }}
+    secretName: {{ include "cost-collector.collector.authorizerSecret" . }}
     items:
       - key: {{ $z.tokenSecret.key }}
         path: {{ $z.tokenSecret.key }}
@@ -988,9 +991,43 @@ Else the Secret of the serve user.
 {{- end -}}
 {{- end }}
 
-{{/* ServiceAccount of the External Secrets SecretStore: externalSecret.serviceAccount.name, else <collector ServiceAccount>-esm. */}}
+{{/* ServiceAccount of the External Secrets SecretStore: externalSecrets.serviceAccount.name, else <collector ServiceAccount>-esm. */}}
 {{- define "cost-collector.collector.esmServiceAccountName" -}}
-{{- default (printf "%s-esm" (include "cost-collector.collector.serviceAccountName" .)) .Values.collector.clickhouse.externalSecret.serviceAccount.name }}
+{{- default (printf "%s-esm" (include "cost-collector.collector.serviceAccountName" .)) .Values.collector.externalSecrets.serviceAccount.name }}
+{{- end }}
+
+{{/* Name of the shared External Secrets SecretStore: <collector fullname>-aws-secrets. */}}
+{{- define "cost-collector.collector.secretStoreName" -}}
+{{- printf "%s-aws-secrets" (include "cost-collector.collector.fullname" .) }}
+{{- end }}
+
+{{/* True (non-empty) when the chart renders the ExternalSecrets of the ClickHouse users. */}}
+{{- define "cost-collector.collector.clickhouseExternalSecret" -}}
+{{- $ch := .Values.collector.clickhouse }}
+{{- if and .Values.collector.enabled $ch.externalSecret.enabled $ch.url }}true{{ end }}
+{{- end }}
+
+{{/* True (non-empty) when the chart renders the ExternalSecret of the authorizer shared secret: it is on and a verifier in use has auth.mode=custom. */}}
+{{- define "cost-collector.collector.authorizerExternalSecret" -}}
+{{- if and .Values.collector.enabled .Values.collector.authorizer.tokenSecret.externalSecret.enabled (include "cost-collector.collector.customInUse" .) }}true{{ end }}
+{{- end }}
+
+{{/* True (non-empty) when at least one ExternalSecret is rendered. Then the chart renders the shared SecretStore and its ServiceAccount. */}}
+{{- define "cost-collector.collector.externalSecretsInUse" -}}
+{{- if or (include "cost-collector.collector.clickhouseExternalSecret" .) (include "cost-collector.collector.authorizerExternalSecret" .) }}true{{ end }}
+{{- end }}
+
+{{/*
+Secret with the authorizer shared secret: tokenSecret.name. With tokenSecret.externalSecret and no
+tokenSecret.name, the ExternalSecret target <collector fullname>-authorizer.
+*/}}
+{{- define "cost-collector.collector.authorizerSecret" -}}
+{{- $t := .Values.collector.authorizer.tokenSecret -}}
+{{- if $t.name -}}
+{{- $t.name -}}
+{{- else if $t.externalSecret.enabled -}}
+{{- printf "%s-authorizer" (include "cost-collector.collector.fullname" .) -}}
+{{- end -}}
 {{- end }}
 
 {{/* True (non-empty) when the pod gets the init container migrate. */}}

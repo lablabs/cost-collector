@@ -142,6 +142,7 @@ Chart 0.5.0 splits the HTTP API into two APIs. Each API has its own token verifi
 - The data API (UI) is under `/api/v1/data/`. Its values are `collector.dataApi.*`. Its flags are `--data-api-enabled` and `--auth-data-api-*`. The default role is `cost-user`.
 - The old values `collector.api.*`, the flags `--api-enabled` and `--api-auth-*`, and the path `/api/v1/whoami` are removed. Move `collector.api.*` to `collector.analyticsApi.*`.
 - Two enabled verifiers must not accept the same tokens. The chart and the collector fail when two verifiers have the same JWK set source, issuer, audience and required role.
+- All ExternalSecrets of the chart share one SecretStore. Its values are `collector.externalSecrets.*`. Move `collector.clickhouse.externalSecret.region`, `.refreshInterval` and `.serviceAccount` to `collector.externalSecrets.region`, `.refreshInterval` and `.serviceAccount`.
 
 ## Upgrade to 0.4.0
 
@@ -188,6 +189,7 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | Value | Default | Description |
 |---|---|---|
 | `mode` | `local-grpc` | Topology: `local-grpc`, `remote-grpc` or `remote-nats`. See [Deployment modes](#deployment-modes). |
+| `extraObjects` | `[]` | More Kubernetes objects to install with the release, for example an ExternalSecret. Each item is a map or a string. The chart renders each item with `tpl`. |
 | `agent.enabled` | `true` | Deploy cost-agent. |
 | `agent.leaderElection` | `true` | Enable leader election. |
 | `agent.log.level` | `info` | `debug`, `info`, `error`, or an integer. |
@@ -220,13 +222,13 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.clickhouse.migrate.enabled` | `true` | Add the init container `migrate`. |
 | `collector.clickhouse.migrate.existingSecret` | `""` | Secret of the DDL user. Empty means `collector.clickhouse.existingSecret`. Mounted only in the init container, at `/etc/cost-collector/clickhouse-migrate`. |
 | `collector.clickhouse.migrate.username` | `""` | Plain user name of the DDL user. |
-| `collector.clickhouse.externalSecret.enabled` | `false` | Load the users from AWS Secrets Manager with External Secrets. The chart creates a ServiceAccount, a SecretStore and one ExternalSecret for each user. The target Secrets are `existingSecret` and `migrate.existingSecret`, else `<collector>-clickhouse` and `<collector>-clickhouse-migrate`. |
-| `collector.clickhouse.externalSecret.region` | `""` | AWS region of the secrets. Required. |
+| `collector.clickhouse.externalSecret.enabled` | `false` | Load the users from AWS Secrets Manager with External Secrets. The chart creates one ExternalSecret for each user with the shared SecretStore (`collector.externalSecrets.*`). The target Secrets are `existingSecret` and `migrate.existingSecret`, else `<collector>-clickhouse` and `<collector>-clickhouse-migrate`. |
 | `collector.clickhouse.externalSecret.secret` | `""` | Secrets Manager secret (name or ARN, JSON with `username` and `password`) of the serve user. Required. |
 | `collector.clickhouse.externalSecret.migrateSecret` | `""` | Secrets Manager secret of the DDL user. Empty: the init container uses the serve user. |
-| `collector.clickhouse.externalSecret.refreshInterval` | `1h` | Refresh interval of the ExternalSecrets. |
-| `collector.clickhouse.externalSecret.serviceAccount.name` | `""` | ServiceAccount of the SecretStore. Empty: `<collector ServiceAccount>-esm`. |
-| `collector.clickhouse.externalSecret.serviceAccount.annotations` | `{}` | Put the IRSA role (`eks.amazonaws.com/role-arn`) here. The role must read both secrets. |
+| `collector.externalSecrets.region` | `""` | AWS region of the Secrets Manager secrets. Required when an ExternalSecret is in use. The chart renders one SecretStore `<collector>-aws-secrets` and its ServiceAccount for all ExternalSecrets (`collector.clickhouse.externalSecret`, `collector.authorizer.tokenSecret.externalSecret`), only when one of them is in use. |
+| `collector.externalSecrets.refreshInterval` | `1h` | Refresh interval of the ExternalSecrets. |
+| `collector.externalSecrets.serviceAccount.name` | `""` | ServiceAccount of the SecretStore. Empty: `<collector ServiceAccount>-esm`. |
+| `collector.externalSecrets.serviceAccount.annotations` | `{}` | Put the IRSA role (`eks.amazonaws.com/role-arn`) here. The role must read all secrets. |
 | `collector.http.ingress.*` | disabled | Optional Ingress for the HTTP server: `enabled`, `className`, `annotations`, `hosts`, `tls`. |
 | `collector.grpc.port` | `9090` | Port of the gRPC listener with token auth (`remote-grpc`). |
 | `collector.grpc.ingress.*` | disabled | Optional Ingress for the gRPC port (`remote-grpc`). Same keys as `collector.http.ingress`. Most controllers need an annotation for gRPC backends. For Traefik, set the Service annotation `traefik.ingress.kubernetes.io/service.serversscheme: h2c` in `collector.service.annotations`. This annotation applies to all ports of the collector Service, so an HTTP Ingress through Traefik on the same Service does not work. |
@@ -266,8 +268,10 @@ Chart 0.2.0 changes the default topology. Read these changes before you upgrade:
 | `collector.ingest.auth.algorithms` | `[ES256, EdDSA, RS256]` | Allowed `alg` values (`--auth-ingest-algorithms`). |
 | `collector.ingest.auth.clockSkew` | `1m` | Tolerance for `exp`, `nbf` and `iat` (`--auth-ingest-clock-skew`). |
 | `collector.authorizer.address` | `""` | gRPC target of the external authorizer (`--authorizer-address`), for example `dns:///authz.example.svc:50051`. Needed when a verifier in use has `auth.mode=custom`. The chart renders the `--authorizer-*` flags only then. |
-| `collector.authorizer.tokenSecret.name` | `""` | Secret with the shared secret for the authorizer. Needed with `custom`. It mounts at `/var/run/cost-collector/authorizer/<key>` (`--authorizer-token-file`). |
+| `collector.authorizer.tokenSecret.name` | `""` | Secret with the shared secret for the authorizer. With `custom`, set it or `tokenSecret.externalSecret`. Empty with `externalSecret`: `<collector>-authorizer`. It mounts at `/var/run/cost-collector/authorizer/<key>` (`--authorizer-token-file`). |
 | `collector.authorizer.tokenSecret.key` | `token` | Key of the shared secret in `collector.authorizer.tokenSecret.name`. |
+| `collector.authorizer.tokenSecret.externalSecret.enabled` | `false` | Load the shared secret from AWS Secrets Manager with External Secrets. The chart creates one ExternalSecret with the shared SecretStore (`collector.externalSecrets.*`), only when a verifier in use has `auth.mode=custom`. The collector reads the file again when it changes, so a rotation needs no restart. |
+| `collector.authorizer.tokenSecret.externalSecret.secret` | `""` | Secrets Manager secret (name or ARN) with the shared secret, a plain string (not JSON). Required with `externalSecret.enabled`. |
 | `collector.authorizer.caSecret` | `""` | Secret with a PEM CA bundle for TLS to the authorizer (`--authorizer-ca-file`). Empty means the system CAs. Excludes `collector.authorizer.insecure`. |
 | `collector.authorizer.caKey` | `ca.crt` | Key of the CA bundle in `collector.authorizer.caSecret`. It mounts at `/var/run/cost-collector/authorizer-ca/<caKey>`. |
 | `collector.authorizer.insecure` | `false` | Plaintext gRPC to the authorizer (`--authorizer-insecure`). Use it only for an authorizer in the same cluster, tests and development. |

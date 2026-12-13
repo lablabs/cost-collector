@@ -1,0 +1,11 @@
+{{- /* More objects from extraObjects. Each item is a map or a string; tpl renders it with the release values. */ -}}
+{{- range $i, $o := .Values.extraObjects }}
+{{- if $i }}
+---
+{{- end }}
+{{- if typeIs "string" $o }}
+{{ tpl $o $ }}
+{{- else }}
+{{ tpl (toYaml $o) $ }}
+{{- end }}
+{{- end }}

@@ -332,9 +332,18 @@ collector:
     # gRPC target of the authorizer, for example dns:///authz.example.svc:50051.
     address: ""
     # Secret with the shared secret for the authorizer. The file mounts at /var/run/cost-collector/authorizer/<key>.
+    # Name empty and externalSecret on: <collector fullname>-authorizer.
     tokenSecret:
       name: ""
       key: token
+      # Load the shared secret from AWS Secrets Manager with External Secrets (external-secrets.io/v1).
+      # The chart creates one ExternalSecret with the SecretStore of collector.externalSecrets, only when
+      # a verifier in use has auth.mode=custom. The AWS secret is a plain string, not JSON.
+      # The collector reads the file again when it changes, so a rotation needs no restart.
+      externalSecret:
+        enabled: false
+        # Secrets Manager secret (name or ARN) with the shared secret.
+        secret: ""
     # Secret with a PEM CA bundle for TLS to the authorizer. Empty means the system CAs. It mounts at /var/run/cost-collector/authorizer-ca/<caKey>.
     caSecret: ""
     caKey: ca.crt
@@ -348,7 +357,7 @@ collector:
   # Analytics API for Grafana and other services under /api/v1/analytics/ on the HTTP port (all modes).
   # The API always checks the token of each request. It has no mode without auth.
   analyticsApi:
-    # Mount the API under /api/v1/analytics/. Needs exactly one source in auth.jwks.
+    # Mount the API under /api/v1/analytics/. In mode jwt it needs exactly one source in auth.jwks.
     enabled: false
     # Verification of the analytics API tokens. Set exactly one source: jwks.value,
     # jwks.existingSecret, jwks.existingConfigMap or jwks.url.
@@ -396,7 +405,7 @@ collector:
   # Data API for the UI under /api/v1/data/ on the HTTP port (all modes).
   # The API always checks the token of each request. It has no mode without auth.
   dataApi:
-    # Mount the API under /api/v1/data/. Needs exactly one source in auth.jwks.
+    # Mount the API under /api/v1/data/. In mode jwt it needs exactly one source in auth.jwks.
     enabled: false
     # Verification of the data API tokens. Set exactly one source: jwks.value,
     # jwks.existingSecret, jwks.existingConfigMap or jwks.url.
@@ -510,6 +519,20 @@ collector:
     limits:
       memory: 512Mi
   # ClickHouse storage. An empty url turns storage off. The collector then only validates and logs reports.
+  # One SecretStore (<collector fullname>-aws-secrets) and its ServiceAccount for all ExternalSecrets of the chart:
+  # collector.clickhouse.externalSecret and collector.authorizer.tokenSecret.externalSecret. The chart renders
+  # them only when one of these ExternalSecrets is in use.
+  externalSecrets:
+    # AWS region of the Secrets Manager secrets.
+    region: ""
+    # Refresh interval of the ExternalSecrets.
+    refreshInterval: 1h
+    serviceAccount:
+      # ServiceAccount of the SecretStore. Empty: <collector ServiceAccount>-esm.
+      name: ""
+      # Put the IRSA role (eks.amazonaws.com/role-arn) here. It must be able to read all secrets.
+      annotations: {}
+
   clickhouse:
     # ClickHouse URL: clickhouse://host:9000, clickhouses://host:9440, http://host:8123 or https://host:8443. No user info.
     url: ""
@@ -530,23 +553,15 @@ collector:
       # Plain user name of the DDL user. When set, the init container gets --clickhouse-username.
       username: ""
     # Load the users from AWS Secrets Manager with External Secrets (external-secrets.io/v1).
-    # The chart creates a ServiceAccount, a SecretStore and one ExternalSecret for each user.
+    # The chart creates one ExternalSecret for each user. They use the SecretStore of collector.externalSecrets.
     # Each AWS secret is JSON with username and password. The target Secret is existingSecret
     # (migrate.existingSecret), else <collector fullname>-clickhouse (-clickhouse-migrate).
     externalSecret:
       enabled: false
-      # AWS region of the secrets.
-      region: ""
       # Secrets Manager secret (name or ARN) of the serve user (INSERT, SELECT).
       secret: ""
       # Secrets Manager secret of the DDL user of the init container migrate. Empty: migrate uses the serve user.
       migrateSecret: ""
-      refreshInterval: 1h
-      serviceAccount:
-        # ServiceAccount of the SecretStore. Empty: <collector ServiceAccount>-esm.
-        name: ""
-        # Put the IRSA role (eks.amazonaws.com/role-arn) here. It must be able to read both secrets.
-        annotations: {}
   # Extra probe settings (timing only). The chart sets httpGet itself.
   livenessProbe:
     periodSeconds: 10
@@ -555,3 +570,7 @@ collector:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+
+# More Kubernetes objects to install with the release. Each item is a map or a string. The chart renders
+# each item with tpl, so it can use template values such as {{ .Release.Namespace }}.
+extraObjects: []

@@ -38,11 +38,11 @@ EKS_NATS_HOST = "{{ get_env(name='EKS_NATS_HOST', default='') }}"
 # Optional agent NATS URL in remote-nats, for example wss://<EKS_NATS_HOST>:443. Empty: the in-cluster nats:// URL.
 EKS_AGENT_NATS_URL = "{{ get_env(name='EKS_AGENT_NATS_URL', default='') }}"
 # Optional ClickHouse of eks:install:* (deploy/README.md, "Store the reports in ClickHouse"). Empty: no ClickHouse.
-# The platform ClickHouse in the cluster: clickhouse://clickhouse-clickhouse.clickhouse.svc.cluster.local:9000
 EKS_CLICKHOUSE_URL = "{{ get_env(name='EKS_CLICKHOUSE_URL', default='') }}"
 # Secrets Manager secrets (JSON with username and password) of the serve user and the DDL user, and their region.
-EKS_CLICKHOUSE_SECRET = "{{ get_env(name='EKS_CLICKHOUSE_SECRET', default='platform-clickhouse/prod/cost-collector') }}"
-EKS_CLICKHOUSE_MIGRATE_SECRET = "{{ get_env(name='EKS_CLICKHOUSE_MIGRATE_SECRET', default='platform-clickhouse/prod/cost-collector-migrate') }}"
+# Set the names in .envrc or mise.local.toml (git-ignored).
+EKS_CLICKHOUSE_SECRET = "{{ get_env(name='EKS_CLICKHOUSE_SECRET', default='') }}"
+EKS_CLICKHOUSE_MIGRATE_SECRET = "{{ get_env(name='EKS_CLICKHOUSE_MIGRATE_SECRET', default='') }}"
 EKS_CLICKHOUSE_SECRET_REGION = "{{ get_env(name='EKS_CLICKHOUSE_SECRET_REGION', default='eu-west-1') }}"
 # Optional IRSA role of the ServiceAccount cost-collector-esm in the remote modes. Set: the chart loads the
 # ClickHouse users with External Secrets. Empty: deploy/eks.sh copies them into Kubernetes Secrets.
@@ -51,13 +51,13 @@ EKS_CLICKHOUSE_ESM_ROLE_ARN = "{{ get_env(name='EKS_CLICKHOUSE_ESM_ROLE_ARN', de
 # With EKS_CLICKHOUSE_URL it also turns on the EC2 price jobs for EKS_PRICING_REGIONS (comma-separated).
 EKS_COLLECTOR_ROLE_ARN = "{{ get_env(name='EKS_COLLECTOR_ROLE_ARN', default='') }}"
 EKS_PRICING_REGIONS = "{{ get_env(name='EKS_PRICING_REGIONS', default='eu-west-1') }}"
-# Platform collector of eks:platform:* (deploy/eks.sh install platform). It verifies the agent tokens of the platform.
-# The platform publishes its JWK set at /external/k8s-cost/jwks.json and signs with iss and aud below.
+# Platform collector of eks:platform:* (deploy/eks.sh install platform). In mode jwt it verifies the agent tokens
+# with the JWK set URL, issuer and audience below. Set them in .envrc or mise.local.toml (git-ignored).
 EKS_PLATFORM_NAMESPACE = "{{ get_env(name='EKS_PLATFORM_NAMESPACE', default='cost-collector') }}"
 EKS_AUTH_JWKS_URL = "{{ get_env(name='EKS_AUTH_JWKS_URL', default='') }}"
-EKS_AUTH_ISSUER = "{{ get_env(name='EKS_AUTH_ISSUER', default='example-platform-k8s-cost') }}"
+EKS_AUTH_ISSUER = "{{ get_env(name='EKS_AUTH_ISSUER', default='') }}"
 EKS_AUTH_AUDIENCE = "{{ get_env(name='EKS_AUTH_AUDIENCE', default='cost-collector') }}"
-# Platform agent of eks:platform:*:agent. EKS_PLATFORM_TOKEN (the JWT from the platform page "Agent tokens") comes
+# Platform agent of eks:platform:*:agent. EKS_PLATFORM_TOKEN (the agent JWT) comes
 # from .envrc only; EKS_PLATFORM_TOKEN_FILE is used when it is empty. Empty window: chart default 15m.
 EKS_PLATFORM_TOKEN_FILE = "{{ get_env(name='EKS_PLATFORM_TOKEN_FILE', default='') }}"
 EKS_PLATFORM_AGENT_NAMESPACE = "{{ get_env(name='EKS_PLATFORM_AGENT_NAMESPACE', default='cost-agent') }}"
@@ -342,35 +342,38 @@ render "${anats[@]}" --set agent.tenantId=t1 --set agent.clusterName=prod --set 
 has "--ready-failure-threshold=3"
 
 # ClickHouse users from AWS Secrets Manager through External Secrets (collector.clickhouse.externalSecret).
+# collector.externalSecrets holds the settings of the one SecretStore that all ExternalSecrets share.
 chgrpc=("${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.clickhouse.url=clickhouse://ch:9000)
-es=(--set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.region=eu-west-1)
+es=(--set collector.clickhouse.externalSecret.enabled=true --set collector.externalSecrets.region=eu-west-1)
 case="externalSecret without url"
 rejects "collector.clickhouse.externalSecret needs collector.clickhouse.url" "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s
 case="externalSecret without secret"
 rejects "collector.clickhouse.externalSecret.secret" "${chgrpc[@]}" "${es[@]}"
 case="externalSecret without region"
-rejects "collector.clickhouse.externalSecret.region" "${chgrpc[@]}" --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.secret=s
+rejects "collector.externalSecrets.region" "${chgrpc[@]}" --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.secret=s
 case="externalSecret with serve and migrate secrets"
 render "${chgrpc[@]}" "${es[@]}" --set collector.serviceAccount.name=cost-collector \
-  --set collector.clickhouse.externalSecret.secret=platform-clickhouse/prod/cost-collector \
-  --set collector.clickhouse.externalSecret.migrateSecret=platform-clickhouse/prod/cost-collector-migrate \
-  --set 'collector.clickhouse.externalSecret.serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::1:role/esm'
+  --set collector.clickhouse.externalSecret.secret=ch/serve \
+  --set collector.clickhouse.externalSecret.migrateSecret=ch/migrate \
+  --set 'collector.externalSecrets.serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::1:role/esm'
 has "kind: SecretStore"
 has "name: cost-collector-esm"
 has "eks.amazonaws.com/role-arn: arn:aws:iam::1:role/esm"
 has 'region: "eu-west-1"'
-has 'key: "platform-clickhouse/prod/cost-collector"'
-has 'key: "platform-clickhouse/prod/cost-collector-migrate"'
+has 'key: "ch/serve"'
+has 'key: "ch/migrate"'
+has 'refreshInterval: "1h"'
 has "secretName: t-cost-collector-collector-clickhouse"
 has "secretName: t-cost-collector-collector-clickhouse-migrate"
 has "--clickhouse-password-file=/etc/cost-collector/clickhouse/password"
 has "--clickhouse-password-file=/etc/cost-collector/clickhouse-migrate/password"
 case="externalSecret with the serve secret only: migrate uses the serve user"
-render "${chgrpc[@]}" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s
+render "${chgrpc[@]}" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s --set collector.externalSecrets.refreshInterval=10m
 has "name: t-cost-collector-collector-esm"
 has "secretName: t-cost-collector-collector-clickhouse"
 hasnot "t-cost-collector-collector-clickhouse-migrate"
 has "name: t-cost-collector-collector-aws-secrets"
+has 'refreshInterval: "10m"'
 case="externalSecret writes into existingSecret"
 render "${chgrpc[@]}" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s --set collector.clickhouse.existingSecret=mine
 has "secretName: mine"
@@ -380,6 +383,76 @@ case="no externalSecret"
 render "${chgrpc[@]}" --set collector.clickhouse.existingSecret=mine
 hasnot "kind: SecretStore"
 hasnot "kind: ExternalSecret"
+hasnot "-esm"
+
+# The authorizer shared secret from AWS Secrets Manager (collector.authorizer.tokenSecret.externalSecret).
+# It uses the same SecretStore and ServiceAccount as the ClickHouse users.
+azes=(--set collector.ingest.auth.mode=custom --set collector.authorizer.address=dns:///authz.example.svc:50051 --set collector.authorizer.insecure=true \
+  --set collector.authorizer.tokenSecret.externalSecret.enabled=true --set collector.externalSecrets.region=eu-west-1)
+case="authorizer externalSecret without secret"
+rejects "collector.authorizer.tokenSecret.externalSecret.secret" "${grpc[@]}" "${azes[@]}"
+case="authorizer externalSecret without region"
+rejects "collector.externalSecrets.region" "${grpc[@]}" "${azes[@]}" --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared --set collector.externalSecrets.region=
+case="authorizer externalSecret only: one SecretStore without ClickHouse"
+render "${grpc[@]}" "${azes[@]}" --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared \
+  --set collector.externalSecrets.serviceAccount.name=cost-collector-esm \
+  --set 'collector.externalSecrets.serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::1:role/esm'
+has "kind: SecretStore"
+has "name: cost-collector-esm"
+has "eks.amazonaws.com/role-arn: arn:aws:iam::1:role/esm"
+has "name: t-cost-collector-collector-aws-secrets"
+has "kind: ExternalSecret"
+has "name: t-cost-collector-collector-authorizer"
+has 'key: "authz/shared"'
+has "secretKey: token"
+hasnot "property:"
+has "secretName: t-cost-collector-collector-authorizer"
+has "--authorizer-token-file=/var/run/cost-collector/authorizer/token"
+hasnot "clickhouse"
+case="authorizer externalSecret writes into tokenSecret.name and key"
+render "${grpc[@]}" "${azes[@]}" --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared \
+  --set collector.authorizer.tokenSecret.name=authz-secret --set collector.authorizer.tokenSecret.key=secret
+has "  name: authz-secret"
+has "secretName: authz-secret"
+has "secretKey: secret"
+has "--authorizer-token-file=/var/run/cost-collector/authorizer/secret"
+case="authorizer and ClickHouse externalSecrets share one SecretStore"
+render "${chgrpc[@]}" "${azes[@]}" --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared \
+  --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.secret=ch/serve
+n="$(grep -c '^kind: SecretStore' <<<"$out" || true)"
+[ "$n" = 1 ] || { echo "FAIL: want 1 SecretStore, got $n ($case)"; fails=$((fails + 1)); }
+n="$(grep -c '^kind: ExternalSecret' <<<"$out" || true)"
+[ "$n" = 2 ] || { echo "FAIL: want 2 ExternalSecrets, got $n ($case)"; fails=$((fails + 1)); }
+case="authorizer externalSecret without a custom verifier"
+render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" \
+  --set collector.authorizer.tokenSecret.externalSecret.enabled=true --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared
+hasnot "kind: SecretStore"
+hasnot "kind: ExternalSecret"
+
+# extraObjects: more objects from the values, each one rendered with tpl.
+case="extraObjects as map and as string"
+# mise renders double braces in task scripts, so the values file builds them from $o.
+o='{'
+extrafile="$(mktemp)"
+cat > "$extrafile" <<YAML
+extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: "${o}${o} .Release.Name }}-extra"
+  - |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: ${o}${o} .Release.Name }}-raw
+YAML
+render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" -f "$extrafile"
+rm -f "$extrafile"
+has "t-extra"
+has "name: t-raw"
+case="no extraObjects"
+render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
+hasnot "t-extra"
 
 # allns fails the check when a namespaced object of the last output has no metadata.namespace ns-check.
 # A `helm template -n` render then goes to the correct namespace also with `kubectl apply`.
@@ -405,7 +478,7 @@ render -n ns-check "${chgrpc[@]}" --set collector.replicaCount=3 --set collector
   --set collector.networkPolicy.enabled=true --set collector.grpc.ingress.enabled=true --set 'collector.grpc.ingress.hosts={g.example.com}' \
   --set collector.grpc.grpcRoute.enabled=true --set 'collector.grpc.grpcRoute.parentRefs[0].name=gw' \
   --set collector.http.ingress.enabled=true --set 'collector.http.ingress.hosts={h.example.com}' \
-  --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.region=eu-west-1 \
+  --set collector.clickhouse.externalSecret.enabled=true --set collector.externalSecrets.region=eu-west-1 \
   --set collector.clickhouse.externalSecret.secret=a --set collector.clickhouse.externalSecret.migrateSecret=b \
   --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" \
   --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile"
@@ -420,7 +493,7 @@ az=(--set collector.authorizer.address=dns:///authz.example.svc:50051 --set coll
 case="custom ingest without authorizer.address"
 rejects "collector.authorizer.address" "${grpc[@]}" --set collector.ingest.auth.mode=custom
 case="custom ingest without authorizer.tokenSecret.name"
-rejects "collector.authorizer.tokenSecret.name" "${grpc[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.address=dns:///authz.example.svc:50051
+rejects "collector.authorizer.tokenSecret.name or collector.authorizer.tokenSecret.externalSecret" "${grpc[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.address=dns:///authz.example.svc:50051
 case="unknown ingest auth mode"
 rejects "collector.ingest.auth.mode" "${grpc[@]}" --set collector.ingest.auth.mode=foo
 case="unknown analytics API auth mode"
