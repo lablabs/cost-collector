@@ -12,7 +12,7 @@ Which tools simulate the cluster, which tools generate the load, and how do we m
 
 Combine **KWOK** (fake nodes and pods) with **kube-burner** (load, churn and pass/fail checks).
 
-- Keep the kind cluster of `mise run test:e2e`. Install the `kwok` controller into it. cost-agent runs as a real pod on the real kind worker, with the real chart and RBAC. All other nodes and pods are fake.
+- Keep the kind cluster of `mise run e2e:test`. Install the `kwok` controller into it. cost-agent runs as a real pod on the real kind worker, with the real chart and RBAC. All other nodes and pods are fake.
 - Create fake Nodes with cost labels (`node.kubernetes.io/instance-type`, `topology.kubernetes.io/zone`, `karpenter.sh/capacity-type`), `allocatable` and `capacity`. Create Deployments, Services and PVCs that target the fake nodes. KWOK makes the pods `Running` with IPs, and binds the PVCs to fake PVs.
 - Use kube-burner `churnConfig` for delete/re-create traffic and `jobType: patch` for update traffic.
 - Read the controller-runtime metrics of cost-agent (`workqueue_*`, `controller_runtime_reconcile_*`, `process_*`) through the API server pod proxy. Compare them with thresholds in a new `mise run test:scale` task.
@@ -22,10 +22,10 @@ Combine **KWOK** (fake nodes and pods) with **kube-burner** (load, churn and pas
 
 ## Current state in this repo
 
-- `mise run test:e2e` creates a kind cluster with one control plane and one worker (`test/k8s/kind-cluster.yaml`). The worker has the labels `topology.kubernetes.io/zone: eu-central-1a` and `node.kubernetes.io/instance-type: kind-worker`.
+- `mise run e2e:test` creates a kind cluster with one control plane and one worker (`test/k8s/kind-cluster.yaml`). The worker has the labels `topology.kubernetes.io/zone: eu-central-1a` and `node.kubernetes.io/instance-type: kind-worker`.
 - The agent has two reconcilers, `PodReconciler` and `NodeReconciler` (`internal/agent/controller`). Each one logs a `pod record` or `node record` line at info level when a record changes.
 - The chart enables agent metrics on port 8080 (`agent.metrics.enabled: true`). The chart has **no Service** for agent metrics. Agent limits: memory 256Mi, no CPU limit (`charts/cost-collector/values.yaml`).
-- CI runs `mise run test:e2e` on `ubuntu-24.04` (`.github/workflows/test-e2e.yml`). The repository is private (`gh api repos/lablabs/cost-collector`). A standard private-repo Linux runner has **2 CPUs and 8 GB RAM**; a public-repo runner has 4 CPUs and 16 GB ([GitHub-hosted runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)).
+- CI runs `mise run e2e:test` on `ubuntu-24.04` (`.github/workflows/test-e2e.yml`). A standard GitHub-hosted private-repo Linux runner has **2 CPUs and 8 GB RAM**; a public-repo runner has 4 CPUs and 16 GB ([GitHub-hosted runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)).
 - controller-runtime is v0.25.3 (`go.mod`).
 
 ## Evaluation criteria
@@ -138,7 +138,7 @@ There is **no event counter** today. The e2e test counts events from `kubectl lo
 
 ### Tools
 
-1. **KWOK v0.8.0, in-cluster mode, inside the existing kind cluster.** It reuses `kind:up`, `kind:load` and the Helm install of `test:e2e`. The agent runs as a real pod with real RBAC and a real memory limit.
+1. **KWOK v0.8.0, in-cluster mode, inside the existing kind cluster.** It reuses `kind:up`, `kind:load` and the Helm install of `e2e:test`. The agent runs as a real pod with real RBAC and a real memory limit.
 2. **kube-burner v2.8.7** to create fake Nodes, workloads, Services and PVCs, and to churn and patch them.
 3. **A small Go check (or shell) that scrapes agent `/metrics`** through the API server pod proxy, before, during and after the load. This gives pass/fail without a Prometheus stack. Add Prometheus (kube-burner alert profile) later, if we need time series.
 4. Later: SimKube to replay real customer traces; the Karpenter KWOK provider for autoscaler-driven node churn; ClusterLoader2 only if we need Kubernetes SLO measurements.
@@ -188,7 +188,7 @@ run = """
 set -euo pipefail
 mise run kind:up
 trap '[ "${SKIP_CLEANUP:-false}" = "true" ] || mise run kind:down' EXIT
-mise run kind:deploy
+mise run deploy
 mise run kwok:install
 go test -tags scale -count=1 -timeout 60m ./test/scale/ -v -ginkgo.v
 """

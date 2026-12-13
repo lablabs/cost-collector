@@ -1,6 +1,6 @@
 # Cost model v1
 
-Status: implemented, 2026-12-07. The design is in [the cost allocation design](../superpowers/specs/2026-12-07-cost-allocation-v1-design.md).
+Status: implemented, 2026-12-07.
 
 The cost model gives the cost of each Kubernetes node and the share of each pod.
 The model follows OpenCost. Version 1 uses only the data that the agent sends today.

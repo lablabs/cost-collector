@@ -4,7 +4,7 @@ Status: decided, 2026-12-01. All versions and dates are as of this date.
 
 `cost-agent` sends data to `cost-collector` with one unary gRPC call, `Report`.
 The message types are in [api.md](api.md). That file is generated from `proto/cost/v1`.
-The design is in [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
+The research behind the transport choice is in [agent-collector-transport.md](../research/agent-collector-transport.md).
 
 ## Contract
 

@@ -75,7 +75,7 @@ It logs the real reason at info level with `kid` and `jti` when known. It never 
 
 ## Collector flags
 
-Each flag has an env variable `COST_COLLECTOR_<FLAG>`. See the flag table in the [README](../../README.md#cost-collector).
+Each flag has an env variable `COST_COLLECTOR_<FLAG>`. See the flag table in [configuration.md](../configuration.md#cost-collector).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -191,14 +191,14 @@ cost-agent --transport=grpc \
   --leader-elect=false
 ```
 
-For NATS, add `--ingest-nats-enabled`, `--nats-server-name` and the issuer seed to the collector. Use `--transport=nats --nats-url nats://127.0.0.1:4222` in the agent. The flags are in the [README](../../README.md#cost-collector).
+For NATS, add `--ingest-nats-enabled`, `--nats-server-name` and the issuer seed to the collector. Use `--transport=nats --nats-url nats://127.0.0.1:4222` in the agent. The flags are in [configuration.md](../configuration.md#cost-collector).
 
 To test a rotation, run `jwks generate --kid dev-2 --append` with the same output paths.
 The public file then has both keys.
 
 ## Non-goals
 
-- No token issuance. A platform will issue tokens and publish the JWK set later. The verifier can already read a JWK set URL.
+- No token issuance. An external identity provider issues the tokens and publishes the JWK set. The verifier reads the JWK set from a file or an HTTPS URL.
 - No revocation. There is no `jti` deny list. A token is valid until `exp`. To stop an agent, remove its key from the set.
   All dev tokens share one key today. Removing it stops every agent.
   The change takes time: the kubelet sync, plus up to `--auth-ingest-jwks-refresh-interval` (default 15m), plus up to 1 h for open NATS connections (the user JWT maximum age).

@@ -8,7 +8,7 @@ The chart sets `--ingest-nats-enabled=true` only in mode `remote-nats`.
 
 In mode `remote-nats`, `cost-agent` publishes data to the embedded NATS server in `cost-collector`.
 The collector stores the data in a JetStream stream and reads it with one consumer.
-The message types are in [api.md](api.md). The design is in [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
+The message types are in [api.md](api.md).
 
 ## Authentication
 

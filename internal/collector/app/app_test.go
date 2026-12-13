@@ -559,7 +559,7 @@ func TestAuthOptionsValidate(t *testing.T) {
 	}{
 		{"needed, no source", func(o *Options) {}, "--auth-ingest-jwks-file"},
 		{"needed, file", func(o *Options) { o.IngestAuth.JWKSFile = "/k.json" }, ""},
-		{"needed, url", func(o *Options) { o.IngestAuth.JWKSURL = "https://platform/jwks.json" }, ""},
+		{"needed, url", func(o *Options) { o.IngestAuth.JWKSURL = "https://issuer.example.com/jwks.json" }, ""},
 		{"both sources", func(o *Options) { o.IngestAuth.JWKSFile = "/k.json"; o.IngestAuth.JWKSURL = "https://p/j" }, "only one"},
 		{"ca file without url", func(o *Options) { o.IngestAuth.JWKSFile = "/k.json"; o.IngestAuth.JWKSCAFile = "/ca.pem" }, "--auth-ingest-jwks-ca-file needs"},
 		{"ca file with url", func(o *Options) { o.IngestAuth.JWKSURL = "https://p/j"; o.IngestAuth.JWKSCAFile = "/ca.pem" }, ""},

@@ -9,11 +9,11 @@ The third collector API is **ingest**: the agents send their reports over gRPC o
 | API | Path | Callers | Enable flag | Auth flags | Chart values | Default role |
 |---|---|---|---|---|---|---|
 | Analytics API | `/api/v1/analytics/` | Grafana, scripts, services | `--analytics-api-enabled` | `--auth-analytics-api-*` | `collector.analyticsApi.*` | `cost-reader` |
-| Data API | `/api/v1/data/` | the platform UI, browsers | `--data-api-enabled` | `--auth-data-api-*` | `collector.dataApi.*` | `cost-user` |
+| Data API | `/api/v1/data/` | a web UI, browsers | `--data-api-enabled` | `--auth-data-api-*` | `collector.dataApi.*` | `cost-user` |
 
 The base has authentication, tenant checks, the error format and a Swagger UI.
 The endpoints are `GET /api/v1/analytics/whoami`, `GET /api/v1/data/whoami` and the two [cost endpoints](#cost-endpoints) of the analytics API.
-The designs are in [the data API design](../superpowers/specs/2026-12-04-public-api-design.md) and [the token design](../superpowers/specs/2026-12-07-token-types-design.md).
+The token rules are in [auth.md](auth.md).
 
 Both APIs are off by default. Each API always checks the token of each request. It has no mode without auth.
 The collector does not issue tokens, rotate keys or revoke tokens. It loads the public JWK sets and verifies the tokens.
@@ -21,7 +21,7 @@ The collector does not issue tokens, rotate keys or revoke tokens. It loads the 
 ## Flags
 
 Each flag has an env variable `COST_COLLECTOR_<FLAG>`, for example `COST_COLLECTOR_AUTH_ANALYTICS_API_JWKS_URL`.
-See the rows in the [README](../../README.md#cost-collector). For the chart values, see the [README](../../README.md#helm-values).
+See the rows in [configuration.md](../configuration.md#cost-collector). For the chart values, see [configuration.md](../configuration.md#helm-values).
 
 The `--auth-analytics-api-*` and `--auth-data-api-*` flags work like the `--auth-ingest-*` flags of the agents in [auth.md](auth.md).
 
@@ -335,7 +335,7 @@ The answer has this shape:
 ```
 
 `subject` is the `sub` claim, `tenants` has the tenants of the token and `expires_at` is the `exp` time.
-The default `--listen-address` port is the one in the [README](../../README.md#cost-collector). Change the URL when you use another port.
+The default `--listen-address` port is the one in [configuration.md](../configuration.md#cost-collector). Change the URL when you use another port.
 
 ## Testing in a cluster
 

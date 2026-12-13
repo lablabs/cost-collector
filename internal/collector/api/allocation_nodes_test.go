@@ -31,7 +31,7 @@ func decodeData(t *testing.T, body string) []map[string]any {
 func TestHandlerNodeKeysLong(t *testing.T) {
 	fc := &fakeCosts{
 		allocRes: []costs.AllocationResult{{Rows: []costs.AllocationRow{nodeRow(time.Time{}, "c1", sp("system"), 1.5)}}},
-		names:    map[string]string{"t1/c1": "example"},
+		names:    map[string]string{"t1/c1": "prod-eu-west-1"},
 	}
 	rec := get(costHandler(fc, logr.Discard()), "/api/v1/analytics/allocation"+rangeQuery+"&aggregate=node_pool&cluster=c1", "one")
 	if rec.Code != 200 {
@@ -45,7 +45,7 @@ func TestHandlerNodeKeysLong(t *testing.T) {
 		t.Fatalf("rows %v", rows)
 	}
 	r := rows[0]
-	if r["kind"] != "node" || r["node_pool"] != "system" || r["cost"] != 1.5 || r["node_hours"] != float64(3) || r["cluster_name"] != "example" {
+	if r["kind"] != "node" || r["node_pool"] != "system" || r["cost"] != 1.5 || r["node_hours"] != float64(3) || r["cluster_name"] != "prod-eu-west-1" {
 		t.Fatalf("row %v", r)
 	}
 	for _, k := range []string{"pod_hours", "cpu_cost", "idle_cost"} {

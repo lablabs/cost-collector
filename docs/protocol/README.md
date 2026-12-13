@@ -40,7 +40,7 @@ Background research: [agent-collector-transport.md](../research/agent-collector-
 
 ## Transport
 
-Decided: the agent sends each report chunk with **one unary gRPC call** to the collector, or publishes to **NATS JetStream** in the collector (mode `remote-nats`). See [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md).
+Decided: the agent sends each report chunk with **one unary gRPC call** to the collector, or publishes to **NATS JetStream** in the collector (mode `remote-nats`). See [grpc.md](grpc.md) and [nats.md](nats.md).
 
 | Topic | Decision |
 |---|---|

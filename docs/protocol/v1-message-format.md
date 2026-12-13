@@ -1,6 +1,6 @@
 # Protocol v1: windowed report
 
-Status: **implemented.** The implementation plan is `docs/superpowers/plans/2026-12-03-windowed-report.md`.
+Status: **implemented.**
 
 This document replaces the earlier event model (Hello, RecordBatch, SnapshotBegin/End, UPSERT/DELETE records). That model is rejected. The reasons are in [Rejected: the event model](#rejected-the-event-model).
 
@@ -214,7 +214,7 @@ When the context ends (SIGTERM, lost leadership):
 2. A bad report: gRPC returns `InvalidArgument`. NATS terminates the message and logs `dropped`.
 3. A good report: it logs one `received` line and acks. Fields: `transport`, `tenantID`, `clusterID`, `clusterName`, `id`, `windowStart`, `windowEnd`, `observedFrom`, `observedTo`, `chunk` (`i/n`), `pods`, `nodes`, `namespaces`.
 
-When `--clickhouse-url` is set, the collector also stores each report in ClickHouse. The tables are `pod_usage`, `node_usage`, `namespace_info` and `report_log` (one row for each chunk). The design, the columns and the migrations are in [`docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md`](../superpowers/specs/2026-12-03-clickhouse-storage-design.md).
+When `--clickhouse-url` is set, the collector also stores each report in ClickHouse. The tables are `pod_usage`, `node_usage`, `namespace_info` and `report_log` (one row for each chunk). The columns are in the migrations, [`internal/collector/store/migrations`](../../internal/collector/store/migrations).
 
 ## Restart cases
 

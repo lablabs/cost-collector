@@ -486,7 +486,7 @@
     {
       "id": 3,
       "title": "Cost per hour by namespace",
-      "description": "Cost of the pods of each namespace, in USD per hour, stacked. The series __none__ and __unallocated__ are special: see the README.",
+      "description": "Cost of the pods of each namespace, in USD per hour, stacked. The series __none__ and __unallocated__ are special: see deploy/grafana/README.md.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,

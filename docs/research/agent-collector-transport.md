@@ -1,6 +1,6 @@
 # Data transport from cost-agent to cost-collector
 
-Status: research, 2026-11-30. Superseded for the transport by [the transport design](../superpowers/specs/2026-12-01-agent-collector-transport-design.md): the decision is a gRPC client stream, with NATS in part 2. All versions and dates are as of this date.
+Status: research, 2026-11-30. Superseded for the transport: the implementation uses one unary gRPC call for each report chunk, or NATS JetStream (see [grpc.md](../protocol/grpc.md) and [nats.md](../protocol/nats.md)). All versions and dates are as of this date.
 
 ## Question
 
@@ -197,7 +197,7 @@ CAST AI uses the same idea with a `Continuity-Token` header and a full snapshot 
 - **Core NATS** is at-most-once: a subscriber that is offline "never sees that message" ([core NATS](https://docs.nats.io/nats-concepts/core-nats)). Not enough alone for data that we must not lose.
 - **JetStream** gives at-least-once with acks (default AckWait 30 s), publish dedup with the `Nats-Msg-Id` header in a duplicate window (default 2 min), and exactly-once with double ack on the consumer side ([streams](https://docs.nats.io/nats-concepts/jetstream/streams), [delivery](https://docs.nats.io/learn/jetstream/delivery-and-acknowledgment)). It also has a KV store and an object store ([KV](https://docs.nats.io/nats-concepts/jetstream/key-value-store), [object store](https://docs.nats.io/nats-concepts/jetstream/obj_store)).
 - **Max payload** is 1 MB by default; the docs advise against values over 8 MB ([const.go](https://github.com/nats-io/nats-server/blob/v2.15.3/server/const.go), [configuration](https://docs.nats.io/running-a-nats-service/configuration)). A snapshot must be split into chunks.
-- **Multi-tenancy:** accounts isolate subject spaces; decentralized JWT with NKeys (operator → account → user); auth callout since v2.10 ([accounts](https://docs.nats.io/running-a-nats-service/configuration/securing_nats/accounts), [JWT](https://docs.nats.io/running-a-nats-service/configuration/securing_nats/jwt), [auth callout](https://docs.nats.io/running-a-nats-service/configuration/securing_nats/auth_callout)). This is strong, but it is a second identity system next to the platform.
+- **Multi-tenancy:** accounts isolate subject spaces; decentralized JWT with NKeys (operator → account → user); auth callout since v2.10 ([accounts](https://docs.nats.io/running-a-nats-service/configuration/securing_nats/accounts), [JWT](https://docs.nats.io/running-a-nats-service/configuration/securing_nats/jwt), [auth callout](https://docs.nats.io/running-a-nats-service/configuration/securing_nats/auth_callout)). This is strong, but it is a second identity system next to the identity provider.
 - **Firewall:** client port 4222 and leafnode port 7422 by default. Leaf nodes connect outbound and can use WebSocket (`wss`, port 443) ([leaf nodes](https://docs.nats.io/running-a-nats-service/configuration/leafnodes), [websocket.go](https://github.com/nats-io/nats-server/blob/v2.15.3/server/websocket.go)). A leaf node per customer means one more server in each customer cluster.
 - **Operations:** JetStream needs 3 or 5 servers, and R3 replication for production ([JetStream clustering](https://docs.nats.io/running-a-nats-service/configuration/clustering/jetstream_clustering)). The Helm chart has cluster and JetStream off by default ([values.yaml](https://github.com/nats-io/k8s/blob/nats-2.15.3/helm/charts/nats/values.yaml)).
 - **Behaviour when the collector is down:** JetStream keeps messages. But our agent sends state; it does not need a durable event log (see [Sync model](#2-sync-model)).
@@ -541,7 +541,7 @@ Notes on the sketch:
 
 1. Which labels must the collector receive for cost allocation? All pod labels, an allow-list in the chart, or none (namespace + owner only)? This changes the pod record between 310 and 390 bytes, and has privacy impact.
 2. Do we need the Deployment name for each pod? Then we must watch ReplicaSets or resolve owners in the agent.
-3. How fresh must the data in the platform be? This sets `--flush-interval` (proposal: 30s).
+3. How fresh must the data in the UI be? This sets `--flush-interval` (proposal: 30s).
 4. Is a bearer token per cluster enough at the start, or do customers require mTLS?
 5. Do customers use HTTP proxies for outbound traffic? Then the agent needs `HTTPS_PROXY` support (Go's default transport reads it) and we must avoid HTTP/2-only protocols.
 6. connect-go v1.21 (stable, long support) or v2.0 (new in October 2026, no migration later)?

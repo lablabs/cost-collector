@@ -2,7 +2,7 @@
 
 ## Description
 
-Kubernetes cost inventory for the Lablabs platform. Two Go applications ship in two images (one binary each) and one Helm chart:
+Kubernetes cost inventory and allocation. The repository is public. Two Go applications ship in two images (one binary each) and one Helm chart:
 
 - **cost-agent** (`cmd/cost-agent`) runs in each customer cluster. It is a read-only controller-runtime operator. It watches Nodes and Pods. It logs one record for each change that is relevant for cost.
 - **cost-collector** (`cmd/cost-collector`) runs centrally. It receives the agent data over gRPC, runs scheduled price jobs and will analyse the data.
@@ -18,7 +18,7 @@ The project is at an early step. The agent logs these records and keeps them in 
 - The Pod record links to its Node by `node_name`. A Node change does not touch Pod entries. The edge cases and their tests are listed in `docs/protocol/cost-agent-data.md` (Step 7a).
 - Cache transforms strip the fields that the agent does not use. They keep the memory small.
 - To watch a new kind: add a record type, a trigger predicate, a cache transform and a reconciler. Add a read-only rule (`get/list/watch`) to `charts/cost-collector/templates/agent/rbac.yaml`.
-- The `Dockerfile` has two final targets: `cost-agent` and `cost-collector` (default). Each image holds one binary. The chart has `agent.image` and `collector.image`; `image.registry` and `image.tag` are shared. `mise run image:push:ecr` pushes both images (amd64 by default) to ECR. `deploy/<cluster>/` has Helm values that override the images with ECR for test installs (see `deploy/README.md`) `deploy/<cluster>/ingress-values.yaml` has the optional public Ingress settings of the cluster; `EKS_HTTP_HOST` and `EKS_NATS_HOST` turn them on.
+- The `Dockerfile` has two final targets: `cost-agent` and `cost-collector` (default). Each image holds one binary. The chart has `agent.image` and `collector.image`; `image.registry` and `image.tag` are shared. The release workflow (`.github/workflows/release.yml`, tag `vX.Y.Z`) pushes both images and the chart to ghcr.io. The architecture overview is `docs/architecture.md`; the values and flag reference is `docs/configuration.md`.
 - **CLI: cobra + pflag in both apps, no viper.** The reasons are in `docs/research/cli-framework.md`. `cmd/<app>/main.go` only executes the root command. The command tree lives in `internal/<app>/app`:
   - `options.go`: one `Options` struct with `NewOptions` (defaults), `AddFlags` (registers flags only), `Validate` (all errors joined with `errors.Join`) and a converter to run-time config (`ManagerOptions`, `Logger`).
   - `command.go`: `NewRootCommand` built on `cliutil.NewRoot`, subcommands, and the run function. `RunE` calls `Validate` first.
@@ -26,7 +26,7 @@ The project is at an early step. The agent logs these records and keeps them in 
 - Flags are long, kebab-case and use `--`. The controller-runtime `--zap-*` and `--kubeconfig` flags come into the agent through `pflag.AddGoFlagSet` on a new `flag.FlagSet` (not `flag.CommandLine`).
 - A config file (`--config`) is not supported yet. When needed, decode YAML strictly into the same `Options` and apply env and flags on top (see the research doc).
 - **Protocol:** the agent sends `ReportRequest` chunks (at most 1,000 Pods each). The ack is the gRPC response or the JetStream PubAck. The proto files are in `proto/cost/v1`. The generated Go code is in `gen/go/cost/v1`. The generated API docs are in `docs/protocol/api.md`. Do not edit generated files. Run `mise run generate`. The protocol is documented in `docs/protocol/grpc.md` and `docs/protocol/nats.md`.
-- **Collector storage:** `internal/collector/store` holds the settings (`Config`, from the `--clickhouse-*` flags), the row mapping (`rows.go`), the `Writer` (insert with `insert_deduplication_token` = `<tenant_id>/<report ID>`) and the goose migrations (`migrations/*.sql`, embedded). The `migrate up|down|status` command runs them. `migrate up` uses a fast path and the table lock `_migration_lock` (`lock.go`). The chart runs `migrate up` as the init container `migrate` with the DDL user. The migrations also create the price tables (`0002`, `0003`). Only additive changes in one release. The spec is `docs/superpowers/specs/2026-12-03-clickhouse-storage-design.md`.
+- **Collector storage:** `internal/collector/store` holds the settings (`Config`, from the `--clickhouse-*` flags), the row mapping (`rows.go`), the `Writer` (insert with `insert_deduplication_token` = `<tenant_id>/<report ID>`) and the goose migrations (`migrations/*.sql`, embedded). The `migrate up|down|status` command runs them. `migrate up` uses a fast path and the table lock `_migration_lock` (`lock.go`). The chart runs `migrate up` as the init container `migrate` with the DDL user. The migrations also create the price tables (`0002`, `0003`). Only additive changes in one release.
 - **Auth:** each verifier has a mode: `jwt` (default) or `custom` (`--auth-ingest-mode`, `--auth-analytics-api-mode`, `--auth-data-api-mode`). In `custom`, `internal/authz` asks an external gRPC authorizer (`--authorizer-*`, one client for all verifiers, cache; see `docs/protocol/authorizer.md`). `internal/auth` is the JWT verifier core for gRPC and NATS. It checks the signature against a public JWK set from a file or an HTTPS URL (`source_file.go`, `source_url.go`, one reload loop in `source.go`). It checks `alg`, `kid`, `exp`, `nbf`, `iat`, `iss`, `aud`, the tenant claim and the role claim. Flags: `--auth-ingest-*` (see `docs/protocol/auth.md`). `jwks generate` and `token sign` in `internal/collector/app/devauth.go` are for development and tests only. `internal/identity` keeps `Identity`, `Principal` and `ValidSubjectToken`.
 - **Collector HTTP APIs:** `internal/collector/api` serves two APIs on `--listen-address`: the analytics API (`/api/v1/analytics/`, Grafana and services; `--analytics-api-enabled`, `--auth-analytics-api-*`, role `cost-reader`) and the data API (`/api/v1/data/`, the UI; `--data-api-enabled`, `--auth-data-api-*`, role `cost-user`). Each API has its own verifier (`Mount`). `NewHandler` (`router.go`) is the router; register routes in `analyticsRoutes` or `dataRoutes`. `Authenticate` verifies the bearer token (header; on a WebSocket upgrade also `Sec-WebSocket-Protocol: bearer.<jwt>`; never a query parameter). `RequireTenant` checks the path value `{tenant}` against the tenants of the token. Errors are JSON `{"error":"..."}`. Swagger comes from swag annotations; `mise run generate` writes `internal/collector/api/docs` (do not edit). Two enabled verifiers (ingest, analytics, data) must not accept the same tokens (`validateTokenSeparation` in `options.go`). See `docs/protocol/http-apis.md`.
 - **Collector gRPC:** `--ingest-grpc-listen` is repeatable. Its value is `tcp://<host>:<port>` (auth `token` by default) or `unix://<path>` (auth `none` by default). The code is in `internal/collector/ingest`. Auth applies only to `IngestService`. The interceptor calls the JWT verifier from `internal/auth` for `auth=token` listeners.
@@ -44,22 +44,25 @@ The project is at an early step. The agent logs these records and keeps them in 
 Everything runs through **mise** from the repo root. There is no Makefile. `mise tasks` lists every task with its description.
 
 - `mise run test` runs unit tests. They use the controller-runtime fake client and `httptest`, not envtest, so they need no cluster.
-- `mise run test:e2e` creates a kind cluster, builds and loads both images, installs the chart and runs `test/e2e` (Ginkgo, build tag `e2e`). It deletes the cluster at the end; `SKIP_CLEANUP=true` keeps it. Needs a running Docker daemon (locally: `colima start`).
+- `mise run e2e:test` creates a kind cluster, builds and loads both images, installs the chart and runs `test/e2e` (Ginkgo, build tag `e2e`). It deletes the cluster at the end; `SKIP_CLEANUP=true` keeps it. Needs a running Docker daemon (locally: `colima start`).
+- `mise run deploy` creates the kind cluster, builds and loads both images and installs the chart. `mise run undeploy` removes it.
 - `mise run test:clickhouse` runs the ClickHouse integration tests (build tag `clickhouse`: report store, price store and node cost) in a Docker container (`$CLICKHOUSE_IMAGE`). Needs a running Docker daemon.
 - `mise run build` writes binaries to `./build` (git-ignored).
 - `mise run lint` runs golangci-lint, `helm lint` and `buf lint`.
 - `mise run generate` makes the Go code and `docs/protocol/api.md` from the proto files (buf), and the Swagger document from the API annotations (swag). `mise run generate:check` fails when the committed files differ.
 - `mise run helm:template` renders the chart with each `charts/cost-collector/ci` values file into `build/helm`.
-- `mise run grafana:provision` installs or replaces the dashboards of `deploy/grafana/dashboards/` and their Infinity data source in `$GRAFANA_URL` (login and token from `.envrc`). See `deploy/grafana/README.md`.
+- `mise run grafana:provision` installs or replaces the dashboards of `deploy/grafana/dashboards/` and their Infinity data source in `$GRAFANA_URL` (`GRAFANA_*` environment variables). See `deploy/grafana/README.md`.
 
 The e2e tests read agent records from the JSON pod logs (`kubectl logs`). They reach the collector through the API server service proxy (`kubectl get --raw .../services/http:<svc>:http/proxy/...`; NATS `/jsz` on the port `monitor`). The API server service proxy strips `Authorization`. So token routes (the data API) use a curl pod: `curlInCluster` in `test/e2e/helpers_test.go`. Use these patterns for new e2e checks; they need no port-forward.
 
 ## Rules
 
+- Keep cluster-specific deploy scripts, values, hostnames, account IDs and secrets out of git. They go in `deploy/local/`, `mise.local.toml` or `.envrc` (all git-ignored).
+
 - Always use TDD: write the failing test first.
 - Write a one-sentence comment on top of every exported type and function. It states what the type or function does.
-- Run `mise run lint` and `mise run test` before you commit. Run `mise run test:e2e` when you change the chart, RBAC, the Dockerfile or the watched kinds.
-- When you add a flag, add a test for its validation, and add it to `charts/cost-collector/values.yaml`, the matching deployment template and the flag table in `README.md`. Its env variable follows from the flag name; do not add a separate one.
+- Run `mise run lint` and `mise run test` before you commit. Run `mise run e2e:test` when you change the chart, RBAC, the Dockerfile or the watched kinds.
+- When you add a flag, add a test for its validation, and add it to `charts/cost-collector/values.yaml`, the matching deployment template and the flag table in `docs/configuration.md`. Its env variable follows from the flag name; do not add a separate one.
 - Pin tool versions in `mise.toml` and action versions by commit SHA in `.github/workflows`. Renovate updates both.
 
 ## How to write
