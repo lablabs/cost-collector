@@ -84,7 +84,7 @@ The script reads these environment variables. When `GRAFANA_PASSWORD` is not set
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `GRAFANA_URL` | Grafana address | `https://host.example.com` |
+| `GRAFANA_URL` | Grafana address (required) | `https://grafana.example.com` |
 | `GRAFANA_USER` | Grafana admin user | `admin` |
 | `GRAFANA_PASSWORD` | Grafana admin password | required |
 | `GRAFANA_COLLECTOR_URL` | Collector HTTP address that Grafana can reach, for example `http://cost-collector-collector.cost-collector.svc.cluster.local:8080` | required |

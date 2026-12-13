@@ -28,4 +28,4 @@ jobs:
           install_args: go helm kubectl kind
 
       - name: Run e2e tests in kind
-        run: mise run test:e2e
+        run: mise run e2e:test

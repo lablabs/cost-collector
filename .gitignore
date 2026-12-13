@@ -30,3 +30,8 @@ go.work.sum
 # Local deploy scripts and settings (secrets, cluster names). Not shared.
 /deploy/local/
 mise.local.toml
+
+# Local agent tooling (not shared)
+.superpowers/
+.agents/
+.claude/

@@ -2,7 +2,7 @@
 
 // Package e2e tests cost-agent and cost-collector together in a kind cluster.
 //
-// Run it with `mise run test:e2e`. The task creates the cluster, builds the
+// Run it with `mise run e2e:test`. The task creates the cluster, builds the
 // image and loads it into kind before it starts this suite.
 package e2e
 

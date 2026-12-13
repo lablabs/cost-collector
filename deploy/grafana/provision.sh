@@ -9,7 +9,7 @@
 # A dashboard keeps its uid, so each run replaces the same dashboard. Dashboards outside dashboards/ do not change.
 #
 # Settings (environment). When GRAFANA_PASSWORD is not set, the script reads .envrc in the repository root.
-#   GRAFANA_URL              Grafana address. Default: https://host.example.com
+#   GRAFANA_URL              Grafana address, for example https://grafana.example.com (required)
 #   GRAFANA_USER             Grafana admin user. Default: admin
 #   GRAFANA_PASSWORD         Grafana admin password (required). It is used only in the curl calls.
 #   GRAFANA_COLLECTOR_URL    Collector HTTP address that Grafana can reach (required).
@@ -30,7 +30,7 @@ if [ -z "${GRAFANA_PASSWORD:-}" ] && [ -f "$root/.envrc" ]; then
   )"
 fi
 
-GRAFANA_URL=${GRAFANA_URL:-https://host.example.com}
+: "${GRAFANA_URL:?set GRAFANA_URL, for example https://grafana.example.com}"
 GRAFANA_URL=${GRAFANA_URL%/}
 GRAFANA_USER=${GRAFANA_USER:-admin}
 : "${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD (for example in .envrc)}"

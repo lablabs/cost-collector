@@ -5,7 +5,6 @@ helm = "4.3.2"
 kubectl = "1.37.3"
 kind = "0.33.0"
 k9s = "0.51.0"
-awscli = "2.42.4"
 jq = "1.8.1"
 pre-commit = "4.7.0"
 buf = "1.75.0"
@@ -18,53 +17,14 @@ protoc-gen-go-grpc = "1.6.2"
 # Use the Go version that mise installs. This overrides a GOTOOLCHAIN value
 # that `go env -w` stored in the user's Go env file.
 GOTOOLCHAIN = "local"
-# Local images used by image:build, kind:load and test:e2e. One image per binary.
+# Local images used by image:build, kind:load, deploy and e2e:test. One image per binary.
 IMG_AGENT = "ghcr.io/lablabs/cost-agent:dev"
 IMG_COLLECTOR = "ghcr.io/lablabs/cost-collector:dev"
 # Fake authorizer of the e2e tests (test/e2e/authorizer). image:build:authorizer builds it and kind:load loads it.
 IMG_AUTHORIZER = "cost-e2e/authorizer:dev"
-# Registry, tag and platforms of image:push:ecr (see deploy/README.md).
-# A value from the shell wins, for example `ECR_TAG=test mise run image:push:ecr`.
-ECR_REGISTRY = "{{ get_env(name='ECR_REGISTRY', default='111111111111.dkr.ecr.eu-central-1.amazonaws.com') }}"
-ECR_TAG = "{{ get_env(name='ECR_TAG', default='latest') }}"
-PUSH_PLATFORMS = "{{ get_env(name='PUSH_PLATFORMS', default='linux/amd64') }}"
-# EKS test cluster of the eks:* tasks (deploy/eks.sh). Every kubectl and helm call uses EKS_CONTEXT.
-EKS_CONTEXT = "{{ get_env(name='EKS_CONTEXT', default='arn:aws:eks:eu-west-1:111111111111:cluster/example') }}"
-EKS_VALUES_DIR = "{{ get_env(name='EKS_VALUES_DIR', default='deploy/example') }}"
-EKS_TENANT = "{{ get_env(name='EKS_TENANT', default='example') }}"
-# Optional public Ingress hosts of eks:install:* (deploy/example/ingress-values.yaml). Empty: no Ingress.
-EKS_HTTP_HOST = "{{ get_env(name='EKS_HTTP_HOST', default='') }}"
-EKS_NATS_HOST = "{{ get_env(name='EKS_NATS_HOST', default='') }}"
-# Optional agent NATS URL in remote-nats, for example wss://<EKS_NATS_HOST>:443. Empty: the in-cluster nats:// URL.
-EKS_AGENT_NATS_URL = "{{ get_env(name='EKS_AGENT_NATS_URL', default='') }}"
-# Optional ClickHouse of eks:install:* (deploy/README.md, "Store the reports in ClickHouse"). Empty: no ClickHouse.
-EKS_CLICKHOUSE_URL = "{{ get_env(name='EKS_CLICKHOUSE_URL', default='') }}"
-# Secrets Manager secrets (JSON with username and password) of the serve user and the DDL user, and their region.
-# Set the names in .envrc or mise.local.toml (git-ignored).
-EKS_CLICKHOUSE_SECRET = "{{ get_env(name='EKS_CLICKHOUSE_SECRET', default='') }}"
-EKS_CLICKHOUSE_MIGRATE_SECRET = "{{ get_env(name='EKS_CLICKHOUSE_MIGRATE_SECRET', default='') }}"
-EKS_CLICKHOUSE_SECRET_REGION = "{{ get_env(name='EKS_CLICKHOUSE_SECRET_REGION', default='eu-west-1') }}"
-# Optional IRSA role of the ServiceAccount cost-collector-esm in the remote modes. Set: the chart loads the
-# ClickHouse users with External Secrets. Empty: deploy/eks.sh copies them into Kubernetes Secrets.
-EKS_CLICKHOUSE_ESM_ROLE_ARN = "{{ get_env(name='EKS_CLICKHOUSE_ESM_ROLE_ARN', default='') }}"
-# Optional IRSA role of the collector ServiceAccount cost-collector in the remote modes. Empty: no AWS identity.
-# With EKS_CLICKHOUSE_URL it also turns on the EC2 price jobs for EKS_PRICING_REGIONS (comma-separated).
-EKS_COLLECTOR_ROLE_ARN = "{{ get_env(name='EKS_COLLECTOR_ROLE_ARN', default='') }}"
-EKS_PRICING_REGIONS = "{{ get_env(name='EKS_PRICING_REGIONS', default='eu-west-1') }}"
-# Platform collector of eks:platform:* (deploy/eks.sh install platform). In mode jwt it verifies the agent tokens
-# with the JWK set URL, issuer and audience below. Set them in .envrc or mise.local.toml (git-ignored).
-EKS_PLATFORM_NAMESPACE = "{{ get_env(name='EKS_PLATFORM_NAMESPACE', default='cost-collector') }}"
-EKS_AUTH_JWKS_URL = "{{ get_env(name='EKS_AUTH_JWKS_URL', default='') }}"
-EKS_AUTH_ISSUER = "{{ get_env(name='EKS_AUTH_ISSUER', default='') }}"
-EKS_AUTH_AUDIENCE = "{{ get_env(name='EKS_AUTH_AUDIENCE', default='cost-collector') }}"
-# Platform agent of eks:platform:*:agent. EKS_PLATFORM_TOKEN (the agent JWT) comes
-# from .envrc only; EKS_PLATFORM_TOKEN_FILE is used when it is empty. Empty window: chart default 15m.
-EKS_PLATFORM_TOKEN_FILE = "{{ get_env(name='EKS_PLATFORM_TOKEN_FILE', default='') }}"
-EKS_PLATFORM_AGENT_NAMESPACE = "{{ get_env(name='EKS_PLATFORM_AGENT_NAMESPACE', default='cost-agent') }}"
-EKS_PLATFORM_CLUSTER_NAME = "{{ get_env(name='EKS_PLATFORM_CLUSTER_NAME', default='example') }}"
-EKS_PLATFORM_REPORT_WINDOW = "{{ get_env(name='EKS_PLATFORM_REPORT_WINDOW', default='') }}"
+# kind cluster of deploy and e2e:test.
 KIND_CLUSTER = "cost-collector-e2e"
-# ClickHouse version of the integration and e2e tests. It is the 25.8 line of the platform ClickHouse.
+# ClickHouse version of the integration and e2e tests. It follows the 25.8 LTS line.
 # renovate: datasource=docker depName=clickhouse/clickhouse-server
 CLICKHOUSE_VERSION = "25.8.33.6"
 # ClickHouse image of the integration tests (test:clickhouse).
@@ -220,12 +180,12 @@ hasnot "--auth-ingest-jwks-file"
 case="remote-grpc with changed auth values"
 render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" \
   --set collector.ingest.auth.jwks.refreshInterval=5m --set collector.ingest.auth.jwks.minRefreshInterval=2m \
-  --set collector.ingest.auth.issuer=https://platform.example.com --set collector.ingest.auth.audience=cost \
+  --set collector.ingest.auth.issuer=https://issuer.example.com --set collector.ingest.auth.audience=cost \
   --set collector.ingest.auth.tenantClaim=org --set collector.ingest.auth.roleClaim=roles --set collector.ingest.auth.requiredRole=agent \
   --set 'collector.ingest.auth.algorithms={ES256}' --set collector.ingest.auth.clockSkew=30s
 has "--auth-ingest-jwks-refresh-interval=5m"
 has "--auth-ingest-jwks-min-refresh-interval=2m"
-has "--auth-ingest-issuer=https://platform.example.com"
+has "--auth-ingest-issuer=https://issuer.example.com"
 has "--auth-ingest-audience=cost"
 has "--auth-ingest-tenant-claim=org"
 has "--auth-ingest-role-claim=roles"
@@ -302,13 +262,13 @@ hasnot "--auth-analytics-api-jwks-file"
 case="remote-grpc with changed data API auth values"
 render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.dataApi.enabled=true \
   --set collector.dataApi.auth.jwks.existingSecret=api-jwks --set collector.dataApi.auth.jwks.refreshInterval=5m \
-  --set collector.dataApi.auth.jwks.minRefreshInterval=2m --set collector.dataApi.auth.issuer=https://platform.example.com \
+  --set collector.dataApi.auth.jwks.minRefreshInterval=2m --set collector.dataApi.auth.issuer=https://issuer.example.com \
   --set collector.dataApi.auth.audience=cost-ui --set collector.dataApi.auth.tenantClaim=org --set collector.dataApi.auth.roleClaim=roles \
   --set collector.dataApi.auth.requiredRole=user --set 'collector.dataApi.auth.algorithms={ES256}' --set collector.dataApi.auth.clockSkew=30s
 has "secretName: api-jwks"
 has "--auth-data-api-jwks-refresh-interval=5m"
 has "--auth-data-api-jwks-min-refresh-interval=2m"
-has "--auth-data-api-issuer=https://platform.example.com"
+has "--auth-data-api-issuer=https://issuer.example.com"
 has "--auth-data-api-audience=cost-ui"
 has "--auth-data-api-tenant-claim=org"
 has "--auth-data-api-role-claim=roles"
@@ -640,36 +600,6 @@ done
 description = "Build the local fake authorizer image $IMG_AUTHORIZER for the e2e tests"
 run = "docker build -f test/e2e/authorizer/Dockerfile -t \"$IMG_AUTHORIZER\" ."
 
-[tasks."image:push:ecr"]
-description = "Build cost-agent and cost-collector (amd64) and push them to ECR as :latest. Override with ECR_REGISTRY, ECR_TAG, PUSH_PLATFORMS"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-account="${ECR_REGISTRY%%.*}"
-region="$(echo "$ECR_REGISTRY" | cut -d. -f4)"
-# Stop before the push when the AWS credentials belong to another account.
-current="$(aws sts get-caller-identity --query Account --output text)" || {
-  echo "error: no AWS credentials. Run: export AWS_CONFIG_FILE=~/.aws/config AWS_PROFILE=shared; aws sso login" >&2
-  exit 1
-}
-if [ "$current" != "$account" ]; then
-  echo "error: AWS account is $current, the registry needs $account (check AWS_CONFIG_FILE and AWS_PROFILE)" >&2
-  exit 1
-fi
-aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
-# A multi-platform push needs a docker-container builder, not the default docker driver.
-builder=cost-collector-multiarch
-docker buildx inspect "$builder" >/dev/null 2>&1 || docker buildx create --name "$builder" --driver docker-container >/dev/null
-for target in cost-agent cost-collector; do
-  docker buildx build --builder "$builder" --platform "$PUSH_PLATFORMS" --target "$target" \
-    --build-arg VERSION="$VERSION" \
-    --build-arg COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo none)" \
-    --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    -t "$ECR_REGISTRY/$target:$ECR_TAG" --push .
-  echo "pushed $ECR_REGISTRY/$target:$ECR_TAG ($PUSH_PLATFORMS)"
-done
-"""
-
 [tasks.clean]
 description = "Remove build output"
 run = "rm -rf build"
@@ -700,8 +630,8 @@ fi
 go test -race -tags clickhouse -count=1 -timeout 10m ./internal/collector/store/... ./internal/collector/pricing/clickhouse/... ./internal/collector/costs/...
 """
 
-[tasks."test:e2e"]
-description = "Run e2e tests in a kind cluster. SKIP_CLEANUP=true keeps the cluster"
+[tasks."e2e:test"]
+description = "Run the e2e tests in a kind cluster. SKIP_CLEANUP=true keeps the cluster"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -752,67 +682,6 @@ helm upgrade --install traefik traefik/traefik --version "$TRAEFIK_CHART_VERSION
   -n traefik --create-namespace -f test/k8s/traefik-values.yaml --wait
 """
 
-# ── EKS test cluster (deploy/eks.sh, deploy/README.md) ────────
-
-[tasks."eks:template"]
-description = "Render all EKS modes (ECR images) into build/eks/ and print the install steps. With a mode (local-grpc, remote-grpc, remote-nats): print it to stdout"
-depends = ["build"]
-run = "deploy/eks.sh template"
-
-[tasks."eks:install:local-grpc"]
-description = "Install mode local-grpc in $EKS_CONTEXT: one pod, agent + collector, Unix socket"
-depends = ["build"]
-run = "deploy/eks.sh install local-grpc"
-
-[tasks."eks:install:remote-grpc"]
-description = "Install mode remote-grpc in $EKS_CONTEXT: collector (gRPC) with a JWK set and agent with a signed token"
-depends = ["build"]
-run = "deploy/eks.sh install remote-grpc"
-
-[tasks."eks:install:remote-nats"]
-description = "Install mode remote-nats in $EKS_CONTEXT: 3 NATS nodes with a JWK set and agent with a signed token"
-depends = ["build"]
-run = "deploy/eks.sh install remote-nats"
-
-[tasks."eks:platform:template"]
-description = "Render the platform collector (remote-nats, platform JWK set, public NATS) to stdout and build/eks/platform.yaml"
-depends = ["build"]
-run = "deploy/eks.sh template platform"
-
-[tasks."eks:platform:install"]
-description = "Install the platform collector in $EKS_PLATFORM_NAMESPACE of $EKS_CONTEXT with the images that are in ECR now"
-depends = ["build"]
-run = "deploy/eks.sh install platform"
-
-[tasks."eks:platform:deploy"]
-description = "Build and push both images to ECR, then install the platform collector in $EKS_PLATFORM_NAMESPACE"
-depends = ["build", "image:push:ecr"]
-run = "deploy/eks.sh install platform"
-
-[tasks."eks:platform:template:agent"]
-description = "Check the platform token and render the agent (public NATS, platform token Secret) to stdout"
-run = "deploy/eks.sh template platform-agent"
-
-[tasks."eks:platform:install:agent"]
-description = "Install cost-agent in $EKS_PLATFORM_AGENT_NAMESPACE with the platform token (EKS_PLATFORM_TOKEN), sending to wss://$EKS_NATS_HOST"
-run = "deploy/eks.sh install platform-agent"
-
-[tasks."grafana:provision"]
-description = "Install or replace the dashboards of deploy/grafana/dashboards and their Infinity data source in $GRAFANA_URL (login and token from .envrc)"
-run = "deploy/grafana/provision.sh"
-
-[tasks."eks:platform:uninstall:agent"]
-description = "Remove only the platform agent and its namespace $EKS_PLATFORM_AGENT_NAMESPACE"
-run = "deploy/eks.sh uninstall platform-agent"
-
-[tasks."eks:platform:uninstall"]
-description = "Remove the platform collector, the test agent and their namespaces from $EKS_CONTEXT"
-run = "deploy/eks.sh uninstall platform"
-
-[tasks."eks:uninstall"]
-description = "Remove all EKS test releases and their namespaces from $EKS_CONTEXT"
-run = "deploy/eks.sh uninstall"
-
 [tasks."kind:down"]
 description = "Delete the kind cluster $KIND_CLUSTER"
 run = "kind delete cluster --name \"$KIND_CLUSTER\""
@@ -831,15 +700,31 @@ printf 'FROM %s\\n' "$CLICKHOUSE_IMAGE" | docker build -q -t "$CLICKHOUSE_E2E_IM
 kind load docker-image "$IMG_AGENT" "$IMG_COLLECTOR" "$IMG_AUTHORIZER" "$CLICKHOUSE_E2E_IMAGE" --name "$KIND_CLUSTER"
 """
 
-[tasks."kind:deploy"]
-description = "Install agent + collector into the kind cluster with Helm"
-depends = ["kind:load", "kind:guard"]
+[tasks.deploy]
+description = "Create the kind cluster, build and load both images and install the chart (mode local-grpc)"
 run = """
-helm upgrade --install cost-collector charts/cost-collector \
-  --kube-context "kind-$KIND_CLUSTER" \
-  --namespace cost-collector --create-namespace \
-  --set agent.image.fullNameOverride="$IMG_AGENT" \
-  --set collector.image.fullNameOverride="$IMG_COLLECTOR" \
-  --set image.pullPolicy=Never \
+#!/usr/bin/env bash
+set -euo pipefail
+mise run kind:up
+mise run kind:guard
+mise run kind:load
+helm upgrade --install cost-collector charts/cost-collector \\
+  --kube-context "kind-$KIND_CLUSTER" \\
+  --namespace cost-collector --create-namespace \\
+  --set agent.image.fullNameOverride="$IMG_AGENT" \\
+  --set collector.image.fullNameOverride="$IMG_COLLECTOR" \\
+  --set image.pullPolicy=Never \\
   --wait
+kubectl --context "kind-$KIND_CLUSTER" -n cost-collector get pods
 """
+
+[tasks.undeploy]
+description = "Remove the chart of deploy from the kind cluster"
+depends = ["kind:guard"]
+run = "helm uninstall cost-collector --kube-context \"kind-$KIND_CLUSTER\" --namespace cost-collector --ignore-not-found"
+
+# ── Grafana ───────────────────────────────────────────────────
+
+[tasks."grafana:provision"]
+description = "Install or replace the dashboards of deploy/grafana/dashboards and their Infinity data source in $GRAFANA_URL (GRAFANA_* environment variables)"
+run = "deploy/grafana/provision.sh"
