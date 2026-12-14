@@ -14,6 +14,7 @@
 - [Deploy](#deploy)
 - [Security](#security)
 - [Development](#development)
+- [Contributing](#contributing)
 - [Release](#release)
 
 ## How it works
@@ -39,6 +40,8 @@ One Helm chart, `oci://ghcr.io/lablabs/charts/cost-collector`, installs both app
 
 In options 2 and 3, install the chart twice: the collector with `agent.enabled=false`, and an agent in each cluster with `collector.enabled=false`.
 
+**Requirements:** Kubernetes and Helm 3. For costs: ClickHouse (tested with 25.8 LTS) and nodes on AWS EC2, the only price source today. Options 2 and 3 also need an identity provider with a JWK set, or [your own authorizer](#option-b-custom-authorizer).
+
 ### Option 1: local-grpc
 
 ```bash
@@ -57,9 +60,11 @@ helm install cost-collector oci://ghcr.io/lablabs/charts/cost-collector \
   --set collector.grpc.ingress.enabled=true \
   --set 'collector.grpc.ingress.hosts[0]=cost.example.com'
 
-# Agent, in each cluster
+# Agent, in each cluster. The token comes from your identity provider.
+kubectl create namespace cost-agent
+kubectl -n cost-agent create secret generic cost-agent-token --from-literal=token="<agent token>"
 helm install cost-agent oci://ghcr.io/lablabs/charts/cost-collector \
-  --namespace cost-agent --create-namespace \
+  --namespace cost-agent \
   --set mode=remote-grpc --set collector.enabled=false \
   --set agent.transport.collectorEndpoint=dns:///cost.example.com:443 \
   --set agent.transport.tls=true \
@@ -73,7 +78,7 @@ helm install cost-agent oci://ghcr.io/lablabs/charts/cost-collector \
 # Collector: 3 pods form one NATS cluster. They share the issuer seed.
 kubectl create namespace cost-collector
 kubectl -n cost-collector create secret generic cost-collector-issuer \
-  --from-literal=seed="$(cost-collector dev-issuer-seed)"
+  --from-literal=seed="$(docker run --rm ghcr.io/lablabs/cost-collector dev-issuer-seed)"
 helm install cost-collector oci://ghcr.io/lablabs/charts/cost-collector \
   --namespace cost-collector \
   --set mode=remote-nats --set agent.enabled=false \
@@ -83,9 +88,11 @@ helm install cost-collector oci://ghcr.io/lablabs/charts/cost-collector \
   --set collector.nats.websocket.ingress.enabled=true \
   --set 'collector.nats.websocket.ingress.hosts[0]=nats.example.com'
 
-# Agent, in each cluster
+# Agent, in each cluster. The token comes from your identity provider.
+kubectl create namespace cost-agent
+kubectl -n cost-agent create secret generic cost-agent-token --from-literal=token="<agent token>"
 helm install cost-agent oci://ghcr.io/lablabs/charts/cost-collector \
-  --namespace cost-agent --create-namespace \
+  --namespace cost-agent \
   --set mode=remote-nats --set collector.enabled=false \
   --set agent.transport.natsUrl=wss://nats.example.com:443 \
   --set agent.tenantId=acme --set agent.clusterName=prod-eu \
@@ -102,6 +109,13 @@ helm install cost-agent oci://ghcr.io/lablabs/charts/cost-collector \
 | Data API (UI) | `collector.dataApi.enabled`, `collector.dataApi.auth.*` |
 
 All values have comments in [`values.yaml`](charts/cost-collector/values.yaml). Grafana dashboards: [deploy/grafana](deploy/grafana/README.md).
+
+Read the cost of last week by namespace (token with role `cost-reader`):
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://cost.example.com/api/v1/analytics/allocation?from=2026-12-07T00:00:00Z&to=2026-12-14T00:00:00Z&aggregate=namespace"
+```
 
 ## Security
 
@@ -159,6 +173,10 @@ Needs [mise](https://mise.jdx.dev) and Docker. Run `mise install` once.
 | `mise run test:clickhouse` | ClickHouse integration tests |
 
 Write a failing test first. Keep cluster-specific scripts and secrets in `deploy/local/`, `mise.local.toml` or `.envrc` (git-ignored).
+
+## Contributing
+
+Issues and pull requests are welcome. Open an issue first for a large change. Keep pull requests small, add tests, and run `mise run lint` and `mise run test`. Report a security problem privately: use **Security → Report a vulnerability** on GitHub, not a public issue.
 
 ## Release
 
