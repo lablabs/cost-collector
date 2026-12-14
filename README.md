@@ -138,16 +138,7 @@ collector:
       name: cost-collector-authorizer   # shared secret, key "token"
 ```
 
-```mermaid
-sequenceDiagram
-    participant A as agent or client
-    participant C as cost-collector
-    participant Z as your authorizer
-    A->>C: bearer token
-    C->>Z: Authorize(token, api)
-    Z-->>C: ALLOW + tenants, or DENY
-    C-->>A: accepted or rejected
-```
+<p align="center"><img src=".github/assets/custom-authorizer.svg" alt="Custom authorizer check: Verify, decision cache, Authorize call, and the answer to the caller" width="100%"></p>
 
 Start from [`authorizer.proto`](proto/cost/authz/v1/authorizer.proto) and the fake in [`test/e2e/authorizer`](test/e2e/authorizer/main.go).
 
