@@ -1,23 +1,26 @@
 {
   "prHourlyLimit": 0,
-  "extends": ["config:recommended"],
-  "labels": ["dependencies"],
+  "extends": [
+    "config:recommended"
+  ],
+  "labels": [
+    "dependencies"
+  ],
   "minimumReleaseAge": "7 days",
   "internalChecksFilter": "strict",
-
   "enabledManagers": [
     "mise",
     "github-actions",
     "custom.regex",
-    "gomod"
+    "gomod",
+    "dockerfile"
   ],
-
   "customManagers": [
     {
       "customType": "regex",
       "fileMatch": [
         "^\\.github/workflows/.*ya?ml$"
-        ],
+      ],
       "matchStrings": [
         "MISE_VERSION:\\s*(?<currentValue>\\d{4}\\.\\d{1,2}\\.\\d{1,2})"
       ],
@@ -29,7 +32,9 @@
     {
       "customType": "regex",
       "description": "Traefik Helm chart for the e2e ingress controller",
-      "fileMatch": ["^mise\\.toml$"],
+      "fileMatch": [
+        "^mise\\.toml$"
+      ],
       "matchStrings": [
         "TRAEFIK_CHART_VERSION\\s*=\\s*\"(?<currentValue>[^\"]+)\""
       ],
@@ -40,11 +45,26 @@
     {
       "customType": "regex",
       "description": "grpcurl image of the e2e tests",
-      "fileMatch": ["^test/e2e/.*\\.go$"],
+      "fileMatch": [
+        "^test/e2e/.*\\.go$"
+      ],
       "matchStrings": [
         "\"(?<depName>fullstorydev/grpcurl):(?<currentValue>v[^\"]+)\""
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "ClickHouse server image of the tests",
+      "fileMatch": [
+        "^mise\\.toml$"
+      ],
+      "matchStrings": [
+        "CLICKHOUSE_VERSION\\s*=\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "clickhouse/clickhouse-server",
+      "versioningTemplate": "loose"
     }
   ],
   "packageRules": [
@@ -55,9 +75,25 @@
         "ghcr.io/lablabs/**"
       ],
       "minimumReleaseAge": "0 days"
+    },
+    {
+      "description": "Stay on the ClickHouse 25.8 LTS line",
+      "matchPackageNames": [
+        "clickhouse/clickhouse-server"
+      ],
+      "allowedVersions": "/^25\\.8\\./"
+    },
+    {
+      "description": "Pin the Dockerfile base images by digest",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "pinDigests": true
     }
   ],
   "vulnerabilityAlerts": {
-    "addLabels": ["security"]
+    "addLabels": [
+      "security"
+    ]
   }
 }
