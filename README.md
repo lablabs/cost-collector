@@ -21,21 +21,7 @@
 - **cost-agent** runs in each cluster. It watches Nodes, Pods and Namespaces (read-only) and sends one report per window (default 15 minutes).
 - **cost-collector** runs centrally. It stores the reports in ClickHouse, loads EC2 prices, computes the node cost and serves the analytics API for Grafana.
 
-```mermaid
-flowchart LR
-    subgraph C1["Each cluster"]
-        A1[cost-agent]
-    end
-    subgraph CC["Central cluster"]
-        C[cost-collector<br/>+ embedded NATS]
-        CH[(ClickHouse)]
-    end
-    A1 -->|report + token<br/>gRPC or NATS| C
-    C --> CH
-    C -->|EC2 prices| AWS[AWS]
-    G[Grafana, services] -->|token| C
-    C -. verify token .-> IDP[JWK set or<br/>your authorizer]
-```
+<p align="center"><img src=".github/assets/architecture.svg" alt="cost-collector architecture: cost-agent, ingest, verifier, ClickHouse, jobs, APIs and the authorizer" width="100%"></p>
 
 **Cost model.** Each node gets its EC2 price (spot or on-demand) for each window. The collector splits the node cost between the pods on that node by run time. DaemonSet pods pay nothing by default (`exclude_daemonsets`).
 
