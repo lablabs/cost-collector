@@ -1,8 +1,8 @@
 # Grafana dashboard: cost allocation
 
 `cost-allocation.json` shows the cost of a cluster by namespace, workload and label.
-It reads the analytics API of the cost-collector ([cost endpoints](../../docs/protocol/http-apis.md#cost-endpoints)) with the Infinity data source.
-The model is in [cost-model.md](../../docs/protocol/cost-model.md).
+It reads the analytics API of the cost-collector (`/api/v1/analytics/allocation`) with the Infinity data source.
+The cost model is in the [README](../../README.md#how-it-works).
 
 ## Requirements
 
@@ -35,7 +35,7 @@ Never put the token in the dashboard JSON or in a repository.
 |---|---|---|
 | `cluster` | From the collector (`field=cluster`). Multi-select, with All. All sends an empty list (`allValue` is `,`), which means no filter. | Clusters to show. |
 | `namespace` | From the collector (`field=namespace`). Multi-select, with All. All sends an empty list (`allValue` is `,`), so the unallocated row stays in the answer. | Namespaces to show. |
-| `exclude_daemonsets` | `all`, `none`, `kube-system` | The DaemonSet rule. See [cost-model.md](../../docs/protocol/cost-model.md#daemonset-setting). |
+| `exclude_daemonsets` | `all`, `none`, `kube-system` | The DaemonSet rule. |
 | `step` | `15m`, `1h`, `6h`, `1d` | Bucket size of the time series. |
 
 ## Panels
@@ -111,7 +111,7 @@ The time series panels align the buckets to UTC multiples of the interval. The f
 
 ## Filter variables
 
-The API parameter `filter` takes the OpenCost filter syntax (see `docs/protocol/http-apis.md`, "Filter syntax"). Use it to limit panels and the lists of other variables by a label.
+The API parameter `filter` takes the OpenCost filter syntax (see the Swagger UI at `/api/docs/`). Use it to limit panels and the lists of other variables by a label.
 
 Example: a variable `environment` (pod label `example.com/environment`) limits the panels and the `team` list.
 

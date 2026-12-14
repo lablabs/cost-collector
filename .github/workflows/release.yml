@@ -36,7 +36,7 @@ jobs:
         uses: jdx/mise-action@9dc7d5dd454262207dea3ab5a06a3df6afc8ff26 # v3.4.1
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: go golangci-lint helm buf protoc-gen-go protoc-gen-go-grpc go:github.com/pseudomuto/protoc-gen-doc/cmd/protoc-gen-doc go:github.com/swaggo/swag/cmd/swag
+          install_args: go golangci-lint helm buf protoc-gen-go protoc-gen-go-grpc go:github.com/swaggo/swag/cmd/swag
 
       - name: Lint
         run: mise run lint
