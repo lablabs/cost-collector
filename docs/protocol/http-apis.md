@@ -21,7 +21,7 @@ The collector does not issue tokens, rotate keys or revoke tokens. It loads the 
 ## Flags
 
 Each flag has an env variable `COST_COLLECTOR_<FLAG>`, for example `COST_COLLECTOR_AUTH_ANALYTICS_API_JWKS_URL`.
-See the rows in [configuration.md](../configuration.md#cost-collector). For the chart values, see [configuration.md](../configuration.md#helm-values).
+See the cost-collector flags and the Helm values in the [README reference](../../README.md#reference).
 
 The `--auth-analytics-api-*` and `--auth-data-api-*` flags work like the `--auth-ingest-*` flags of the agents in [auth.md](auth.md).
 
@@ -335,7 +335,7 @@ The answer has this shape:
 ```
 
 `subject` is the `sub` claim, `tenants` has the tenants of the token and `expires_at` is the `exp` time.
-The default `--listen-address` port is the one in [configuration.md](../configuration.md#cost-collector). Change the URL when you use another port.
+The default `--listen-address` port is the one in the [README reference](../../README.md#command-line). Change the URL when you use another port.
 
 ## Testing in a cluster
 

@@ -35,3 +35,6 @@ mise.local.toml
 .superpowers/
 .agents/
 .claude/
+
+# archify diagram output
+.archify/

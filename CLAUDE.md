@@ -18,7 +18,7 @@ The project is at an early step. The agent logs these records and keeps them in 
 - The Pod record links to its Node by `node_name`. A Node change does not touch Pod entries. The edge cases and their tests are listed in `docs/protocol/cost-agent-data.md` (Step 7a).
 - Cache transforms strip the fields that the agent does not use. They keep the memory small.
 - To watch a new kind: add a record type, a trigger predicate, a cache transform and a reconciler. Add a read-only rule (`get/list/watch`) to `charts/cost-collector/templates/agent/rbac.yaml`.
-- The `Dockerfile` has two final targets: `cost-agent` and `cost-collector` (default). Each image holds one binary. The chart has `agent.image` and `collector.image`; `image.registry` and `image.tag` are shared. The release workflow (`.github/workflows/release.yml`, tag `vX.Y.Z`) pushes both images and the chart to ghcr.io. The architecture overview is `docs/architecture.md`; the values and flag reference is `docs/configuration.md`.
+- The `Dockerfile` has two final targets: `cost-agent` and `cost-collector` (default). Each image holds one binary. The chart has `agent.image` and `collector.image`; `image.registry` and `image.tag` are shared. The release workflow (`.github/workflows/release.yml`, tag `vX.Y.Z`) pushes both images and the chart to ghcr.io. The architecture, the deploy options, the security setup and the values and flag reference are in `README.md`. Do not add other Markdown files for now.
 - **CLI: cobra + pflag in both apps, no viper.** The reasons are in `docs/research/cli-framework.md`. `cmd/<app>/main.go` only executes the root command. The command tree lives in `internal/<app>/app`:
   - `options.go`: one `Options` struct with `NewOptions` (defaults), `AddFlags` (registers flags only), `Validate` (all errors joined with `errors.Join`) and a converter to run-time config (`ManagerOptions`, `Logger`).
   - `command.go`: `NewRootCommand` built on `cliutil.NewRoot`, subcommands, and the run function. `RunE` calls `Validate` first.
@@ -62,7 +62,7 @@ The e2e tests read agent records from the JSON pod logs (`kubectl logs`). They r
 - Always use TDD: write the failing test first.
 - Write a one-sentence comment on top of every exported type and function. It states what the type or function does.
 - Run `mise run lint` and `mise run test` before you commit. Run `mise run e2e:test` when you change the chart, RBAC, the Dockerfile or the watched kinds.
-- When you add a flag, add a test for its validation, and add it to `charts/cost-collector/values.yaml`, the matching deployment template and the flag table in `docs/configuration.md`. Its env variable follows from the flag name; do not add a separate one.
+- When you add a flag, add a test for its validation, and add it to `charts/cost-collector/values.yaml`, the matching deployment template and the flag table in the `README.md` reference. Its env variable follows from the flag name; do not add a separate one.
 - Pin tool versions in `mise.toml` and action versions by commit SHA in `.github/workflows`. Renovate updates both.
 
 ## How to write

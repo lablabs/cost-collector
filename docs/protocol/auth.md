@@ -75,7 +75,7 @@ It logs the real reason at info level with `kid` and `jti` when known. It never 
 
 ## Collector flags
 
-Each flag has an env variable `COST_COLLECTOR_<FLAG>`. See the flag table in [configuration.md](../configuration.md#cost-collector).
+Each flag has an env variable `COST_COLLECTOR_<FLAG>`. See the flag table in the [README reference](../../README.md#command-line).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -191,7 +191,7 @@ cost-agent --transport=grpc \
   --leader-elect=false
 ```
 
-For NATS, add `--ingest-nats-enabled`, `--nats-server-name` and the issuer seed to the collector. Use `--transport=nats --nats-url nats://127.0.0.1:4222` in the agent. The flags are in [configuration.md](../configuration.md#cost-collector).
+For NATS, add `--ingest-nats-enabled`, `--nats-server-name` and the issuer seed to the collector. Use `--transport=nats --nats-url nats://127.0.0.1:4222` in the agent. The flags are in the [README reference](../../README.md#command-line).
 
 To test a rotation, run `jwks generate --kid dev-2 --append` with the same output paths.
 The public file then has both keys.
