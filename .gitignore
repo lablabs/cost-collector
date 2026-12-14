@@ -1,40 +1,32 @@
-# Local build output (mise run build)
+# Build output (mise run build, mise run helm:template)
 /build/
+*.tgz
 
-# Test artifacts
+# Go test and coverage output
 *.test
 *.out
-coverage.*
 *.coverprofile
-
-# Go workspace
+coverage.*
 go.work
 go.work.sum
 
-# Packaged charts
-*.tgz
-
-# Local env and editor files
+# Local settings and secrets: never commit them
 .env
+.env.*
 .envrc
+mise.local.toml
+/deploy/local/
+
+# Editors and OS
 .idea/
 .vscode/
+*.swp
+*~
 .DS_Store
 
-# Local notes (not shared)
-.local.md
-
-# Local Grafana test files: dashboard copy, setup script and the cost-reader token
-/report/grafana/
-
-# Local deploy scripts and settings (secrets, cluster names). Not shared.
-/deploy/local/
-mise.local.toml
-
-# Local agent tooling (not shared)
-.superpowers/
+# AI agent and tool output
 .agents/
-.claude/
-
-# archify diagram output
 .archify/
+.claude/
+.playwright-mcp/
+.superpowers/
