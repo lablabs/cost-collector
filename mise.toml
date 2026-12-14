@@ -520,7 +520,7 @@ echo "helm:check: all checks passed"
 """
 
 [tasks.generate]
-description = "Generate Go code and API docs from proto files with buf, and the Swagger document with swag"
+description = "Generate Go code from proto files with buf, and the Swagger document with swag"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
