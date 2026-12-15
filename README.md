@@ -104,11 +104,34 @@ helm install cost-agent oci://ghcr.io/lablabs/charts/cost-collector \
 | What | Values |
 |---|---|
 | ClickHouse | `collector.clickhouse.url`, `collector.clickhouse.existingSecret` (serve user), `collector.clickhouse.migrate.existingSecret` (DDL user) |
-| EC2 prices | `collector.pricing.enabled`, `collector.pricing.regions`. The spot job needs `ec2:DescribeSpotPriceHistory` and `ec2:DescribeAvailabilityZones` (IRSA). |
+| EC2 prices | `collector.pricing.enabled`, `collector.pricing.regions`. The spot job needs an [IAM role](#iam-role-for-the-spot-prices). |
 | Analytics API (Grafana) | `collector.analyticsApi.enabled`, `collector.analyticsApi.auth.*` |
 | Data API (UI) | `collector.dataApi.enabled`, `collector.dataApi.auth.*` |
 
 All values have comments in [`values.yaml`](charts/cost-collector/values.yaml). Grafana dashboards: [deploy/grafana](deploy/grafana/README.md).
+
+#### IAM role for the spot prices
+
+The spot job reads prices with the AWS identity of the pod (IRSA). Create a role with this policy:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["ec2:DescribeSpotPriceHistory", "ec2:DescribeAvailabilityZones"],
+    "Resource": "*"
+  }]
+}
+```
+
+Put the role ARN on the ServiceAccount of the pod that runs the jobs: `agent.serviceAccount.annotations` in mode `local-grpc`, else `collector.serviceAccount.annotations`:
+
+```bash
+--set 'collector.serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::111111111111:role/cost-collector-pricing'
+```
+
+The on-demand job uses the public AWS price list and needs no permission.
 
 Read the cost of last week by namespace (token with role `cost-reader`):
 

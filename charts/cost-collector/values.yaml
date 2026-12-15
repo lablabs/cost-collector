@@ -450,9 +450,8 @@ collector:
       clockSkew: 1m
 
   # EC2 price jobs (all modes). They load spot and on-demand prices into ClickHouse.
-  # The spot job uses the AWS identity of the pod: put the IRSA role annotation
-  # (eks.amazonaws.com/role-arn) in agent.serviceAccount.annotations in local-grpc,
-  # else in collector.serviceAccount.annotations. See the README for the IAM policy.
+  # The spot job uses the AWS identity of the pod (IRSA). README.md, "IAM role for the spot prices",
+  # shows the policy and where to put the role annotation.
   pricing:
     # Turn on the price jobs. Needs regions and collector.clickhouse.url.
     # The jobs use the serve user of collector.clickhouse (INSERT, SELECT). The migrations create the tables.
