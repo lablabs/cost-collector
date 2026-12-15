@@ -1,4 +1,4 @@
-# Build output (mise run build, mise run helm:template)
+# Build output (mise run build, mise run test)
 /build/
 *.tgz
 

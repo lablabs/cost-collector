@@ -13,6 +13,7 @@ Coding standards for cost-collector. The project overview is in `README.md`.
 | `internal/auth`, `internal/authz`, `internal/identity` | JWT verifier, client of the external authorizer, shared `Principal` |
 | `proto/` → `gen/go/` | Protocol buffers and their generated code |
 | `charts/cost-collector` | Helm chart for both apps |
+| `test/chart` | Chart tests: `helm template` with good and bad values |
 | `test/e2e` | End-to-end tests in kind (build tag `e2e`) |
 
 ## Commands
@@ -32,7 +33,8 @@ Everything runs through mise from the repository root. `mise tasks` lists all ta
 - CLI: cobra + pflag, no viper. `RunE` calls `Validate` first. `Validate` joins all errors with `errors.Join`.
 - Settings come only from flags. Precedence: flag > env > default. `cliutil.BindEnv` maps each flag to `COST_AGENT_<FLAG>` / `COST_COLLECTOR_<FLAG>`. Do not read `os.Getenv` for settings.
 - Flags are long, kebab-case and use `--`.
-- A new flag needs: a validation test, a value in `charts/cost-collector/values.yaml` with a comment, and the matching template.
+- A new flag needs: a validation test, a value in `charts/cost-collector/values.yaml` with a comment, the matching template and a case in `test/chart`.
+- A new `fail` rule in the chart needs a case in `TestRejects` (`test/chart`).
 - A new watched kind needs: a record type, a trigger predicate, a cache transform, a reconciler and a read-only RBAC rule (`get/list/watch`) in `charts/cost-collector/templates/agent/rbac.yaml`.
 - ClickHouse migrations are additive in one release. Drop or rename in a later release.
 - A new HTTP route goes into `analyticsRoutes` or `dataRoutes` in `router.go`, with swag annotations. Errors are JSON `{"error":"..."}`.

@@ -29,9 +29,6 @@ jobs:
           version: ${{ env.MISE_VERSION }}
           install_args: go golangci-lint helm buf protoc-gen-go protoc-gen-go-grpc
 
-      - name: Download dependencies
-        run: mise run download-deps
-
       - name: Run golangci-lint and helm lint
         run: mise run lint
 

@@ -25,9 +25,9 @@ jobs:
         uses: jdx/mise-action@9dc7d5dd454262207dea3ab5a06a3df6afc8ff26 # v3.4.1
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: go
+          install_args: go helm
 
-      - name: Run unit tests
+      - name: Run unit tests and chart tests
         run: mise run test
 
       - name: Build binaries

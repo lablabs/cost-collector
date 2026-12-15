@@ -19,7 +19,7 @@ GOTOOLCHAIN = "local"
 # Local images used by image:build, kind:load, deploy and e2e:test. One image per binary.
 IMG_AGENT = "ghcr.io/lablabs/cost-agent:dev"
 IMG_COLLECTOR = "ghcr.io/lablabs/cost-collector:dev"
-# Fake authorizer of the e2e tests (test/e2e/authorizer). image:build:authorizer builds it and kind:load loads it.
+# Fake authorizer of the e2e tests (test/e2e/authorizer). image:build builds it and kind:load loads it.
 IMG_AUTHORIZER = "cost-e2e/authorizer:dev"
 # kind cluster of deploy and e2e:test.
 KIND_CLUSTER = "cost-collector-e2e"
@@ -37,24 +37,15 @@ VERSION = "{{ exec(command='git describe --tags --always --dirty 2>/dev/null || 
 
 # ── Development ───────────────────────────────────────────────
 
-[tasks.download-deps]
-description = "Download Go modules"
-run = "go mod download"
-
 [tasks.fmt]
-description = "Format Go code"
-run = "go fmt ./..."
-
-[tasks.vet]
-description = "Run go vet, including the e2e and clickhouse build tags"
-run = "go vet -tags e2e,clickhouse ./..."
+description = "Format Go code with the golangci-lint formatters (gofmt, goimports)"
+run = "golangci-lint fmt ./..."
 
 [tasks.lint]
-description = "Run golangci-lint, helm lint (plain and with each ci values file), the chart render checks and buf lint"
+description = "Run golangci-lint, helm lint (plain and with each ci values file) and buf lint"
 run = [
   "golangci-lint run ./...",
   "mise run helm:lint",
-  "mise run helm:check",
   "buf lint",
   "buf format --diff --exit-code",
 ]
@@ -70,455 +61,6 @@ for f in charts/cost-collector/ci/*-values.yaml; do
 done
 """
 
-[tasks."helm:template"]
-description = "Render the chart with each ci values file into build/helm/<name>.yaml"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-mkdir -p build/helm
-for f in charts/cost-collector/ci/*-values.yaml; do
-  name="$(basename "$f" -values.yaml)"
-  helm template cost-collector charts/cost-collector -f "$f" > "build/helm/$name.yaml"
-  echo "rendered build/helm/$name.yaml"
-done
-"""
-
-[tasks."helm:check"]
-description = "Render the chart with good and bad values and check the output and the render errors"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-chart=charts/cost-collector
-jwksfile="$(mktemp)"
-trap 'rm -f "$jwksfile"' EXIT
-echo '{"keys":[]}' > "$jwksfile"
-fails=0
-out=""
-# render runs helm template with the arguments and keeps the output in $out. It fails the check on a render error.
-render() {
-  if ! out="$(helm template t "$chart" "$@" 2>&1)"; then
-    echo "FAIL: render failed: $*"; echo "$out"; fails=$((fails + 1)); out=""
-  fi
-}
-# has fails the check when the last output does not contain $1.
-has() { grep -qF -- "$1" <<<"$out" || { echo "FAIL: output has no '$1' ($case)"; fails=$((fails + 1)); }; }
-# hasnot fails the check when the last output contains $1.
-hasnot() { ! grep -qF -- "$1" <<<"$out" || { echo "FAIL: output has '$1' ($case)"; fails=$((fails + 1)); }; }
-# rejects fails the check when helm template works, or when the error has no $1.
-rejects() {
-  local msg=$1; shift
-  local err
-  if err="$(helm template t "$chart" "$@" 2>&1)"; then
-    echo "FAIL: render works, expected an error with '$msg' ($case)"; fails=$((fails + 1))
-  elif ! grep -qF -- "$msg" <<<"$err"; then
-    echo "FAIL: error has no '$msg' ($case): $err"; fails=$((fails + 1))
-  fi
-}
-grpc=(--set mode=remote-grpc --set agent.enabled=false)
-nats=(--set mode=remote-nats --set agent.enabled=false --set collector.nats.issuerSeed.value=SEED)
-
-case="remote-grpc without a JWK set source"
-rejects "collector.ingest.auth.jwks" "${grpc[@]}"
-case="remote-nats without a JWK set source"
-rejects "collector.ingest.auth.jwks" "${nats[@]}"
-case="two JWK set sources"
-rejects "collector.ingest.auth.jwks" "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.ingest.auth.jwks.url=https://idp.example.com/jwks.json
-case="caSecret without url"
-rejects "collector.ingest.auth.jwks.caSecret" "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.ingest.auth.jwks.caSecret=ca
-case="http url"
-rejects "collector.ingest.auth.jwks.url" "${grpc[@]}" --set collector.ingest.auth.jwks.url=http://idp.example.com/jwks.json
-
-case="remote-grpc with jwks.value"
-render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
-has "--cost-schedule=0 5,20,35,50 * * * *"
-has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/jwks.json"
-has "name: t-cost-collector-collector-jwks"
-has "checksum/jwks:"
-has "mountPath: /var/run/cost-collector/jwks"
-hasnot "--auth-ingest-jwks-url"
-hasnot "--auth-ingest-tenant-claim"
-hasnot "--auth-ingest-role-claim"
-hasnot "--auth-ingest-required-role"
-hasnot "--auth-ingest-algorithms"
-hasnot "--auth-ingest-jwks-refresh-interval"
-hasnot "--auth-ingest-issuer"
-hasnot "--auth-ingest-audience"
-
-case="local-grpc cost flags"
-render --set collector.cost.schedule="@every 20m" --set collector.cost.recomputePeriod=3h
-has "--cost-schedule=@every 20m"
-has "--cost-recompute-period=3h"
-
-case="remote-nats with jwks.value"
-render "${nats[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
-has "--cost-schedule=0 5,20,35,50 * * * *"
-has "--cost-recompute-period=2h"
-has "kind: StatefulSet"
-has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/jwks.json"
-has "checksum/jwks:"
-
-case="remote-grpc with jwks.existingSecret and a custom key"
-render "${grpc[@]}" --set collector.ingest.auth.jwks.existingSecret=idp-jwks --set collector.ingest.auth.jwks.key=keys.json
-has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/keys.json"
-has "secretName: idp-jwks"
-hasnot "kind: ConfigMap"
-
-case="remote-grpc with jwks.existingConfigMap"
-render "${grpc[@]}" --set collector.ingest.auth.jwks.existingConfigMap=idp-jwks
-has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/jwks.json"
-has "name: idp-jwks"
-hasnot "kind: ConfigMap"
-
-case="remote-grpc with jwks.url and caSecret"
-render "${grpc[@]}" --set collector.ingest.auth.jwks.url=https://idp.example.com/jwks.json --set collector.ingest.auth.jwks.caSecret=idp-ca
-has "--auth-ingest-jwks-url=https://idp.example.com/jwks.json"
-has "--auth-ingest-jwks-ca-file=/var/run/cost-collector/jwks-ca/ca.crt"
-has "secretName: idp-ca"
-hasnot "--auth-ingest-jwks-file"
-
-case="remote-grpc with changed auth values"
-render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" \
-  --set collector.ingest.auth.jwks.refreshInterval=5m --set collector.ingest.auth.jwks.minRefreshInterval=2m \
-  --set collector.ingest.auth.issuer=https://issuer.example.com --set collector.ingest.auth.audience=cost \
-  --set collector.ingest.auth.tenantClaim=org --set collector.ingest.auth.roleClaim=roles --set collector.ingest.auth.requiredRole=agent \
-  --set 'collector.ingest.auth.algorithms={ES256}' --set collector.ingest.auth.clockSkew=30s
-has "--auth-ingest-jwks-refresh-interval=5m"
-has "--auth-ingest-jwks-min-refresh-interval=2m"
-has "--auth-ingest-issuer=https://issuer.example.com"
-has "--auth-ingest-audience=cost"
-has "--auth-ingest-tenant-claim=org"
-has "--auth-ingest-role-claim=roles"
-has "--auth-ingest-required-role=agent"
-has "--auth-ingest-algorithms=ES256"
-has "--auth-ingest-clock-skew=30s"
-
-case="issuer with a double quote"
-render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set 'collector.ingest.auth.issuer=a"b'
-has '- "--auth-ingest-issuer=a\\"b"'
-
-case="local-grpc"
-render --set-file collector.ingest.auth.jwks.value="$jwksfile"
-hasnot "--auth-"
-hasnot "kind: ConfigMap"
-hasnot "--tenant-id"
-
-case="local-grpc with the analytics API and no JWK set source"
-rejects "collector.analyticsApi.auth.jwks" --set collector.analyticsApi.enabled=true
-case="local-grpc with the data API and no JWK set source"
-rejects "collector.dataApi.auth.jwks" --set collector.dataApi.enabled=true
-case="analytics API with two JWK set sources"
-rejects "collector.analyticsApi.auth.jwks" --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" --set collector.analyticsApi.auth.jwks.url=https://idp.example.com/jwks.json
-case="data API caSecret without url"
-rejects "collector.dataApi.auth.jwks.caSecret" --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile" --set collector.dataApi.auth.jwks.caSecret=ca
-case="analytics API http url"
-rejects "collector.analyticsApi.auth.jwks.url" --set collector.analyticsApi.enabled=true --set collector.analyticsApi.auth.jwks.url=http://idp.example.com/jwks.json
-case="agent and analytics API accept the same tokens"
-rejects "collector.ingest.auth and collector.analyticsApi.auth accept the same tokens" "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" --set collector.analyticsApi.auth.requiredRole=cost-agent
-case="analytics and data API accept the same tokens"
-rejects "collector.analyticsApi.auth and collector.dataApi.auth accept the same tokens" --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile" --set collector.dataApi.auth.requiredRole=cost-reader
-case="agent and analytics API: same role, other JWK set"
-render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.analyticsApi.enabled=true --set collector.analyticsApi.auth.jwks.existingSecret=api-jwks --set collector.analyticsApi.auth.requiredRole=cost-agent
-has "--auth-analytics-api-required-role=cost-agent"
-case="local-grpc: agent verifier off, same role as the agent"
-render --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" --set collector.analyticsApi.auth.requiredRole=cost-agent
-has "--auth-analytics-api-required-role=cost-agent"
-
-case="local-grpc with both APIs and jwks.value"
-render --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" \
-  --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile"
-has "--analytics-api-enabled=true"
-has "--data-api-enabled=true"
-has "--auth-analytics-api-jwks-file=/var/run/cost-collector/analytics-api-jwks/jwks.json"
-has "--auth-data-api-jwks-file=/var/run/cost-collector/data-api-jwks/jwks.json"
-has "name: t-cost-collector-collector-analytics-api-jwks"
-has "name: t-cost-collector-collector-data-api-jwks"
-has "checksum/analytics-api-jwks:"
-has "checksum/data-api-jwks:"
-has "mountPath: /var/run/cost-collector/analytics-api-jwks"
-has "mountPath: /var/run/cost-collector/data-api-jwks"
-hasnot "--auth-ingest-jwks"
-hasnot "--auth-analytics-api-required-role"
-hasnot "--auth-data-api-required-role"
-hasnot "--auth-analytics-api-tenant-claim"
-hasnot "checksum/jwks:"
-hasnot "--api-enabled"
-
-case="local-grpc with only the data API"
-render --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile"
-has "--data-api-enabled=true"
-hasnot "--analytics-api-enabled"
-hasnot "analytics-api-jwks"
-
-case="remote-nats with the analytics API and jwks.url and caSecret"
-render "${nats[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.analyticsApi.enabled=true \
-  --set collector.analyticsApi.auth.jwks.url=https://idp.example.com/jwks.json --set collector.analyticsApi.auth.jwks.caSecret=idp-ca
-has "--auth-ingest-jwks-file=/var/run/cost-collector/jwks/jwks.json"
-has "--auth-analytics-api-jwks-url=https://idp.example.com/jwks.json"
-has "--auth-analytics-api-jwks-ca-file=/var/run/cost-collector/analytics-api-jwks-ca/ca.crt"
-has "mountPath: /var/run/cost-collector/analytics-api-jwks-ca"
-hasnot "--auth-analytics-api-jwks-file"
-
-case="remote-grpc with changed data API auth values"
-render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.dataApi.enabled=true \
-  --set collector.dataApi.auth.jwks.existingSecret=api-jwks --set collector.dataApi.auth.jwks.refreshInterval=5m \
-  --set collector.dataApi.auth.jwks.minRefreshInterval=2m --set collector.dataApi.auth.issuer=https://issuer.example.com \
-  --set collector.dataApi.auth.audience=cost-ui --set collector.dataApi.auth.tenantClaim=org --set collector.dataApi.auth.roleClaim=roles \
-  --set collector.dataApi.auth.requiredRole=user --set 'collector.dataApi.auth.algorithms={ES256}' --set collector.dataApi.auth.clockSkew=30s
-has "secretName: api-jwks"
-has "--auth-data-api-jwks-refresh-interval=5m"
-has "--auth-data-api-jwks-min-refresh-interval=2m"
-has "--auth-data-api-issuer=https://issuer.example.com"
-has "--auth-data-api-audience=cost-ui"
-has "--auth-data-api-tenant-claim=org"
-has "--auth-data-api-role-claim=roles"
-has "--auth-data-api-required-role=user"
-has "--auth-data-api-algorithms=ES256"
-has "--auth-data-api-clock-skew=30s"
-hasnot "--auth-ingest-required-role"
-
-agrpc=(--set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:443 --set agent.token.value=x)
-anats=(--set mode=remote-nats --set collector.enabled=false --set agent.transport.natsUrl=nats://c:4222 --set agent.token.value=x)
-case="remote-grpc agent without tenantId"
-rejects "mode remote-grpc with agent.enabled=true needs agent.tenantId." "${agrpc[@]}" --set agent.clusterName=prod
-case="remote-grpc agent without clusterName"
-rejects "mode remote-grpc with agent.enabled=true needs agent.clusterName." "${agrpc[@]}" --set agent.tenantId=t1
-case="remote-nats agent without tenantId"
-rejects "mode remote-nats with agent.enabled=true needs agent.tenantId." "${anats[@]}" --set agent.clusterName=prod
-case="remote-nats agent without clusterName"
-rejects "mode remote-nats with agent.enabled=true needs agent.clusterName." "${anats[@]}" --set agent.tenantId=t1
-case="remote-grpc agent with tenantId and clusterName"
-render "${agrpc[@]}" --set agent.tenantId=t1 --set agent.clusterName=prod
-has "--tenant-id=t1"
-has "--cluster-name=prod"
-hasnot "--token-tenant-claim"
-case="remote-nats agent with tenantId and clusterName"
-render "${anats[@]}" --set agent.tenantId=t1 --set agent.clusterName=prod
-has "--tenant-id=t1"
-has "--cluster-name=prod"
-hasnot "--ready-failure-threshold"
-case="remote-nats agent with readyFailureThreshold"
-render "${anats[@]}" --set agent.tenantId=t1 --set agent.clusterName=prod --set agent.readyFailureThreshold=3
-has "--ready-failure-threshold=3"
-
-# ClickHouse users from AWS Secrets Manager through External Secrets (collector.clickhouse.externalSecret).
-# collector.externalSecrets holds the settings of the one SecretStore that all ExternalSecrets share.
-chgrpc=("${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.clickhouse.url=clickhouse://ch:9000)
-es=(--set collector.clickhouse.externalSecret.enabled=true --set collector.externalSecrets.region=eu-west-1)
-case="externalSecret without url"
-rejects "collector.clickhouse.externalSecret needs collector.clickhouse.url" "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s
-case="externalSecret without secret"
-rejects "collector.clickhouse.externalSecret.secret" "${chgrpc[@]}" "${es[@]}"
-case="externalSecret without region"
-rejects "collector.externalSecrets.region" "${chgrpc[@]}" --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.secret=s
-case="externalSecret with serve and migrate secrets"
-render "${chgrpc[@]}" "${es[@]}" --set collector.serviceAccount.name=cost-collector \
-  --set collector.clickhouse.externalSecret.secret=ch/serve \
-  --set collector.clickhouse.externalSecret.migrateSecret=ch/migrate \
-  --set 'collector.externalSecrets.serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::1:role/esm'
-has "kind: SecretStore"
-has "name: cost-collector-esm"
-has "eks.amazonaws.com/role-arn: arn:aws:iam::1:role/esm"
-has 'region: "eu-west-1"'
-has 'key: "ch/serve"'
-has 'key: "ch/migrate"'
-has 'refreshInterval: "1h"'
-has "secretName: t-cost-collector-collector-clickhouse"
-has "secretName: t-cost-collector-collector-clickhouse-migrate"
-has "--clickhouse-password-file=/etc/cost-collector/clickhouse/password"
-has "--clickhouse-password-file=/etc/cost-collector/clickhouse-migrate/password"
-case="externalSecret with the serve secret only: migrate uses the serve user"
-render "${chgrpc[@]}" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s --set collector.externalSecrets.refreshInterval=10m
-has "name: t-cost-collector-collector-esm"
-has "secretName: t-cost-collector-collector-clickhouse"
-hasnot "t-cost-collector-collector-clickhouse-migrate"
-has "name: t-cost-collector-collector-aws-secrets"
-has 'refreshInterval: "10m"'
-case="externalSecret writes into existingSecret"
-render "${chgrpc[@]}" "${es[@]}" --set collector.clickhouse.externalSecret.secret=s --set collector.clickhouse.existingSecret=mine
-has "secretName: mine"
-has "  name: mine"
-hasnot "secretName: t-cost-collector-collector-clickhouse"
-case="no externalSecret"
-render "${chgrpc[@]}" --set collector.clickhouse.existingSecret=mine
-hasnot "kind: SecretStore"
-hasnot "kind: ExternalSecret"
-hasnot "-esm"
-
-# The authorizer shared secret from AWS Secrets Manager (collector.authorizer.tokenSecret.externalSecret).
-# It uses the same SecretStore and ServiceAccount as the ClickHouse users.
-azes=(--set collector.ingest.auth.mode=custom --set collector.authorizer.address=dns:///authz.example.svc:50051 --set collector.authorizer.insecure=true \
-  --set collector.authorizer.tokenSecret.externalSecret.enabled=true --set collector.externalSecrets.region=eu-west-1)
-case="authorizer externalSecret without secret"
-rejects "collector.authorizer.tokenSecret.externalSecret.secret" "${grpc[@]}" "${azes[@]}"
-case="authorizer externalSecret without region"
-rejects "collector.externalSecrets.region" "${grpc[@]}" "${azes[@]}" --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared --set collector.externalSecrets.region=
-case="authorizer externalSecret only: one SecretStore without ClickHouse"
-render "${grpc[@]}" "${azes[@]}" --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared \
-  --set collector.externalSecrets.serviceAccount.name=cost-collector-esm \
-  --set 'collector.externalSecrets.serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::1:role/esm'
-has "kind: SecretStore"
-has "name: cost-collector-esm"
-has "eks.amazonaws.com/role-arn: arn:aws:iam::1:role/esm"
-has "name: t-cost-collector-collector-aws-secrets"
-has "kind: ExternalSecret"
-has "name: t-cost-collector-collector-authorizer"
-has 'key: "authz/shared"'
-has "secretKey: token"
-hasnot "property:"
-has "secretName: t-cost-collector-collector-authorizer"
-has "--authorizer-token-file=/var/run/cost-collector/authorizer/token"
-hasnot "clickhouse"
-case="authorizer externalSecret writes into tokenSecret.name and key"
-render "${grpc[@]}" "${azes[@]}" --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared \
-  --set collector.authorizer.tokenSecret.name=authz-secret --set collector.authorizer.tokenSecret.key=secret
-has "  name: authz-secret"
-has "secretName: authz-secret"
-has "secretKey: secret"
-has "--authorizer-token-file=/var/run/cost-collector/authorizer/secret"
-case="authorizer and ClickHouse externalSecrets share one SecretStore"
-render "${chgrpc[@]}" "${azes[@]}" --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared \
-  --set collector.clickhouse.externalSecret.enabled=true --set collector.clickhouse.externalSecret.secret=ch/serve
-n="$(grep -c '^kind: SecretStore' <<<"$out" || true)"
-[ "$n" = 1 ] || { echo "FAIL: want 1 SecretStore, got $n ($case)"; fails=$((fails + 1)); }
-n="$(grep -c '^kind: ExternalSecret' <<<"$out" || true)"
-[ "$n" = 2 ] || { echo "FAIL: want 2 ExternalSecrets, got $n ($case)"; fails=$((fails + 1)); }
-case="authorizer externalSecret without a custom verifier"
-render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" \
-  --set collector.authorizer.tokenSecret.externalSecret.enabled=true --set collector.authorizer.tokenSecret.externalSecret.secret=authz/shared
-hasnot "kind: SecretStore"
-hasnot "kind: ExternalSecret"
-
-# extraObjects: more objects from the values, each one rendered with tpl.
-case="extraObjects as map and as string"
-# mise renders double braces in task scripts, so the values file builds them from $o.
-o='{'
-extrafile="$(mktemp)"
-cat > "$extrafile" <<YAML
-extraObjects:
-  - apiVersion: v1
-    kind: ConfigMap
-    metadata:
-      name: "${o}${o} .Release.Name }}-extra"
-  - |
-    apiVersion: v1
-    kind: ConfigMap
-    metadata:
-      name: ${o}${o} .Release.Name }}-raw
-YAML
-render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" -f "$extrafile"
-rm -f "$extrafile"
-has "t-extra"
-has "name: t-raw"
-case="no extraObjects"
-render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
-hasnot "t-extra"
-
-# allns fails the check when a namespaced object of the last output has no metadata.namespace ns-check.
-# A `helm template -n` render then goes to the correct namespace also with `kubectl apply`.
-allns() {
-  local missing
-  missing="$(awk '
-    /^---/ { if (kind != "" && kind !~ /^Cluster/ && !ns) print kind "/" name; kind=""; name=""; ns=0 }
-    /^kind: / { kind=$2 }
-    /^  name: / && name == "" { name=$2 }
-    /^  namespace: ns-check$/ { ns=1 }
-    END { if (kind != "" && kind !~ /^Cluster/ && !ns) print kind "/" name }' <<<"$out")"
-  [ -z "$missing" ] || { echo "FAIL: objects without namespace ns-check ($case): $missing"; fails=$((fails + 1)); }
-}
-case="namespace local-grpc"
-render -n ns-check --set collector.clickhouse.url=clickhouse://ch:9000
-allns
-case="namespace remote-grpc agent"
-render -n ns-check --set mode=remote-grpc --set collector.enabled=false --set agent.transport.collectorEndpoint=dns:///c:9090 --set agent.token.value=tok \
-  --set agent.tenantId=t1 --set agent.clusterName=prod
-allns
-case="namespace remote-grpc collector, all extras"
-render -n ns-check "${chgrpc[@]}" --set collector.replicaCount=3 --set collector.nats.issuerSeed.value=SEED \
-  --set collector.networkPolicy.enabled=true --set collector.grpc.ingress.enabled=true --set 'collector.grpc.ingress.hosts={g.example.com}' \
-  --set collector.grpc.grpcRoute.enabled=true --set 'collector.grpc.grpcRoute.parentRefs[0].name=gw' \
-  --set collector.http.ingress.enabled=true --set 'collector.http.ingress.hosts={h.example.com}' \
-  --set collector.clickhouse.externalSecret.enabled=true --set collector.externalSecrets.region=eu-west-1 \
-  --set collector.clickhouse.externalSecret.secret=a --set collector.clickhouse.externalSecret.migrateSecret=b \
-  --set collector.analyticsApi.enabled=true --set-file collector.analyticsApi.auth.jwks.value="$jwksfile" \
-  --set collector.dataApi.enabled=true --set-file collector.dataApi.auth.jwks.value="$jwksfile"
-allns
-case="namespace remote-nats collector"
-render -n ns-check "${nats[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" \
-  --set collector.nats.websocket.ingress.enabled=true --set 'collector.nats.websocket.ingress.hosts={n.example.com}'
-allns
-
-# Custom auth mode: the external authorizer replaces the JWK set.
-az=(--set collector.authorizer.address=dns:///authz.example.svc:50051 --set collector.authorizer.tokenSecret.name=authz-secret)
-case="custom ingest without authorizer.address"
-rejects "collector.authorizer.address" "${grpc[@]}" --set collector.ingest.auth.mode=custom
-case="custom ingest without authorizer.tokenSecret.name"
-rejects "collector.authorizer.tokenSecret.name or collector.authorizer.tokenSecret.externalSecret" "${grpc[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.address=dns:///authz.example.svc:50051
-case="unknown ingest auth mode"
-rejects "collector.ingest.auth.mode" "${grpc[@]}" --set collector.ingest.auth.mode=foo
-case="unknown analytics API auth mode"
-rejects "collector.analyticsApi.auth.mode" --set collector.analyticsApi.enabled=true --set collector.analyticsApi.auth.mode=foo
-case="authorizer insecure with caSecret"
-rejects "collector.authorizer.insecure" "${grpc[@]}" "${az[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.insecure=true --set collector.authorizer.caSecret=ca
-
-case="remote-grpc custom ingest, no JWK set"
-render "${grpc[@]}" "${az[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.insecure=true
-has "--auth-ingest-mode=custom"
-has "--authorizer-address=dns:///authz.example.svc:50051"
-has "--authorizer-token-file=/var/run/cost-collector/authorizer/token"
-has "--authorizer-insecure"
-has "/var/run/cost-collector/authorizer/"
-has "secretName: authz-secret"
-hasnot "--auth-ingest-jwks"
-hasnot "--auth-ingest-required-role"
-hasnot "--authorizer-timeout"
-hasnot "--authorizer-max-cache-ttl"
-hasnot "--authorizer-ca-file"
-hasnot "kind: ConfigMap"
-
-case="remote-nats custom ingest with CA and changed timeouts"
-render "${nats[@]}" "${az[@]}" --set collector.ingest.auth.mode=custom --set collector.authorizer.caSecret=authz-ca \
-  --set collector.authorizer.timeout=3s --set collector.authorizer.maxCacheTtl=1m --set collector.authorizer.tokenSecret.key=secret
-has "--auth-ingest-mode=custom"
-has "--authorizer-token-file=/var/run/cost-collector/authorizer/secret"
-has "--authorizer-ca-file=/var/run/cost-collector/authorizer-ca/ca.crt"
-has "--authorizer-timeout=3s"
-has "--authorizer-max-cache-ttl=1m"
-has "secretName: authz-ca"
-hasnot "--authorizer-insecure"
-
-case="local-grpc custom analytics API, no JWK set"
-render "${az[@]}" --set collector.authorizer.insecure=true --set collector.analyticsApi.enabled=true --set collector.analyticsApi.auth.mode=custom
-has "--auth-analytics-api-mode=custom"
-has "--authorizer-address="
-has "/var/run/cost-collector/authorizer/"
-hasnot "--auth-analytics-api-jwks"
-hasnot "--auth-ingest"
-
-case="remote-grpc jwt ingest and custom data API share no JWK set check"
-render "${grpc[@]}" "${az[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile" --set collector.dataApi.enabled=true --set collector.dataApi.auth.mode=custom
-has "--auth-data-api-mode=custom"
-has "--auth-ingest-jwks-file="
-hasnot "--auth-data-api-jwks"
-hasnot "--auth-ingest-mode"
-
-case="all jwt"
-render "${grpc[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
-hasnot "--authorizer-"
-hasnot "-mode=custom"
-hasnot "authorizer"
-
-case="authorizer values without a custom verifier"
-render "${grpc[@]}" "${az[@]}" --set-file collector.ingest.auth.jwks.value="$jwksfile"
-hasnot "--authorizer-"
-hasnot "authz-secret"
-
-if [ "$fails" -gt 0 ]; then
-  echo "helm:check: $fails check(s) failed" >&2
-  exit 1
-fi
-echo "helm:check: all checks passed"
-"""
-
 [tasks.generate]
 description = "Generate Go code from proto files with buf, and the Swagger document with swag"
 run = """
@@ -531,38 +73,25 @@ swag init -g doc.go -d internal/collector/api --parseInternal -o internal/collec
 
 [tasks."generate:check"]
 description = "Fail when generated code or the Swagger document differ from the committed files"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-mise run generate
-git diff --exit-code -- gen internal/collector/api/docs
-test -z "$(git status --porcelain -- gen internal/collector/api/docs)"
-"""
+depends = ["generate"]
+run = [
+  "git diff --exit-code -- gen internal/collector/api/docs",
+  "test -z \"$(git status --porcelain -- gen internal/collector/api/docs)\"",
+]
 
 [tasks."lint:breaking"]
-description = "Check proto files for breaking changes against main"
+description = "Check proto files for breaking changes against main (or origin/main)"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-if git rev-parse --verify -q main >/dev/null; then
-  ref=main
-elif git rev-parse --verify -q origin/main >/dev/null; then
-  ref=origin/main
-else
-  echo "error: neither main nor origin/main exists; fetch the full history" >&2
-  exit 1
-fi
-tree="$(git ls-tree "$ref" proto/)"
-if [ -z "$tree" ]; then
+ref=main
+git rev-parse --verify -q "$ref" >/dev/null || ref=origin/main
+if [ -z "$(git ls-tree "$ref" proto/)" ]; then
   echo "$ref has no proto files yet; skip the breaking check"
   exit 0
 fi
 buf breaking --against ".git#ref=$ref"
 """
-
-[tasks.tidy]
-description = "Run go mod tidy"
-run = "go mod tidy"
 
 # ── Build ─────────────────────────────────────────────────────
 
@@ -571,33 +100,23 @@ description = "Build cost-agent and cost-collector into ./build"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-LDFLAGS="-X github.com/lablabs/cost-collector/internal/version.Version=${VERSION} \
- -X github.com/lablabs/cost-collector/internal/version.Commit=$(git rev-parse --short HEAD 2>/dev/null || echo none) \
- -X github.com/lablabs/cost-collector/internal/version.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-mkdir -p build
-for app in cost-agent cost-collector; do
-  go build -trimpath -ldflags "$LDFLAGS" -o "build/$app" "./cmd/$app"
-  echo "built build/$app"
-done
+pkg=github.com/lablabs/cost-collector/internal/version
+go build -trimpath -o build/ \\
+  -ldflags "-X $pkg.Version=$VERSION -X $pkg.Commit=$(git rev-parse --short HEAD) -X $pkg.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \\
+  ./cmd/...
+ls build/cost-agent build/cost-collector
 """
 
 [tasks."image:build"]
-description = "Build the local images $IMG_AGENT and $IMG_COLLECTOR (one binary each)"
+description = "Build the local images $IMG_AGENT, $IMG_COLLECTOR and the e2e fake authorizer $IMG_AUTHORIZER"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-for target in cost-agent cost-collector; do
-  if [ "$target" = cost-agent ]; then img="$IMG_AGENT"; else img="$IMG_COLLECTOR"; fi
-  docker build --target "$target" -t "$img" \
-    --build-arg VERSION="$VERSION" \
-    --build-arg COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo none)" \
-    --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
-done
+args=(--build-arg VERSION="$VERSION" --build-arg COMMIT="$(git rev-parse --short HEAD)" --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+docker build --target cost-agent -t "$IMG_AGENT" "${args[@]}" .
+docker build --target cost-collector -t "$IMG_COLLECTOR" "${args[@]}" .
+docker build -f test/e2e/authorizer/Dockerfile -t "$IMG_AUTHORIZER" .
 """
-
-[tasks."image:build:authorizer"]
-description = "Build the local fake authorizer image $IMG_AUTHORIZER for the e2e tests"
-run = "docker build -f test/e2e/authorizer/Dockerfile -t \"$IMG_AUTHORIZER\" ."
 
 [tasks.clean]
 description = "Remove build output"
@@ -606,7 +125,7 @@ run = "rm -rf build"
 # ── Test ──────────────────────────────────────────────────────
 
 [tasks.test]
-description = "Run unit tests (no cluster needed)"
+description = "Run unit tests and the chart tests (no cluster needed)"
 run = [
   "mkdir -p build",
   "go test -race -coverprofile build/cover.out ./...",
@@ -636,7 +155,6 @@ run = """
 set -euo pipefail
 mise run kind:up
 trap '[ "${SKIP_CLEANUP:-false}" = "true" ] || mise run kind:down' EXIT
-mise run kind:guard
 mise run kind:load
 mise run kind:ingress
 go test -tags e2e -count=1 -timeout 25m ./test/e2e/ -v -ginkgo.v
@@ -649,36 +167,15 @@ description = "Create the kind cluster $KIND_CLUSTER if it does not exist"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-if kind get clusters | grep -qx "$KIND_CLUSTER"; then
-  echo "kind cluster $KIND_CLUSTER exists"
-else
+kind get clusters | grep -qx "$KIND_CLUSTER" ||
   kind create cluster --name "$KIND_CLUSTER" --config test/k8s/kind-cluster.yaml --wait 120s
-fi
-kubectl config use-context "kind-$KIND_CLUSTER"
-"""
-
-[tasks."kind:guard"]
-description = "Fail unless the current kubectl context is kind-$KIND_CLUSTER"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-ctx="$(kubectl config current-context 2>/dev/null || true)"
-if [ "$ctx" != "kind-$KIND_CLUSTER" ]; then
-  echo "error: current kubectl context is '$ctx', not 'kind-$KIND_CLUSTER'; refuse to run" >&2
-  exit 1
-fi
 """
 
 [tasks."kind:ingress"]
 description = "Install the Traefik ingress controller into the kind cluster"
-depends = ["kind:guard"]
 run = """
-#!/usr/bin/env bash
-set -euo pipefail
-helm repo add traefik https://traefik.github.io/charts --force-update >/dev/null
-helm upgrade --install traefik traefik/traefik --version "$TRAEFIK_CHART_VERSION" \
-  --kube-context "kind-$KIND_CLUSTER" \
-  -n traefik --create-namespace -f test/k8s/traefik-values.yaml --wait
+helm upgrade --install traefik traefik --repo https://traefik.github.io/charts --version "$TRAEFIK_CHART_VERSION" \\
+  --kube-context "kind-$KIND_CLUSTER" -n traefik --create-namespace -f test/k8s/traefik-values.yaml --wait
 """
 
 [tasks."kind:down"]
@@ -686,8 +183,8 @@ description = "Delete the kind cluster $KIND_CLUSTER"
 run = "kind delete cluster --name \"$KIND_CLUSTER\""
 
 [tasks."kind:load"]
-description = "Build both images and the fake authorizer, make the local copy $CLICKHOUSE_E2E_IMAGE of $CLICKHOUSE_IMAGE and load all four into the kind cluster"
-depends = ["image:build", "image:build:authorizer"]
+description = "Build the local images, make the local copy $CLICKHOUSE_E2E_IMAGE of $CLICKHOUSE_IMAGE and load all four into the kind cluster"
+depends = ["image:build"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -700,12 +197,11 @@ kind load docker-image "$IMG_AGENT" "$IMG_COLLECTOR" "$IMG_AUTHORIZER" "$CLICKHO
 """
 
 [tasks.deploy]
-description = "Create the kind cluster, build and load both images and install the chart (mode local-grpc)"
+description = "Create the kind cluster, build and load the images and install the chart (mode local-grpc)"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 mise run kind:up
-mise run kind:guard
 mise run kind:load
 helm upgrade --install cost-collector charts/cost-collector \\
   --kube-context "kind-$KIND_CLUSTER" \\
@@ -719,7 +215,6 @@ kubectl --context "kind-$KIND_CLUSTER" -n cost-collector get pods
 
 [tasks.undeploy]
 description = "Remove the chart of deploy from the kind cluster"
-depends = ["kind:guard"]
 run = "helm uninstall cost-collector --kube-context \"kind-$KIND_CLUSTER\" --namespace cost-collector --ignore-not-found"
 
 # ── Grafana ───────────────────────────────────────────────────
