@@ -61,27 +61,23 @@ func (b *logBuf) waitFor(t *testing.T, sub string, n int) {
 	}
 }
 
-// startServer serves ingest on l until the returned cancel runs and the server has stopped.
-func startServer(t *testing.T, spec string, l net.Listener, v identity.Verifier, log logr.Logger) (stop func()) {
+// startServer serves ingest on l until the test ends. The cleanup waits until the server has stopped.
+func startServer(t *testing.T, spec string, l net.Listener, v identity.Verifier, log logr.Logger) {
 	t.Helper()
 	ls, err := ingest.ParseListenSpec(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
+	done := make(chan struct{})
 	go func() {
-		done <- ingest.ServeListeners(ctx, log, []ingest.Listener{{Spec: ls, L: l}}, v, store.Nop{}, time.Second)
+		defer close(done)
+		_ = ingest.ServeListeners(ctx, log, []ingest.Listener{{Spec: ls, L: l}}, v, store.Nop{}, time.Second)
 	}()
-	var once sync.Once
-	stop = func() {
-		once.Do(func() {
-			cancel()
-			<-done
-		})
-	}
-	t.Cleanup(stop)
-	return stop
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 }
 
 // testReport returns a valid one-chunk report.

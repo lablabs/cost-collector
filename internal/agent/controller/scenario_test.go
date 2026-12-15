@@ -2,13 +2,14 @@ package controller
 
 import (
 	"context"
-	"github.com/lablabs/cost-collector/internal/agent/ledger"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/lablabs/cost-collector/internal/agent/ledger"
 )
 
 // scenario runs a Pod reconciler and a Node reconciler on one fake client, and writes both logs to one list.

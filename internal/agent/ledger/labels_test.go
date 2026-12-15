@@ -13,7 +13,7 @@ func TestLabelFilter(t *testing.T) {
 		"example.com/x-hash":       "1",
 		"job-name":                 "backup-1",
 		"my-job-name-x":            "keep",
-		"acme.io/service":     "search",
+		"acme.io/service":          "search",
 	}
 	tests := []struct {
 		name     string

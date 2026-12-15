@@ -219,7 +219,7 @@ func (l *Ledger) Build(p BuildParams) []*costv1.ReportRequest {
 			ClusterId:    p.ClusterID,
 			ClusterName:  p.ClusterName,
 			ChunkIndex:   uint32(i),
-			ChunkCount:   uint32(len(bounds)),
+			ChunkCount:   uint32(len(bounds)), //nolint:gosec // A report has few chunks.
 			Pods:         pods[b[0]:b[1]:b[1]],
 		}
 		if i == 0 {
@@ -316,7 +316,7 @@ func runSeconds(start, ended time.Time, p BuildParams) (uint32, bool) {
 	if !end.After(start) {
 		return 0, false
 	}
-	return uint32(end.Sub(start) / time.Second), true
+	return uint32(end.Sub(start) / time.Second), true //nolint:gosec // The run time is at most one window.
 }
 
 // optTime converts t to a proto timestamp, or nil when t is zero.

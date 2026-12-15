@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"github.com/lablabs/cost-collector/internal/agent/ledger"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	"github.com/lablabs/cost-collector/internal/agent/ledger"
 )
 
 func TestNodeReconcileAddedUpdatedRemoved(t *testing.T) {

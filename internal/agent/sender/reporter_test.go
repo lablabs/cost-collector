@@ -167,7 +167,8 @@ type reporterRun struct {
 	sender *fakeReportSender
 	ledger *ledger.Ledger
 	cancel context.CancelFunc
-	done   chan error
+	done   chan struct{} // closed when Start returns
+	err    error         // result of Start, valid after done is closed
 }
 
 func noSeed(context.Context, *ledger.Ledger) error { return nil }
@@ -186,8 +187,11 @@ func startReporter(t *testing.T, cfg ReporterConfig, s *fakeReportSender, l *led
 		t.Fatal("NeedLeaderElection = false")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &reporterRun{clock: c, sender: s, ledger: l, cancel: cancel, done: make(chan error, 1)}
-	go func() { run.done <- r.Start(ctx) }()
+	run := &reporterRun{clock: c, sender: s, ledger: l, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		run.err = r.Start(ctx)
+		close(run.done)
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -204,9 +208,8 @@ func (r *reporterRun) stop(t *testing.T) error {
 	t.Helper()
 	r.cancel()
 	select {
-	case err := <-r.done:
-		r.done <- err
-		return err
+	case <-r.done:
+		return r.err
 	case <-time.After(5 * time.Second):
 		t.Fatal("Start did not return")
 		return nil

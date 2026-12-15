@@ -2,8 +2,6 @@ package controller
 
 import (
 	"context"
-	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
-	"github.com/lablabs/cost-collector/internal/agent/ledger"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +14,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	costv1 "github.com/lablabs/cost-collector/gen/go/cost/v1"
+	"github.com/lablabs/cost-collector/internal/agent/ledger"
 )
 
 // captureLogger returns a logger that appends each line to lines.

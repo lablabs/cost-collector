@@ -98,7 +98,7 @@ func tlsCredentials(caFile string) (credentials.TransportCredentials, error) {
 
 // loadCAPool reads the PEM CA bundle in caFile into a certificate pool.
 func loadCAPool(caFile string) (*x509.CertPool, error) {
-	pem, err := os.ReadFile(caFile)
+	pem, err := os.ReadFile(caFile) //nolint:gosec // The operator sets the path with a flag.
 	if err != nil {
 		return nil, fmt.Errorf("read CA file: %w", err)
 	}
