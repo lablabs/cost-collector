@@ -17,6 +17,7 @@ import (
 	"github.com/lablabs/cost-collector/internal/auth"
 	"github.com/lablabs/cost-collector/internal/authz"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
+	"github.com/lablabs/cost-collector/internal/collector/natsserver"
 	"github.com/lablabs/cost-collector/internal/collector/store"
 )
 
@@ -54,7 +55,9 @@ type NATSOptions struct {
 	StoreDir        string
 	StreamReplicas  int
 	IssuerSeedFile  string
-	MonitorListen   string
+	// IssuerSeedFormat is the format of IssuerSeedFile: nkey or secret (natsserver.SeedFormat).
+	IssuerSeedFormat string
+	MonitorListen    string
 }
 
 // Auth modes of a verifier: jwt checks the token against a JWK set, custom asks the external authorizer.
@@ -125,10 +128,11 @@ func NewOptions() *Options {
 			firstLoadAPIMsg, "auth-data-api", true)},
 		Authorizer: AuthorizerOptions{Timeout: defaultAuthorizerTimeout, MaxCacheTTL: defaultAuthorizerMaxCacheTTL},
 		NATS: NATSOptions{
-			ClientListen:   ":4222",
-			ClusterName:    "cost",
-			StoreDir:       "/data/nats",
-			StreamReplicas: 1,
+			ClientListen:     ":4222",
+			ClusterName:      "cost",
+			StoreDir:         "/data/nats",
+			StreamReplicas:   1,
+			IssuerSeedFormat: string(natsserver.SeedFormatNKey),
 		},
 		Cost: CostOptions{
 			Schedule:        "0 5,20,35,50 * * * *",
@@ -416,8 +420,12 @@ func (o *Options) addNATSFlags(fs *pflag.FlagSet) {
 	fs.IntVar(&n.StreamReplicas, "nats-stream-replicas", n.StreamReplicas,
 		"Replicas of the ingest stream and the job stream: 1, 3 or 5. Must not be larger than the node count.")
 	fs.StringVar(&n.IssuerSeedFile, "nats-callout-issuer-seed-file", n.IssuerSeedFile,
-		"File with the account NKey seed that signs callout answers and makes the route password. "+
-			"Required with --ingest-nats-enabled or --nats-cluster-listen.")
+		"File with the issuer seed that signs callout answers and makes the route password. "+
+			"--nats-callout-issuer-seed-format sets its format. Required with --ingest-nats-enabled or --nats-cluster-listen.")
+	fs.StringVar(&n.IssuerSeedFormat, "nats-callout-issuer-seed-format", n.IssuerSeedFormat,
+		"Format of --nats-callout-issuer-seed-file: nkey (an account NKey seed SA..., for example from dev-issuer-seed) or "+
+			"secret (a random secret of at least 32 bytes, for example from openssl rand -hex 32; the account key is derived "+
+			"from it with HKDF-SHA256). All nodes must use the same file and format.")
 	fs.StringVar(&n.MonitorListen, "nats-monitor-listen", n.MonitorListen,
 		"Address of the NATS HTTP monitoring port, for example :8222. Empty disables it.")
 }
@@ -433,6 +441,11 @@ func (n *NATSOptions) validate() []error {
 		if n.IssuerSeedFile == "" {
 			errs = append(errs, errors.New("--nats-callout-issuer-seed-file is required when --ingest-nats-enabled or --nats-cluster-listen is set"))
 		}
+	}
+	switch natsserver.SeedFormat(n.IssuerSeedFormat) {
+	case "", natsserver.SeedFormatNKey, natsserver.SeedFormatSecret:
+	default:
+		errs = append(errs, fmt.Errorf("invalid --nats-callout-issuer-seed-format %q: use nkey or secret", n.IssuerSeedFormat))
 	}
 	nodes := 1
 	if len(n.Routes) > 0 {

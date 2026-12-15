@@ -262,6 +262,9 @@ func TestValidateNATS(t *testing.T) {
 		{"valid three routes", func(o *Options) {}, ""},
 		{"no server name", func(o *Options) { o.NATS.ServerName = "" }, "--nats-server-name"},
 		{"no issuer seed file", func(o *Options) { o.NATS.IssuerSeedFile = "" }, "--nats-callout-issuer-seed-file"},
+		{"issuer seed format secret", func(o *Options) { o.NATS.IssuerSeedFormat = "secret" }, ""},
+		{"issuer seed format nkey", func(o *Options) { o.NATS.IssuerSeedFormat = "nkey" }, ""},
+		{"bad issuer seed format", func(o *Options) { o.NATS.IssuerSeedFormat = "pem" }, "--nats-callout-issuer-seed-format"},
 		{"replicas 2", func(o *Options) { o.NATS.StreamReplicas = 2 }, "1, 3 or 5"},
 		{"replicas 3 without routes", func(o *Options) {
 			o.NATS.Routes = nil

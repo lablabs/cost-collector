@@ -36,6 +36,9 @@ var (
 	// azes is a custom ingest verifier with the authorizer shared secret from AWS Secrets Manager.
 	azes = set("collector.ingest.auth.mode=custom", "collector.authorizer.address=dns:///authz.example.svc:50051", "collector.authorizer.insecure=true",
 		"collector.authorizer.tokenSecret.externalSecret.enabled=true", "collector.externalSecrets.region=eu-west-1")
+	// natsES is remote-nats with the issuer seed from AWS Secrets Manager.
+	natsES = join(set("mode=remote-nats", "agent.enabled=false", "collector.nats.issuerSeed.externalSecret.enabled=true",
+		"collector.externalSecrets.region=eu-west-1"), jwks)
 	// esmRole sets the IAM role annotation of the External Secrets ServiceAccount.
 	esmRole = set(`collector.externalSecrets.serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::1:role/esm`)
 )
@@ -139,6 +142,14 @@ func TestRejects(t *testing.T) {
 		{
 			"authorizer externalSecret without region",
 			join(grpc, azes, set("collector.authorizer.tokenSecret.externalSecret.secret=authz/shared", "collector.externalSecrets.region=")),
+			"collector.externalSecrets.region",
+		},
+
+		{"issuerSeed externalSecret without secret", natsES, "collector.nats.issuerSeed.externalSecret.secret"},
+		{"issuerSeed with an unknown format", join(nats, jwks, set("collector.nats.issuerSeed.format=pem")), "collector.nats.issuerSeed.format"},
+		{
+			"issuerSeed externalSecret without region",
+			join(natsES, set("collector.nats.issuerSeed.externalSecret.secret=nats/seed", "collector.externalSecrets.region=")),
 			"collector.externalSecrets.region",
 		},
 
@@ -396,6 +407,39 @@ func TestRenders(t *testing.T) {
 			name: "authorizer externalSecret without a custom verifier",
 			args: join(grpc, jwks, set("collector.authorizer.tokenSecret.externalSecret.enabled=true",
 				"collector.authorizer.tokenSecret.externalSecret.secret=authz/shared")),
+			hasNot: []string{"kind: SecretStore", "kind: ExternalSecret"},
+		},
+
+		{
+			name: "issuerSeed externalSecret: ExternalSecret in place of the seed Secret",
+			args: join(natsES, esmRole, set("collector.nats.issuerSeed.externalSecret.secret=nats/seed")),
+			has: []string{
+				"kind: SecretStore", "name: t-cost-collector-collector-aws-secrets", "kind: ExternalSecret",
+				"name: t-cost-collector-collector-issuer", `key: "nats/seed"`, "secretKey: seed",
+				"secretName: t-cost-collector-collector-issuer",
+				"--nats-callout-issuer-seed-file=/var/run/cost-collector/issuer/seed",
+			},
+			hasNot: []string{"kind: Secret\n"},
+		},
+		{
+			name: "issuerSeed externalSecret writes into existingSecret and key",
+			args: join(natsES, set("collector.nats.issuerSeed.externalSecret.secret=nats/seed",
+				"collector.nats.issuerSeed.existingSecret=my-seed", "collector.nats.issuerSeed.key=k")),
+			has: []string{"  name: my-seed", "secretName: my-seed", "secretKey: k", "- key: k"},
+		},
+		{
+			name: "issuerSeed format defaults to nkey",
+			args: join(nats, jwks),
+			has:  []string{"--nats-callout-issuer-seed-format=nkey"},
+		},
+		{
+			name: "issuerSeed format secret",
+			args: join(natsES, set("collector.nats.issuerSeed.externalSecret.secret=nats/seed", "collector.nats.issuerSeed.format=secret")),
+			has:  []string{"--nats-callout-issuer-seed-format=secret"},
+		},
+		{
+			name:   "issuerSeed externalSecret off in local-grpc",
+			args:   set("collector.nats.issuerSeed.externalSecret.enabled=true", "collector.nats.issuerSeed.externalSecret.secret=nats/seed"),
 			hasNot: []string{"kind: SecretStore", "kind: ExternalSecret"},
 		},
 

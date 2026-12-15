@@ -41,7 +41,7 @@ func startClusterNode(t *testing.T, cfg Config, iss *authtest.Issuer) *clusterNo
 			t.Fatalf("Start %s: %v", cfg.ServerName, err)
 		}
 	}
-	issuer, err := ParseIssuerSeed(cfg.IssuerSeed)
+	issuer, err := ParseIssuerSeed(cfg.IssuerSeed, cfg.IssuerSeedFormat)
 	if err != nil {
 		e.Shutdown()
 		t.Fatal(err)

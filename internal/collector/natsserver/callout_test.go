@@ -89,7 +89,7 @@ func startCalloutWith(t *testing.T, newVerifier func(testing.TB, *authtest.Issue
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(e.Shutdown)
-	issuer, err := ParseIssuerSeed(cfg.IssuerSeed)
+	issuer, err := ParseIssuerSeed(cfg.IssuerSeed, cfg.IssuerSeedFormat)
 	if err != nil {
 		t.Fatal(err)
 	}
