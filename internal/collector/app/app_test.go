@@ -863,6 +863,89 @@ func TestServeAPI(t *testing.T) {
 	waitStopped(t, errc, 5*time.Second)
 }
 
+func TestServeAPIBasePath(t *testing.T) {
+	iss := authtest.NewIssuer(t, "ES256")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
+		"--http-api-base-path", "/cost-collector/v1",
+		"--analytics-api-enabled", "--auth-analytics-api-jwks-file", writeIssuerJWKS(t, iss))
+	waitReady(t, addr, errc)
+	reader := apiToken(t, iss, "cost-reader", []string{"t1"})
+	for path, want := range map[string]int{
+		"/cost-collector/v1/analytics/whoami": http.StatusOK,
+		"/api/v1/analytics/whoami":            http.StatusNotFound,
+	} {
+		if code, body := apiGet(t, addr, path, reader); code != want {
+			t.Errorf("%s = %d %s, want %d", path, code, body, want)
+		}
+	}
+	if code, body := apiGet(t, addr, "/api/docs/swagger.json", ""); code != http.StatusOK || !strings.Contains(body, `"basePath": "/cost-collector/v1"`) {
+		t.Errorf("swagger.json = %d, basePath not /cost-collector/v1: %.200s", code, body)
+	}
+	cancel()
+	waitStopped(t, errc, 5*time.Second)
+}
+
+func TestServeAPIDocsDisabled(t *testing.T) {
+	iss := authtest.NewIssuer(t, "ES256")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
+		"--http-api-docs-enabled=false",
+		"--analytics-api-enabled", "--auth-analytics-api-jwks-file", writeIssuerJWKS(t, iss))
+	waitReady(t, addr, errc)
+	for _, path := range []string{"/api/docs", "/api/docs/swagger.json"} {
+		if code, _ := apiGet(t, addr, path, ""); code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", path, code)
+		}
+	}
+	if code, _ := apiGet(t, addr, "/api/v1/analytics/whoami", apiToken(t, iss, "cost-reader", []string{"t1"})); code != http.StatusOK {
+		t.Errorf("analytics whoami with docs off = %d, want 200", code)
+	}
+	cancel()
+	waitStopped(t, errc, 5*time.Second)
+}
+
+func TestHTTPAPIDocsEnabledByDefault(t *testing.T) {
+	if !NewOptions().HTTPAPIDocsEnabled {
+		t.Fatal("HTTPAPIDocsEnabled is false by default, want true")
+	}
+}
+
+func TestValidateHTTPAPIBasePath(t *testing.T) {
+	for _, tc := range []struct {
+		base string
+		ok   bool
+	}{
+		{"/api/v1", true},
+		{"/cost-collector/v1", true},
+		{"/v1", true},
+		{"", false},
+		{"/", false},
+		{"api/v1", false},
+		{"/api/v1/", false},
+		{"/api//v1", false},
+		{"/api/v 1", false},
+		{"/api/docs", false},
+		{"/api/docs/v1", false},
+		{"/healthz", false},
+		{"/readyz/v1", false},
+	} {
+		o := NewOptions()
+		o.HTTPAPIBasePath = tc.base
+		err := o.Validate()
+		if tc.ok && err != nil {
+			t.Errorf("%q: unexpected error %v", tc.base, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "--http-api-base-path")) {
+			t.Errorf("%q: error %v, want one about --http-api-base-path", tc.base, err)
+		}
+	}
+}
+
 func TestServeAPIDisabledAnswers404(t *testing.T) {
 	iss := authtest.NewIssuer(t, "ES256")
 	ctx, cancel := context.WithCancel(context.Background())

@@ -26,7 +26,7 @@
 
 **Cost model.** Each node gets its EC2 price (spot or on-demand) for each window. The collector splits the node cost between the pods on that node by run time. DaemonSet pods pay nothing by default (`exclude_daemonsets`).
 
-**Protocol.** The report and the ingest API are in [`proto/cost/v1`](proto/cost/v1). The authorizer contract is in [`proto/cost/authz/v1`](proto/cost/authz/v1). The collector serves the HTTP API docs as Swagger UI at `/api/docs/`.
+**Protocol.** The report and the ingest API are in [`proto/cost/v1`](proto/cost/v1). The authorizer contract is in [`proto/cost/authz/v1`](proto/cost/authz/v1). The collector serves the HTTP API docs as Swagger UI at `/api/docs` (the OpenAPI document: `/api/docs/swagger.json`).
 
 ## Deploy
 
@@ -153,6 +153,8 @@ collector:
 | EC2 prices | `collector.pricing.enabled`, `collector.pricing.regions`. The spot job needs an [IAM role](#iam-role-for-the-spot-prices). |
 | Analytics API (Grafana) | `collector.analyticsApi.enabled`, `collector.analyticsApi.auth.*` |
 | Data API (UI) | `collector.dataApi.enabled`, `collector.dataApi.auth.*` |
+| API base path | `collector.http.apiBasePath` (flag `--http-api-base-path`, default `/api/v1`): the analytics API is under `<base>/analytics`, the data API under `<base>/data`. The Swagger UI stays at `/api/docs` and shows the base path. Change it when one host serves several APIs, for example `/cost-collector/v1`. |
+| API docs | `collector.http.apiDocsEnabled` (flag `--http-api-docs-enabled`, default `true`): serve the Swagger UI at `/api/docs` and the OpenAPI document at `/api/docs/swagger.json` without auth. Set `false` to hide them. |
 
 All values have comments in [`values.yaml`](charts/cost-collector/values.yaml). Grafana dashboards: [deploy/grafana](deploy/grafana/README.md).
 

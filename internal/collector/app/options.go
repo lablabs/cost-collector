@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/lablabs/cost-collector/internal/auth"
 	"github.com/lablabs/cost-collector/internal/authz"
+	"github.com/lablabs/cost-collector/internal/collector/api"
 	"github.com/lablabs/cost-collector/internal/collector/ingest"
 	"github.com/lablabs/cost-collector/internal/collector/natsserver"
 	"github.com/lablabs/cost-collector/internal/collector/store"
@@ -23,19 +25,23 @@ import (
 
 // Options holds all settings of cost-collector.
 type Options struct {
-	LogLevel         string
-	LogFormat        string
-	ListenAddress    string
-	ShutdownTimeout  time.Duration
-	IngestGRPCListen []string
-	NATS             NATSOptions
-	ClickHouse       store.Options
-	IngestAuth       AuthOptions
-	AnalyticsAPI     APIOptions
-	DataAPI          APIOptions
-	Authorizer       AuthorizerOptions
-	Pricing          PricingOptions
-	Cost             CostOptions
+	LogLevel      string
+	LogFormat     string
+	ListenAddress string
+	// HTTPAPIBasePath is the base path of the analytics and data APIs (--http-api-base-path).
+	HTTPAPIBasePath string
+	// HTTPAPIDocsEnabled serves the Swagger UI and document at /api/docs (--http-api-docs-enabled).
+	HTTPAPIDocsEnabled bool
+	ShutdownTimeout    time.Duration
+	IngestGRPCListen   []string
+	NATS               NATSOptions
+	ClickHouse         store.Options
+	IngestAuth         AuthOptions
+	AnalyticsAPI       APIOptions
+	DataAPI            APIOptions
+	Authorizer         AuthorizerOptions
+	Pricing            PricingOptions
+	Cost               CostOptions
 
 	grpcSpecs []ingest.ListenSpec
 }
@@ -116,12 +122,14 @@ type APIOptions struct {
 // NewOptions returns Options with the default values.
 func NewOptions() *Options {
 	return &Options{
-		LogLevel:        "info",
-		LogFormat:       "json",
-		ListenAddress:   ":8080",
-		ShutdownTimeout: 15 * time.Second,
-		ClickHouse:      store.NewOptions(),
-		IngestAuth:      newAuthOptions("auth-ingest", "cost-agent", agentAuthNeededBy, firstLoadAgentMsg, "", false),
+		LogLevel:           "info",
+		LogFormat:          "json",
+		ListenAddress:      ":8080",
+		HTTPAPIBasePath:    api.DefaultBasePath,
+		HTTPAPIDocsEnabled: true,
+		ShutdownTimeout:    15 * time.Second,
+		ClickHouse:         store.NewOptions(),
+		IngestAuth:         newAuthOptions("auth-ingest", "cost-agent", agentAuthNeededBy, firstLoadAgentMsg, "", false),
 		AnalyticsAPI: APIOptions{Auth: newAuthOptions("auth-analytics-api", "cost-reader", "--analytics-api-enabled",
 			firstLoadAPIMsg, "auth-analytics-api", true)},
 		DataAPI: APIOptions{Auth: newAuthOptions("auth-data-api", "cost-user", "--data-api-enabled",
@@ -167,11 +175,18 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 	o.addNATSFlags(fs)
 	o.ClickHouse.AddFlags(fs)
 	o.IngestAuth.addFlags(fs)
+	fs.StringVar(&o.HTTPAPIBasePath, "http-api-base-path", o.HTTPAPIBasePath,
+		"Base path of the analytics and data APIs, for example /cost-collector/v1: the analytics API is under <base>/analytics/, "+
+			"the data API under <base>/data/, and the Swagger document at /api/docs uses it as basePath. "+
+			"One or more /<segment> parts, outside /api/docs, /healthz and /readyz.")
+	fs.BoolVar(&o.HTTPAPIDocsEnabled, "http-api-docs-enabled", o.HTTPAPIDocsEnabled,
+		"Serve the Swagger UI at /api/docs and the OpenAPI document at /api/docs/swagger.json, without auth, "+
+			"while the analytics or data API is on. Set false to hide them: their paths answer 404.")
 	fs.BoolVar(&o.AnalyticsAPI.Enabled, "analytics-api-enabled", o.AnalyticsAPI.Enabled,
-		"Mount the analytics API (Grafana, services) under /api/v1/analytics/. In mode jwt it needs the --auth-analytics-api-jwks-* flags.")
+		"Mount the analytics API (Grafana, services) under <--http-api-base-path>/analytics/. In mode jwt it needs the --auth-analytics-api-jwks-* flags.")
 	o.AnalyticsAPI.Auth.addFlags(fs)
 	fs.BoolVar(&o.DataAPI.Enabled, "data-api-enabled", o.DataAPI.Enabled,
-		"Mount the data API (UI) under /api/v1/data/. In mode jwt it needs the --auth-data-api-jwks-* flags.")
+		"Mount the data API (UI) under <--http-api-base-path>/data/. In mode jwt it needs the --auth-data-api-jwks-* flags.")
 	o.DataAPI.Auth.addFlags(fs)
 	o.Authorizer.addFlags(fs)
 	o.addPricingFlags(fs)
@@ -513,6 +528,9 @@ func (o *Options) Validate() error {
 		seen[key] = true
 		o.grpcSpecs = append(o.grpcSpecs, spec)
 	}
+	if err := validateAPIBasePath(o.HTTPAPIBasePath); err != nil {
+		errs = append(errs, err)
+	}
 	errs = append(errs, o.NATS.validate()...)
 	errs = append(errs, o.ClickHouse.Validate()...)
 	errs = append(errs, o.IngestAuth.validate(o.verifierNeeded())...)
@@ -548,4 +566,21 @@ func (o *Options) slogLevel() (slog.Level, error) {
 		return lvl, fmt.Errorf("invalid --log-level %q: use debug, info, warn or error", o.LogLevel)
 	}
 	return lvl, nil
+}
+
+// apiBasePathRE is one or more /<segment> parts of unreserved URL characters, with no trailing slash.
+var apiBasePathRE = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+
+// validateAPIBasePath checks --http-api-base-path: a clean absolute path that does not overlap the documents or the
+// health endpoints.
+func validateAPIBasePath(base string) error {
+	if !apiBasePathRE.MatchString(base) {
+		return fmt.Errorf("invalid --http-api-base-path %q: use /<segment>[/<segment>...] with letters, digits, '.', '_', '~' or '-', no trailing slash", base)
+	}
+	for _, reserved := range []string{api.DocsPath, "/healthz", "/readyz"} {
+		if base == reserved || strings.HasPrefix(base, reserved+"/") {
+			return fmt.Errorf("invalid --http-api-base-path %q: it overlaps %s", base, reserved)
+		}
+	}
+	return nil
 }

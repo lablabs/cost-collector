@@ -87,6 +87,53 @@ func TestDisabledMountAnswers404(t *testing.T) {
 	}
 }
 
+// TestBasePath checks that BasePath moves both APIs and the basePath of the Swagger document, and that the
+// default paths then answer 404.
+func TestBasePath(t *testing.T) {
+	h := NewHandler(HandlerConfig{BasePath: "/cost-collector/v1", Analytics: &Mount{Verifier: newFake()}, Data: &Mount{Verifier: newFake()}})
+	for path, want := range map[string]int{
+		"/cost-collector/v1/analytics/whoami": 200,
+		"/cost-collector/v1/data/whoami":      200,
+		"/api/v1/analytics/whoami":            404,
+		"/cost-collector/v1/nope":             404,
+	} {
+		if rec := get(h, path, "good"); rec.Code != want {
+			t.Errorf("%s: status %d, want %d", path, rec.Code, want)
+		}
+	}
+	if rec := get(h, "/cost-collector/v1/nope", "good"); strings.TrimSpace(rec.Body.String()) != `{"error":"not found"}` {
+		t.Errorf("unknown path under the base: body %s", rec.Body)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(get(h, "/api/docs/swagger.json", "").Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["basePath"] != "/cost-collector/v1" {
+		t.Fatalf("basePath = %v, want /cost-collector/v1", doc["basePath"])
+	}
+	// Another handler with the default keeps /api/v1: the base path is per handler, not global.
+	if err := json.Unmarshal(get(newTestHandler(), "/api/docs/swagger.json", "").Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["basePath"] != DefaultBasePath {
+		t.Fatalf("default basePath = %v, want %s", doc["basePath"], DefaultBasePath)
+	}
+}
+
+// TestDocsDisabled checks that DisableDocs removes the Swagger UI and document, and keeps the APIs.
+func TestDocsDisabled(t *testing.T) {
+	h := NewHandler(HandlerConfig{DisableDocs: true, Analytics: &Mount{Verifier: newFake()}})
+	for _, path := range []string{"/api/docs", "/api/docs?ref=docs", "/api/docs/", "/api/docs/index.html", "/api/docs/swagger.json", "/api/docs/swagger-ui.css"} {
+		rec := get(h, path, "")
+		if rec.Code != 404 || strings.TrimSpace(rec.Body.String()) != `{"error":"not found"}` {
+			t.Errorf("%s: status %d body %s, want the JSON 404", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := get(h, "/api/v1/analytics/whoami", "good"); rec.Code != 200 {
+		t.Fatalf("analytics whoami with docs off: status %d", rec.Code)
+	}
+}
+
 func TestSwaggerJSON(t *testing.T) {
 	rec := get(newTestHandler(), "/api/docs/swagger.json", "")
 	if rec.Code != 200 {
@@ -113,8 +160,44 @@ func TestSwaggerJSON(t *testing.T) {
 }
 
 func TestSwaggerUI(t *testing.T) {
-	rec := get(newTestHandler(), "/api/docs/index.html", "")
-	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
+	// The page is at /api/docs. A query string, for example ?ref=docs, is ignored.
+	for _, target := range []string{"/api/docs", "/api/docs?ref=docs"} {
+		rec := get(newTestHandler(), target, "")
+		if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("%s: status %d type %q", target, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		body := rec.Body.String()
+		// The page has no trailing slash, so its assets must be docs/... to resolve under /api/docs/.
+		for _, want := range []string{`href="docs/swagger-ui.css"`, `src="docs/swagger-ui-bundle.js"`, `src="docs/swagger-ui-standalone-preset.js"`,
+			// html/template escapes the slashes of the spec URL in the script.
+			`\/api\/docs\/swagger.json`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: body has no %s", target, want)
+			}
+		}
+		if strings.Contains(body, `"./`) {
+			t.Errorf("%s: body still has a ./ asset path", target)
+		}
+	}
+}
+
+func TestSwaggerUIOldPathsRedirect(t *testing.T) {
+	for target, want := range map[string]string{
+		"/api/docs/":               "/api/docs",
+		"/api/docs/index.html":     "/api/docs",
+		"/api/docs/?ref=x":         "/api/docs?ref=x",
+		"/api/docs/index.html?a=b": "/api/docs?a=b",
+	} {
+		rec := get(newTestHandler(), target, "")
+		if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != want {
+			t.Errorf("%s: status %d location %q, want 301 %q", target, rec.Code, rec.Header().Get("Location"), want)
+		}
+	}
+}
+
+func TestSwaggerUIAssets(t *testing.T) {
+	rec := get(newTestHandler(), "/api/docs/swagger-ui.css", "")
+	if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), "text/css") {
 		t.Fatalf("status %d type %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }
