@@ -3,6 +3,8 @@ package natsserver
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -36,6 +38,12 @@ const (
 	userCollector = "collector"
 	userRoute     = "route"
 
+	// MinIssuerSecretLen is the shortest random secret of SeedFormatSecret.
+	MinIssuerSecretLen = 32
+	// IssuerSeedInfo is the HKDF info string that derives the issuer seed from a random secret.
+	// A change of it changes the account key of every install that uses a random secret.
+	IssuerSeedInfo = "cost-collector nats issuer seed v1"
+
 	// routePasswordContext is the HMAC message that derives the route password from the issuer seed.
 	routePasswordContext = "cost-collector-route"
 
@@ -65,7 +73,9 @@ type Config struct {
 	StoreDir        string
 	StreamReplicas  int
 	IssuerSeed      []byte
-	MonitorListen   string
+	// IssuerSeedFormat is the format of IssuerSeed. Empty means SeedFormatNKey.
+	IssuerSeedFormat SeedFormat
+	MonitorListen    string
 }
 
 // Embedded is a running in-process NATS server.
@@ -77,21 +87,55 @@ type Embedded struct {
 	once      sync.Once
 }
 
-// ParseIssuerSeed decodes an account NKey seed and returns an error for any other seed type.
-func ParseIssuerSeed(b []byte) (nkeys.KeyPair, error) {
+// SeedFormat is the format of the issuer seed file.
+type SeedFormat string
+
+// Formats of the issuer seed.
+const (
+	// SeedFormatNKey is an account NKey seed (SA...), used as it is. The empty format means SeedFormatNKey.
+	SeedFormatNKey SeedFormat = "nkey"
+	// SeedFormatSecret is a random secret of at least MinIssuerSecretLen bytes. The account key is derived from it.
+	SeedFormatSecret SeedFormat = "secret"
+)
+
+// ParseIssuerSeed returns the account key pair of the issuer from the seed b in the given format.
+//
+// SeedFormatNKey (or empty) needs an account NKey seed (SA...). SeedFormatSecret needs a random secret of at
+// least MinIssuerSecretLen bytes: the 32-byte Ed25519 seed of the account is derived from it with HKDF-SHA256
+// (RFC 5869, info IssuerSeedInfo). So a plain secret store, for example a Terraform random_id in AWS Secrets
+// Manager, can hold the seed. All pods that read the same secret get the same key. Surrounding whitespace is ignored.
+func ParseIssuerSeed(b []byte, format SeedFormat) (nkeys.KeyPair, error) {
 	seed := bytes.TrimSpace(b)
-	prefix, _, err := nkeys.DecodeSeed(seed)
-	if err != nil {
-		return nil, fmt.Errorf("decode issuer seed: %w", err)
+	switch format {
+	case "", SeedFormatNKey:
+		prefix, _, err := nkeys.DecodeSeed(seed)
+		if err != nil {
+			return nil, fmt.Errorf("decode issuer seed (format nkey): %w", err)
+		}
+		if prefix != nkeys.PrefixByteAccount {
+			return nil, errors.New("issuer seed is not an account seed")
+		}
+		kp, err := nkeys.FromSeed(seed)
+		if err != nil {
+			return nil, fmt.Errorf("decode issuer seed (format nkey): %w", err)
+		}
+		return kp, nil
+	case SeedFormatSecret:
+		if len(seed) < MinIssuerSecretLen {
+			return nil, fmt.Errorf("issuer seed (format secret) must have at least %d bytes", MinIssuerSecretLen)
+		}
+		raw, err := hkdf.Key(sha256.New, seed, nil, IssuerSeedInfo, ed25519.SeedSize)
+		if err != nil {
+			return nil, fmt.Errorf("derive issuer seed: %w", err)
+		}
+		kp, err := nkeys.FromRawSeed(nkeys.PrefixByteAccount, raw)
+		if err != nil {
+			return nil, fmt.Errorf("derive issuer seed: %w", err)
+		}
+		return kp, nil
+	default:
+		return nil, fmt.Errorf("unknown issuer seed format %q: use %s or %s", format, SeedFormatNKey, SeedFormatSecret)
 	}
-	if prefix != nkeys.PrefixByteAccount {
-		return nil, errors.New("issuer seed is not an account seed")
-	}
-	kp, err := nkeys.FromSeed(seed)
-	if err != nil {
-		return nil, fmt.Errorf("decode issuer seed: %w", err)
-	}
-	return kp, nil
 }
 
 // Start starts the embedded server and waits until it accepts connections.
@@ -183,7 +227,7 @@ func buildOptions(cfg Config) (*server.Options, map[string]string, string, error
 		if len(bytes.TrimSpace(cfg.IssuerSeed)) == 0 {
 			return nil, nil, "", errors.New("issuer seed is required for a public or clustered server")
 		}
-		if kp, err = ParseIssuerSeed(cfg.IssuerSeed); err != nil {
+		if kp, err = ParseIssuerSeed(cfg.IssuerSeed, cfg.IssuerSeedFormat); err != nil {
 			return nil, nil, "", err
 		}
 	}

@@ -27,7 +27,7 @@ spec:
       annotations:
         {{- if $seed }}
         # Restart the pods when the issuer seed changes.
-        checksum/issuer-seed: {{ printf "%s/%s" .Values.collector.nats.issuerSeed.value .Values.collector.nats.issuerSeed.existingSecret | sha256sum }}
+        checksum/issuer-seed: {{ printf "%s/%s/%s" .Values.collector.nats.issuerSeed.value .Values.collector.nats.issuerSeed.existingSecret .Values.collector.nats.issuerSeed.externalSecret.secret | sha256sum }}
         {{- end }}
         # Restart the pods when the inline JWK set changes.
         {{- include "cost-collector.collector.authPodAnnotations" . | nindent 8 }}

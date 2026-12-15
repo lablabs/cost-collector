@@ -258,16 +258,33 @@ collector:
         hosts: []
         # TLS settings, for example [{secretName: nats-tls, hosts: [nats.example.com]}].
         tls: []
-    # Account NKey seed that signs the auth callout answers and makes the route password.
-    # Required in remote-nats, and in remote-grpc with replicaCount > 1.
-    # Create a development seed with `cost-collector dev-issuer-seed`.
+    # Issuer seed: it signs the auth callout answers and makes the route password.
+    # Required in remote-nats, and in remote-grpc with replicaCount > 1. Set exactly one source:
+    # value, existingSecret or externalSecret. Two kinds of value work:
+    #   - an account NKey seed (SA...), for example from `cost-collector dev-issuer-seed`;
+    #   - a random secret of at least 32 bytes, for example `openssl rand -hex 32` or a Terraform
+    #     random_id. The collector derives the account key from it (HKDF-SHA256).
+    # All pods must read the same value. The collector reads it at start: after a change, restart all pods.
     issuerSeed:
-      # Seed value. The chart creates a Secret from it when existingSecret is empty.
+      # Seed value. The chart creates a Secret from it when existingSecret and externalSecret are not set.
       value: ""
-      # Name of an existing Secret with the seed. It replaces value.
+      # Name of an existing Secret with the seed. It replaces value. With externalSecret, the
+      # ExternalSecret writes into this Secret.
       existingSecret: ""
       # Key of the seed in the Secret.
       key: seed
+      # Format of the seed (flag --nats-callout-issuer-seed-format):
+      #   nkey   - an account NKey seed (SA...), for example from `cost-collector dev-issuer-seed`.
+      #   secret - a random secret of at least 32 bytes, for example `openssl rand -hex 32` or a Terraform
+      #            random_id. The collector derives the account key from it (HKDF-SHA256).
+      format: nkey
+      # Load the seed from AWS Secrets Manager with External Secrets (external-secrets.io/v1), through the
+      # SecretStore of collector.externalSecrets. The AWS secret is a plain string, not JSON. The target
+      # Secret is existingSecret, else <collector fullname>-issuer.
+      externalSecret:
+        enabled: false
+        # Secrets Manager secret (name or ARN) with the seed.
+        secret: ""
     # Persistent volume of each pod for the JetStream store (mounted at /data),
     # in remote-grpc and remote-nats.
     persistence:
@@ -518,8 +535,8 @@ collector:
       memory: 512Mi
   # ClickHouse storage. An empty url turns storage off. The collector then only validates and logs reports.
   # One SecretStore (<collector fullname>-aws-secrets) and its ServiceAccount for all ExternalSecrets of the chart:
-  # collector.clickhouse.externalSecret and collector.authorizer.tokenSecret.externalSecret. The chart renders
-  # them only when one of these ExternalSecrets is in use.
+  # collector.clickhouse.externalSecret, collector.authorizer.tokenSecret.externalSecret and
+  # collector.nats.issuerSeed.externalSecret. The chart renders them only when one of these ExternalSecrets is in use.
   externalSecrets:
     # AWS region of the Secrets Manager secrets.
     region: ""

@@ -75,15 +75,20 @@ helm install cost-agent oci://ghcr.io/lablabs/charts/cost-collector \
 ### Option 3: remote-nats
 
 ```bash
-# Collector: 3 pods form one NATS cluster. They share the issuer seed.
+# Collector: 3 pods form one NATS cluster. They share the issuer seed. collector.nats.issuerSeed.format
+# says what it is: secret = a random secret of at least 32 bytes (the collector derives the NATS account
+# key from it), nkey (default) = an account NKey seed from
+# `docker run --rm ghcr.io/lablabs/cost-collector dev-issuer-seed`. To load it from AWS Secrets Manager,
+# set collector.nats.issuerSeed.externalSecret instead of the Secret.
 kubectl create namespace cost-collector
 kubectl -n cost-collector create secret generic cost-collector-issuer \
-  --from-literal=seed="$(docker run --rm ghcr.io/lablabs/cost-collector dev-issuer-seed)"
+  --from-literal=seed="$(openssl rand -hex 32)"
 helm install cost-collector oci://ghcr.io/lablabs/charts/cost-collector \
   --namespace cost-collector \
   --set mode=remote-nats --set agent.enabled=false \
   --set collector.replicaCount=3 \
   --set collector.nats.issuerSeed.existingSecret=cost-collector-issuer \
+  --set collector.nats.issuerSeed.format=secret \
   --set collector.ingest.auth.jwks.url=https://issuer.example.com/.well-known/jwks.json \
   --set collector.nats.websocket.ingress.enabled=true \
   --set 'collector.nats.websocket.ingress.hosts[0]=nats.example.com'
@@ -97,6 +102,47 @@ helm install cost-agent oci://ghcr.io/lablabs/charts/cost-collector \
   --set agent.transport.natsUrl=wss://nats.example.com:443 \
   --set agent.tenantId=acme --set agent.clusterName=prod-eu \
   --set agent.token.existingSecret=cost-agent-token
+```
+
+#### NATS issuer seed
+
+In option 3, and in option 2 with more than one collector pod, the collector pods share one issuer seed. The seed signs the auth callout answers and gives the NATS route password. The collector never makes a seed itself: all pods must use the same one, also after a restart. `collector.nats.issuerSeed.format` (flag `--nats-callout-issuer-seed-format`) says what the seed is:
+
+| Format | Seed | Make it with |
+|---|---|---|
+| `nkey` (default) | An account NKey seed (`SA...`), used as it is | `docker run --rm ghcr.io/lablabs/cost-collector dev-issuer-seed` |
+| `secret` | A random secret of at least 32 bytes. The collector derives the account key from it (HKDF-SHA256). | `openssl rand -hex 32`, Terraform `random_id` |
+
+The chart reads the seed from `issuerSeed.value` (tests only), `issuerSeed.existingSecret`, or AWS Secrets Manager with `issuerSeed.externalSecret`. With Secrets Manager, store the seed as a plain string, not JSON. Terraform can own it:
+
+```hcl
+resource "random_id" "nats_issuer_seed" {
+  byte_length = 32
+}
+
+resource "aws_secretsmanager_secret" "nats_issuer_seed" {
+  name = "cost-collector/nats-issuer-seed"
+}
+
+resource "aws_secretsmanager_secret_version" "nats_issuer_seed" {
+  secret_id     = aws_secretsmanager_secret.nats_issuer_seed.id
+  secret_string = random_id.nats_issuer_seed.hex
+}
+```
+
+```yaml
+collector:
+  nats:
+    issuerSeed:
+      format: secret
+      externalSecret:
+        enabled: true
+        secret: cost-collector/nats-issuer-seed
+  externalSecrets:
+    region: eu-west-1
+    serviceAccount:
+      annotations:
+        eks.amazonaws.com/role-arn: arn:aws:iam::111111111111:role/cost-collector-esm  # secretsmanager:GetSecretValue on the seed
 ```
 
 ### Storage, prices and APIs

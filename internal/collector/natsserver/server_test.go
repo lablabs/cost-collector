@@ -57,18 +57,111 @@ func TestParseIssuerSeed(t *testing.T) {
 	user, _ := nkeys.CreateUser()
 	userSeed, _ := user.Seed()
 
-	kp, err := ParseIssuerSeed(append(append([]byte{}, accSeed...), '\n'))
+	kp, err := ParseIssuerSeed(append(append([]byte{}, accSeed...), '\n'), SeedFormatNKey)
 	if err != nil {
 		t.Fatalf("account seed: %v", err)
 	}
 	if pub, _ := kp.PublicKey(); pub != accPub {
 		t.Errorf("public key = %q, want %q", pub, accPub)
 	}
-	if _, err := ParseIssuerSeed(userSeed); err == nil {
+	if _, err := ParseIssuerSeed(userSeed, SeedFormatNKey); err == nil {
 		t.Error("user seed: want error")
 	}
-	if _, err := ParseIssuerSeed([]byte("garbage")); err == nil {
+	if _, err := ParseIssuerSeed([]byte("garbage"), SeedFormatNKey); err == nil {
 		t.Error("garbage: want error")
+	}
+}
+
+func TestParseIssuerSeedDerivesFromRandomSecret(t *testing.T) {
+	secret := []byte("0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0")
+
+	kp, err := ParseIssuerSeed(secret, SeedFormatSecret)
+	if err != nil {
+		t.Fatalf("random secret: %v", err)
+	}
+	seed, _ := kp.Seed()
+	if prefix, _, err := nkeys.DecodeSeed(seed); err != nil || prefix != nkeys.PrefixByteAccount {
+		t.Fatalf("derived seed is not an account seed: prefix %v, err %v", prefix, err)
+	}
+	pub, _ := kp.PublicKey()
+	// Fixed vector, checked against an independent HKDF-SHA256 + Ed25519 + NKey encoding.
+	// A change of the derivation changes the account key of every install.
+	if want := "AD7SMMJRUGZYFS4UNIZKT5PHLHSDS46XFEUX5X6SEFMC334ZZD4ZFOAS"; pub != want {
+		t.Errorf("public key = %q, want %q", pub, want)
+	}
+
+	again, err := ParseIssuerSeed(append(append([]byte{}, secret...), '\n'), SeedFormatSecret)
+	if err != nil {
+		t.Fatalf("random secret with newline: %v", err)
+	}
+	if p, _ := again.PublicKey(); p != pub {
+		t.Errorf("trailing newline changed the key: %q, want %q", p, pub)
+	}
+
+	other, err := ParseIssuerSeed([]byte(strings.Repeat("a", 64)), SeedFormatSecret)
+	if err != nil {
+		t.Fatalf("other secret: %v", err)
+	}
+	if p, _ := other.PublicKey(); p == pub {
+		t.Error("two secrets gave the same key")
+	}
+}
+
+func TestParseIssuerSeedRejects(t *testing.T) {
+	acc, _ := nkeys.CreateAccount()
+	accSeed, _ := acc.Seed()
+	// Change one character in the middle: the CRC16 of the seed always catches it. The last character
+	// is no good: it holds 2 padding bits, so some changes decode to the same seed.
+	broken := append([]byte{}, accSeed...)
+	if broken[20] == 'A' {
+		broken[20] = 'B'
+	} else {
+		broken[20] = 'A'
+	}
+
+	for _, tc := range []struct {
+		name   string
+		in     []byte
+		format SeedFormat
+	}{
+		{"nkey: random secret", []byte(strings.Repeat("a", 64)), SeedFormatNKey},
+		{"nkey: broken account seed", broken, SeedFormatNKey},
+		{"nkey: truncated seed", accSeed[:len(accSeed)-2], SeedFormatNKey},
+		{"secret: short", []byte(strings.Repeat("a", 31)), SeedFormatSecret},
+		{"secret: whitespace only", []byte(" \n"), SeedFormatSecret},
+		{"unknown format", accSeed, SeedFormat("pem")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseIssuerSeed(tc.in, tc.format); err == nil {
+				t.Error("want error")
+			}
+		})
+	}
+}
+
+func TestParseIssuerSeedEmptyFormatIsNKey(t *testing.T) {
+	acc, _ := nkeys.CreateAccount()
+	accSeed, _ := acc.Seed()
+	if _, err := ParseIssuerSeed(accSeed, ""); err != nil {
+		t.Errorf("account seed with empty format: %v", err)
+	}
+	if _, err := ParseIssuerSeed([]byte(strings.Repeat("a", 64)), ""); err == nil {
+		t.Error("random secret with empty format: want error")
+	}
+}
+
+func TestStartWithRandomSecret(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.IssuerSeed = []byte(strings.Repeat("5e", 32) + "\n")
+	cfg.IssuerSeedFormat = SeedFormatSecret
+	e, err := Start(cfg, logr.Discard())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(e.Shutdown)
+	kp, _ := ParseIssuerSeed(cfg.IssuerSeed, SeedFormatSecret)
+	if pub, _ := kp.PublicKey(); e.IssuerPublicKey() != pub {
+		t.Errorf("IssuerPublicKey = %q, want %q", e.IssuerPublicKey(), pub)
 	}
 }
 
@@ -88,7 +181,7 @@ func TestStartSingleNode(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 
-	kp, _ := ParseIssuerSeed(cfg.IssuerSeed)
+	kp, _ := ParseIssuerSeed(cfg.IssuerSeed, SeedFormatNKey)
 	if pub, _ := kp.PublicKey(); e.IssuerPublicKey() != pub {
 		t.Errorf("IssuerPublicKey = %q, want %q", e.IssuerPublicKey(), pub)
 	}

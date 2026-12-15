@@ -88,8 +88,8 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- end }}
 {{- if eq $mode "remote-nats" }}
 {{- if .Values.collector.enabled }}
-{{- if not (or .Values.collector.nats.issuerSeed.value .Values.collector.nats.issuerSeed.existingSecret) }}
-{{- fail "mode remote-nats with collector.enabled=true needs collector.nats.issuerSeed.value or collector.nats.issuerSeed.existingSecret (create a development seed with `cost-collector dev-issuer-seed`)." }}
+{{- if not (include "cost-collector.collector.hasIssuerSeed" .) }}
+{{- fail "mode remote-nats with collector.enabled=true needs collector.nats.issuerSeed.value, collector.nats.issuerSeed.existingSecret or collector.nats.issuerSeed.externalSecret (an account NKey seed from `cost-collector dev-issuer-seed`, or a random secret of at least 32 bytes)." }}
 {{- end }}
 {{- if and .Values.collector.nats.websocket.ingress.enabled (not .Values.collector.nats.websocket.enabled) }}
 {{- fail "collector.nats.websocket.ingress needs collector.nats.websocket.enabled=true." }}
@@ -145,8 +145,8 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- if .Values.collector.enabled }}
 {{- include "cost-collector.collector.validateAuth" . }}
 {{- end }}
-{{- if and .Values.collector.enabled (gt (int .Values.collector.replicaCount) 1) (not (or .Values.collector.nats.issuerSeed.value .Values.collector.nats.issuerSeed.existingSecret)) }}
-{{- fail "mode remote-grpc with collector.replicaCount > 1 needs collector.nats.issuerSeed.value or collector.nats.issuerSeed.existingSecret: the NATS route password comes from the seed (create a development seed with `cost-collector dev-issuer-seed`)." }}
+{{- if and .Values.collector.enabled (gt (int .Values.collector.replicaCount) 1) (not (include "cost-collector.collector.hasIssuerSeed" .)) }}
+{{- fail "mode remote-grpc with collector.replicaCount > 1 needs collector.nats.issuerSeed.value, collector.nats.issuerSeed.existingSecret or collector.nats.issuerSeed.externalSecret: the NATS route password comes from the seed (an account NKey seed from `cost-collector dev-issuer-seed`, or a random secret of at least 32 bytes)." }}
 {{- end }}
 {{- if .Values.agent.enabled }}
 {{- if not .Values.agent.transport.collectorEndpoint }}
@@ -203,6 +203,13 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- if not $es.secret }}
 {{- fail "collector.clickhouse.externalSecret.secret must name the AWS Secrets Manager secret of the serve user." }}
 {{- end }}
+{{- end }}
+{{- if not (has (.Values.collector.nats.issuerSeed.format | default "nkey") (list "nkey" "secret")) }}
+{{- fail "collector.nats.issuerSeed.format must be nkey or secret." }}
+{{- end }}
+{{- $is := .Values.collector.nats.issuerSeed.externalSecret }}
+{{- if and (include "cost-collector.collector.issuerExternalSecret" .) (not $is.secret) }}
+{{- fail "collector.nats.issuerSeed.externalSecret.secret must name the AWS Secrets Manager secret with the issuer seed." }}
 {{- end }}
 {{- if and (include "cost-collector.collector.externalSecretsInUse" .) (not .Values.collector.externalSecrets.region) }}
 {{- fail "collector.externalSecrets.region must name the AWS region of the Secrets Manager secrets." }}
@@ -596,7 +603,10 @@ only in remote-grpc and remote-nats.
 {{- end }}
 
 
-{{/* "true" when the collector needs the NATS issuer seed: in remote-nats, or in remote-grpc with more than one pod (route password). */}}
+{{/*
+"true" when the collector needs the NATS issuer seed: in remote-nats, or in remote-grpc with more than one pod (route password).
+cost-collector.collector.issuerExternalSecret repeats this rule on .Values.mode: change both together.
+*/}}
 {{- define "cost-collector.collector.needsIssuerSeed" -}}
 {{- $mode := include "cost-collector.mode" . -}}
 {{- if or (eq $mode "remote-nats") (and (eq $mode "remote-grpc") (gt (int .Values.collector.replicaCount) 1)) }}true{{ end }}
@@ -812,6 +822,7 @@ only in remote-grpc and remote-nats.
     - "--nats-stream-replicas={{ include "cost-collector.collector.natsStreamReplicas" . }}"
     {{- if include "cost-collector.collector.needsIssuerSeed" . }}
     - "--nats-callout-issuer-seed-file={{ include "cost-collector.collector.issuerDir" . }}/seed"
+    - "--nats-callout-issuer-seed-format={{ .Values.collector.nats.issuerSeed.format | default "nkey" }}"
     {{- end }}
     {{- if eq $mode "remote-nats" }}
     - "--nats-monitor-listen=:{{ $nats.monitorPort }}"
@@ -1012,9 +1023,26 @@ Else the Secret of the serve user.
 {{- if and .Values.collector.enabled .Values.collector.authorizer.tokenSecret.externalSecret.enabled (include "cost-collector.collector.customInUse" .) }}true{{ end }}
 {{- end }}
 
+{{/*
+True (non-empty) when the chart renders the ExternalSecret of the NATS issuer seed: it is on and the mode needs a
+seed (the rule of cost-collector.collector.needsIssuerSeed). It reads .Values.mode, not cost-collector.mode: the
+mode checks include this helper, and a template must not include itself.
+*/}}
+{{- define "cost-collector.collector.issuerExternalSecret" -}}
+{{- $mode := .Values.mode -}}
+{{- $needs := or (eq $mode "remote-nats") (and (eq $mode "remote-grpc") (gt (int .Values.collector.replicaCount) 1)) -}}
+{{- if and .Values.collector.enabled .Values.collector.nats.issuerSeed.externalSecret.enabled $needs }}true{{ end }}
+{{- end }}
+
+{{/* True (non-empty) when one source of the NATS issuer seed is set: value, existingSecret or externalSecret. */}}
+{{- define "cost-collector.collector.hasIssuerSeed" -}}
+{{- $s := .Values.collector.nats.issuerSeed }}
+{{- if or $s.value $s.existingSecret $s.externalSecret.enabled }}true{{ end }}
+{{- end }}
+
 {{/* True (non-empty) when at least one ExternalSecret is rendered. Then the chart renders the shared SecretStore and its ServiceAccount. */}}
 {{- define "cost-collector.collector.externalSecretsInUse" -}}
-{{- if or (include "cost-collector.collector.clickhouseExternalSecret" .) (include "cost-collector.collector.authorizerExternalSecret" .) }}true{{ end }}
+{{- if or (include "cost-collector.collector.clickhouseExternalSecret" .) (include "cost-collector.collector.authorizerExternalSecret" .) (include "cost-collector.collector.issuerExternalSecret" .) }}true{{ end }}
 {{- end }}
 
 {{/*

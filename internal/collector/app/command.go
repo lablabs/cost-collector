@@ -209,7 +209,7 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 	var issuer nkeys.KeyPair
 	if n.IngestEnabled {
 		var err error
-		if issuer, err = natsserver.ParseIssuerSeed(seed); err != nil {
+		if issuer, err = natsserver.ParseIssuerSeed(seed, natsserver.SeedFormat(n.IssuerSeedFormat)); err != nil {
 			return nil, err
 		}
 	}
@@ -218,17 +218,18 @@ func startNATS(ctx context.Context, log logr.Logger, n NATSOptions, v identity.V
 		name = defaultNATSServerName
 	}
 	srv, err := natsserver.Start(natsserver.Config{
-		Public:          n.IngestEnabled,
-		ServerName:      name,
-		ClientListen:    n.ClientListen,
-		WebsocketListen: n.WebsocketListen,
-		ClusterName:     n.ClusterName,
-		ClusterListen:   n.ClusterListen,
-		Routes:          n.Routes,
-		StoreDir:        n.StoreDir,
-		StreamReplicas:  n.StreamReplicas,
-		IssuerSeed:      seed,
-		MonitorListen:   n.MonitorListen,
+		Public:           n.IngestEnabled,
+		ServerName:       name,
+		ClientListen:     n.ClientListen,
+		WebsocketListen:  n.WebsocketListen,
+		ClusterName:      n.ClusterName,
+		ClusterListen:    n.ClusterListen,
+		Routes:           n.Routes,
+		StoreDir:         n.StoreDir,
+		StreamReplicas:   n.StreamReplicas,
+		IssuerSeed:       seed,
+		IssuerSeedFormat: natsserver.SeedFormat(n.IssuerSeedFormat),
+		MonitorListen:    n.MonitorListen,
 	}, log)
 	if err != nil {
 		return nil, err

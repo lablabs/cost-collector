@@ -53,7 +53,7 @@ func startNATSCollectorWS(t *testing.T, wsListen string) (*natsserver.Embedded, 
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(e.Shutdown)
-	issuer, err := natsserver.ParseIssuerSeed(seed)
+	issuer, err := natsserver.ParseIssuerSeed(seed, natsserver.SeedFormatNKey)
 	if err != nil {
 		t.Fatal(err)
 	}
