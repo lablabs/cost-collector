@@ -186,6 +186,9 @@ collector:
     # <apiBasePath>/analytics/, the data API under <apiBasePath>/data/. The Swagger UI stays at /api/docs and its
     # document uses this base path. For example /cost-collector/v1, when one host serves several APIs.
     apiBasePath: /api/v1
+    # Serve the Swagger UI at /api/docs and its OpenAPI document at /api/docs/swagger.json, without auth
+    # (flag --http-api-docs-enabled). Set false to hide them: their paths answer 404. The APIs keep working.
+    apiDocsEnabled: true
     ingress:
       # Create the Ingress.
       enabled: false

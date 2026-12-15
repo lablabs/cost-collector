@@ -209,9 +209,19 @@ func TestRenders(t *testing.T) {
 			has:  []string{"--http-api-base-path=/cost-collector/v1"},
 		},
 		{
+			name: "apiDocsEnabled default",
+			args: join(set("collector.analyticsApi.enabled=true"), jwksFor("collector.analyticsApi.auth")),
+			has:  []string{"--http-api-docs-enabled=true"},
+		},
+		{
+			name: "apiDocsEnabled false",
+			args: join(set("collector.analyticsApi.enabled=true", "collector.http.apiDocsEnabled=false"), jwksFor("collector.analyticsApi.auth")),
+			has:  []string{"--http-api-docs-enabled=false"},
+		},
+		{
 			name:   "apiBasePath not passed with both APIs off",
 			args:   join(grpc, jwks),
-			hasNot: []string{"--http-api-base-path"},
+			hasNot: []string{"--http-api-base-path", "--http-api-docs-enabled"},
 		},
 		{
 			name: "remote-grpc with jwks.value",

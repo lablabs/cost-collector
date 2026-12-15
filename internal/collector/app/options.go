@@ -29,17 +29,19 @@ type Options struct {
 	LogFormat     string
 	ListenAddress string
 	// HTTPAPIBasePath is the base path of the analytics and data APIs (--http-api-base-path).
-	HTTPAPIBasePath  string
-	ShutdownTimeout  time.Duration
-	IngestGRPCListen []string
-	NATS             NATSOptions
-	ClickHouse       store.Options
-	IngestAuth       AuthOptions
-	AnalyticsAPI     APIOptions
-	DataAPI          APIOptions
-	Authorizer       AuthorizerOptions
-	Pricing          PricingOptions
-	Cost             CostOptions
+	HTTPAPIBasePath string
+	// HTTPAPIDocsEnabled serves the Swagger UI and document at /api/docs (--http-api-docs-enabled).
+	HTTPAPIDocsEnabled bool
+	ShutdownTimeout    time.Duration
+	IngestGRPCListen   []string
+	NATS               NATSOptions
+	ClickHouse         store.Options
+	IngestAuth         AuthOptions
+	AnalyticsAPI       APIOptions
+	DataAPI            APIOptions
+	Authorizer         AuthorizerOptions
+	Pricing            PricingOptions
+	Cost               CostOptions
 
 	grpcSpecs []ingest.ListenSpec
 }
@@ -120,13 +122,14 @@ type APIOptions struct {
 // NewOptions returns Options with the default values.
 func NewOptions() *Options {
 	return &Options{
-		LogLevel:        "info",
-		LogFormat:       "json",
-		ListenAddress:   ":8080",
-		HTTPAPIBasePath: api.DefaultBasePath,
-		ShutdownTimeout: 15 * time.Second,
-		ClickHouse:      store.NewOptions(),
-		IngestAuth:      newAuthOptions("auth-ingest", "cost-agent", agentAuthNeededBy, firstLoadAgentMsg, "", false),
+		LogLevel:           "info",
+		LogFormat:          "json",
+		ListenAddress:      ":8080",
+		HTTPAPIBasePath:    api.DefaultBasePath,
+		HTTPAPIDocsEnabled: true,
+		ShutdownTimeout:    15 * time.Second,
+		ClickHouse:         store.NewOptions(),
+		IngestAuth:         newAuthOptions("auth-ingest", "cost-agent", agentAuthNeededBy, firstLoadAgentMsg, "", false),
 		AnalyticsAPI: APIOptions{Auth: newAuthOptions("auth-analytics-api", "cost-reader", "--analytics-api-enabled",
 			firstLoadAPIMsg, "auth-analytics-api", true)},
 		DataAPI: APIOptions{Auth: newAuthOptions("auth-data-api", "cost-user", "--data-api-enabled",
@@ -176,6 +179,9 @@ func (o *Options) AddServeFlags(fs *pflag.FlagSet) {
 		"Base path of the analytics and data APIs, for example /cost-collector/v1: the analytics API is under <base>/analytics/, "+
 			"the data API under <base>/data/, and the Swagger document at /api/docs uses it as basePath. "+
 			"One or more /<segment> parts, outside /api/docs, /healthz and /readyz.")
+	fs.BoolVar(&o.HTTPAPIDocsEnabled, "http-api-docs-enabled", o.HTTPAPIDocsEnabled,
+		"Serve the Swagger UI at /api/docs and the OpenAPI document at /api/docs/swagger.json, without auth, "+
+			"while the analytics or data API is on. Set false to hide them: their paths answer 404.")
 	fs.BoolVar(&o.AnalyticsAPI.Enabled, "analytics-api-enabled", o.AnalyticsAPI.Enabled,
 		"Mount the analytics API (Grafana, services) under <--http-api-base-path>/analytics/. In mode jwt it needs the --auth-analytics-api-jwks-* flags.")
 	o.AnalyticsAPI.Auth.addFlags(fs)

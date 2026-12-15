@@ -59,7 +59,7 @@ func NewRootCommand() *cobra.Command {
 			"Then /readyz returns 503 until the ingest stream exists. /readyz never waits for the job runner.\n" +
 			"With --analytics-api-enabled, serve the analytics API (Grafana, services) under <--http-api-base-path>/analytics/.\n" +
 			"With --data-api-enabled, serve the data API (UI) under <--http-api-base-path>/data/.\n" +
-			"Each API has its own token verifier. With one of them, serve the Swagger UI at /api/docs.\n" +
+			"Each API has its own token verifier. With one of them, serve the Swagger UI at /api/docs (--http-api-docs-enabled).\n" +
 			"/readyz never waits for the API key sources or the external authorizer (mode custom).\n\n" +
 			cliutil.EnvUsage(EnvPrefix, "listen-address"),
 		Args: cobra.NoArgs,
@@ -408,7 +408,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		return err
 	}
 
-	apiCfg := api.HandlerConfig{BasePath: o.HTTPAPIBasePath, Log: log.WithName("api")}
+	apiCfg := api.HandlerConfig{BasePath: o.HTTPAPIBasePath, DisableDocs: !o.HTTPAPIDocsEnabled, Log: log.WithName("api")}
 	if apiCfg.Analytics, err = newAPIMount(ctx, log, o.AnalyticsAPI, authzv1.Api_API_ANALYTICS, authorizer); err != nil {
 		return err
 	}

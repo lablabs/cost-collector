@@ -120,6 +120,20 @@ func TestBasePath(t *testing.T) {
 	}
 }
 
+// TestDocsDisabled checks that DisableDocs removes the Swagger UI and document, and keeps the APIs.
+func TestDocsDisabled(t *testing.T) {
+	h := NewHandler(HandlerConfig{DisableDocs: true, Analytics: &Mount{Verifier: newFake()}})
+	for _, path := range []string{"/api/docs", "/api/docs?ref=docs", "/api/docs/", "/api/docs/index.html", "/api/docs/swagger.json", "/api/docs/swagger-ui.css"} {
+		rec := get(h, path, "")
+		if rec.Code != 404 || strings.TrimSpace(rec.Body.String()) != `{"error":"not found"}` {
+			t.Errorf("%s: status %d body %s, want the JSON 404", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := get(h, "/api/v1/analytics/whoami", "good"); rec.Code != 200 {
+		t.Fatalf("analytics whoami with docs off: status %d", rec.Code)
+	}
+}
+
 func TestSwaggerJSON(t *testing.T) {
 	rec := get(newTestHandler(), "/api/docs/swagger.json", "")
 	if rec.Code != 200 {

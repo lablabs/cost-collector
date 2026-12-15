@@ -888,6 +888,33 @@ func TestServeAPIBasePath(t *testing.T) {
 	waitStopped(t, errc, 5*time.Second)
 }
 
+func TestServeAPIDocsDisabled(t *testing.T) {
+	iss := authtest.NewIssuer(t, "ES256")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := freeAddr(t)
+	errc := startServe(ctx, t, "--log-level", "error", "serve", "--listen-address", addr, "--nats-store-dir", t.TempDir(),
+		"--http-api-docs-enabled=false",
+		"--analytics-api-enabled", "--auth-analytics-api-jwks-file", writeIssuerJWKS(t, iss))
+	waitReady(t, addr, errc)
+	for _, path := range []string{"/api/docs", "/api/docs/swagger.json"} {
+		if code, _ := apiGet(t, addr, path, ""); code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", path, code)
+		}
+	}
+	if code, _ := apiGet(t, addr, "/api/v1/analytics/whoami", apiToken(t, iss, "cost-reader", []string{"t1"})); code != http.StatusOK {
+		t.Errorf("analytics whoami with docs off = %d, want 200", code)
+	}
+	cancel()
+	waitStopped(t, errc, 5*time.Second)
+}
+
+func TestHTTPAPIDocsEnabledByDefault(t *testing.T) {
+	if !NewOptions().HTTPAPIDocsEnabled {
+		t.Fatal("HTTPAPIDocsEnabled is false by default, want true")
+	}
+}
+
 func TestValidateHTTPAPIBasePath(t *testing.T) {
 	for _, tc := range []struct {
 		base string

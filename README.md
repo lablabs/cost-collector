@@ -154,6 +154,7 @@ collector:
 | Analytics API (Grafana) | `collector.analyticsApi.enabled`, `collector.analyticsApi.auth.*` |
 | Data API (UI) | `collector.dataApi.enabled`, `collector.dataApi.auth.*` |
 | API base path | `collector.http.apiBasePath` (flag `--http-api-base-path`, default `/api/v1`): the analytics API is under `<base>/analytics`, the data API under `<base>/data`. The Swagger UI stays at `/api/docs` and shows the base path. Change it when one host serves several APIs, for example `/cost-collector/v1`. |
+| API docs | `collector.http.apiDocsEnabled` (flag `--http-api-docs-enabled`, default `true`): serve the Swagger UI at `/api/docs` and the OpenAPI document at `/api/docs/swagger.json` without auth. Set `false` to hide them. |
 
 All values have comments in [`values.yaml`](charts/cost-collector/values.yaml). Grafana dashboards: [deploy/grafana](deploy/grafana/README.md).
 

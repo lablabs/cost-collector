@@ -30,9 +30,11 @@ type Mount struct {
 // HandlerConfig holds the APIs to serve. A nil Mount turns its API off: its paths answer 404.
 type HandlerConfig struct {
 	// BasePath of both APIs and the basePath of the Swagger document. Empty means DefaultBasePath.
-	BasePath  string
-	Analytics *Mount
-	Data      *Mount
+	BasePath string
+	// DisableDocs turns off the Swagger UI and document under DocsPath: their paths answer 404.
+	DisableDocs bool
+	Analytics   *Mount
+	Data        *Mount
 	// Costs reads the allocation data. Nil: the cost routes answer 503 "storage not configured".
 	Costs CostReader
 	// Log receives the store errors of the handlers. The zero value discards them.
@@ -53,24 +55,26 @@ func NewHandler(cfg HandlerConfig) http.Handler {
 	if m := cfg.Data; m != nil {
 		dataRoutes(mux, base+"/data", Authenticate(m.Verifier, m.Ready))
 	}
-	// A copy of the generated spec with this handler's base path, so two handlers never share it.
-	spec := *docs.SwaggerInfo
-	spec.BasePath = base
-	doc := []byte(spec.ReadDoc())
-	mux.HandleFunc("GET "+DocsPath+"/swagger.json", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(doc)
-	})
-	swagger := httpSwagger.Handler(httpSwagger.URL(DocsPath + "/swagger.json"))
-	page := docsPage(swagger)
-	mux.HandleFunc("GET "+DocsPath, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(page)
-	})
-	// The old page paths of http-swagger (/api/docs/ redirected to /api/docs/index.html) keep working.
-	mux.HandleFunc("GET "+DocsPath+"/{$}", redirectToDocs)
-	mux.HandleFunc("GET "+DocsPath+"/index.html", redirectToDocs)
-	mux.Handle("GET "+DocsPath+"/", swagger)
+	if !cfg.DisableDocs {
+		// A copy of the generated spec with this handler's base path, so two handlers never share it.
+		spec := *docs.SwaggerInfo
+		spec.BasePath = base
+		doc := []byte(spec.ReadDoc())
+		mux.HandleFunc("GET "+DocsPath+"/swagger.json", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(doc)
+		})
+		swagger := httpSwagger.Handler(httpSwagger.URL(DocsPath + "/swagger.json"))
+		page := docsPage(swagger)
+		mux.HandleFunc("GET "+DocsPath, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(page)
+		})
+		// The old page paths of http-swagger (/api/docs/ redirected to /api/docs/index.html) keep working.
+		mux.HandleFunc("GET "+DocsPath+"/{$}", redirectToDocs)
+		mux.HandleFunc("GET "+DocsPath+"/index.html", redirectToDocs)
+		mux.Handle("GET "+DocsPath+"/", swagger)
+	}
 	for _, prefix := range MountPrefixes(base) {
 		mux.HandleFunc(prefix, func(w http.ResponseWriter, _ *http.Request) {
 			writeError(w, http.StatusNotFound, "not found")

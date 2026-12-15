@@ -561,10 +561,11 @@ only in remote-grpc and remote-nats.
 {{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "auth" "helper" "jwtPodAnnotation") }}
 {{- end }}
 
-{{/* The collector --http-api-base-path, --analytics-api-*, --data-api-* and --auth-<api>-* arguments (all modes). Empty when both APIs are off. */}}
+{{/* The collector --http-api-base-path, --http-api-docs-enabled, --analytics-api-*, --data-api-* and --auth-<api>-* arguments (all modes). Empty when both APIs are off. */}}
 {{- define "cost-collector.collector.apiArgs" -}}
 {{- if include "cost-collector.collector.enabledApis" . }}
 - "--http-api-base-path={{ .Values.collector.http.apiBasePath }}"
+- "--http-api-docs-enabled={{ .Values.collector.http.apiDocsEnabled }}"
 {{- end }}
 {{- range $k := splitList " " (include "cost-collector.collector.enabledApis" .) }}
 {{- if $k }}
