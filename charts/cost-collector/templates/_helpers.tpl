@@ -207,6 +207,9 @@ Validated mode. It fails on an unknown mode or a bad combination of values.
 {{- if not (has (.Values.collector.nats.issuerSeed.format | default "nkey") (list "nkey" "secret")) }}
 {{- fail "collector.nats.issuerSeed.format must be nkey or secret." }}
 {{- end }}
+{{- if not (regexMatch "^(/[A-Za-z0-9._~-]+)+$" (.Values.collector.http.apiBasePath | toString)) }}
+{{- fail "collector.http.apiBasePath must be /<segment>[/<segment>...] with letters, digits, '.', '_', '~' or '-', and no trailing slash." }}
+{{- end }}
 {{- $is := .Values.collector.nats.issuerSeed.externalSecret }}
 {{- if and (include "cost-collector.collector.issuerExternalSecret" .) (not $is.secret) }}
 {{- fail "collector.nats.issuerSeed.externalSecret.secret must name the AWS Secrets Manager secret with the issuer seed." }}
@@ -558,8 +561,11 @@ only in remote-grpc and remote-nats.
 {{- include "cost-collector.collector.jwt" (dict "ctx" . "verifier" "auth" "helper" "jwtPodAnnotation") }}
 {{- end }}
 
-{{/* The collector --analytics-api-*, --data-api-* and --auth-<api>-* arguments (all modes). Empty when both APIs are off. */}}
+{{/* The collector --http-api-base-path, --analytics-api-*, --data-api-* and --auth-<api>-* arguments (all modes). Empty when both APIs are off. */}}
 {{- define "cost-collector.collector.apiArgs" -}}
+{{- if include "cost-collector.collector.enabledApis" . }}
+- "--http-api-base-path={{ .Values.collector.http.apiBasePath }}"
+{{- end }}
 {{- range $k := splitList " " (include "cost-collector.collector.enabledApis" .) }}
 {{- if $k }}
 - "--{{ $k | kebabcase }}-enabled=true"

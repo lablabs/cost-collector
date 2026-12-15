@@ -94,6 +94,11 @@ func TestRejects(t *testing.T) {
 		{"http url", join(grpc, set("collector.ingest.auth.jwks.url=http://idp.example.com/jwks.json")), "collector.ingest.auth.jwks.url"},
 
 		{"local-grpc with the analytics API and no JWK set source", set("collector.analyticsApi.enabled=true"), "collector.analyticsApi.auth.jwks"},
+		{
+			"invalid apiBasePath",
+			join(set("collector.analyticsApi.enabled=true", "collector.http.apiBasePath=api/v1"), jwksFor("collector.analyticsApi.auth")),
+			"collector.http.apiBasePath",
+		},
 		{"local-grpc with the data API and no JWK set source", set("collector.dataApi.enabled=true"), "collector.dataApi.auth.jwks"},
 		{
 			"analytics API with two JWK set sources",
@@ -193,6 +198,21 @@ func TestRenders(t *testing.T) {
 		has    []string
 		hasNot []string
 	}{
+		{
+			name: "apiBasePath default with an API on",
+			args: join(set("collector.analyticsApi.enabled=true"), jwksFor("collector.analyticsApi.auth")),
+			has:  []string{"--http-api-base-path=/api/v1"},
+		},
+		{
+			name: "apiBasePath set",
+			args: join(set("collector.analyticsApi.enabled=true", "collector.http.apiBasePath=/cost-collector/v1"), jwksFor("collector.analyticsApi.auth")),
+			has:  []string{"--http-api-base-path=/cost-collector/v1"},
+		},
+		{
+			name:   "apiBasePath not passed with both APIs off",
+			args:   join(grpc, jwks),
+			hasNot: []string{"--http-api-base-path"},
+		},
 		{
 			name: "remote-grpc with jwks.value",
 			args: join(grpc, jwks),

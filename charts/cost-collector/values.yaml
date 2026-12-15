@@ -182,6 +182,10 @@ collector:
 
   # Optional Ingress for the HTTP server (all modes).
   http:
+    # Base path of the analytics and data APIs (flag --http-api-base-path): the analytics API is under
+    # <apiBasePath>/analytics/, the data API under <apiBasePath>/data/. The Swagger UI stays at /api/docs and its
+    # document uses this base path. For example /cost-collector/v1, when one host serves several APIs.
+    apiBasePath: /api/v1
     ingress:
       # Create the Ingress.
       enabled: false
@@ -373,7 +377,7 @@ collector:
   # Analytics API for Grafana and other services under /api/v1/analytics/ on the HTTP port (all modes).
   # The API always checks the token of each request. It has no mode without auth.
   analyticsApi:
-    # Mount the API under /api/v1/analytics/. In mode jwt it needs exactly one source in auth.jwks.
+    # Mount the API under <http.apiBasePath>/analytics/ (default /api/v1/analytics/). In mode jwt it needs exactly one source in auth.jwks.
     enabled: false
     # Verification of the analytics API tokens. Set exactly one source: jwks.value,
     # jwks.existingSecret, jwks.existingConfigMap or jwks.url.
@@ -421,7 +425,7 @@ collector:
   # Data API for the UI under /api/v1/data/ on the HTTP port (all modes).
   # The API always checks the token of each request. It has no mode without auth.
   dataApi:
-    # Mount the API under /api/v1/data/. In mode jwt it needs exactly one source in auth.jwks.
+    # Mount the API under <http.apiBasePath>/data/ (default /api/v1/data/). In mode jwt it needs exactly one source in auth.jwks.
     enabled: false
     # Verification of the data API tokens. Set exactly one source: jwks.value,
     # jwks.existingSecret, jwks.existingConfigMap or jwks.url.

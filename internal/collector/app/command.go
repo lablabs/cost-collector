@@ -57,9 +57,9 @@ func NewRootCommand() *cobra.Command {
 			"Without --ingest-nats-enabled, the server has no client port and no auth callout.\n" +
 			"With --ingest-nats-enabled, open the client and WebSocket listeners, the auth callout and the ingest stream.\n" +
 			"Then /readyz returns 503 until the ingest stream exists. /readyz never waits for the job runner.\n" +
-			"With --analytics-api-enabled, serve the analytics API (Grafana, services) under /api/v1/analytics/.\n" +
-			"With --data-api-enabled, serve the data API (UI) under /api/v1/data/.\n" +
-			"Each API has its own token verifier. With one of them, serve the documents under /api/docs/.\n" +
+			"With --analytics-api-enabled, serve the analytics API (Grafana, services) under <--http-api-base-path>/analytics/.\n" +
+			"With --data-api-enabled, serve the data API (UI) under <--http-api-base-path>/data/.\n" +
+			"Each API has its own token verifier. With one of them, serve the Swagger UI at /api/docs.\n" +
 			"/readyz never waits for the API key sources or the external authorizer (mode custom).\n\n" +
 			cliutil.EnvUsage(EnvPrefix, "listen-address"),
 		Args: cobra.NoArgs,
@@ -408,7 +408,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		return err
 	}
 
-	apiCfg := api.HandlerConfig{Log: log.WithName("api")}
+	apiCfg := api.HandlerConfig{BasePath: o.HTTPAPIBasePath, Log: log.WithName("api")}
 	if apiCfg.Analytics, err = newAPIMount(ctx, log, o.AnalyticsAPI, authzv1.Api_API_ANALYTICS, authorizer); err != nil {
 		return err
 	}
@@ -436,7 +436,7 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 		cs = costs.New(cfg, log.WithName("costs"))
 		apiCfg.Costs = costReader(cs)
 		if apiCfg.Analytics != nil {
-			log.Info("cost endpoints enabled", "basePath", api.AnalyticsBasePath)
+			log.Info("cost endpoints enabled", "basePath", apiCfg.BasePath+"/analytics")
 		}
 	}
 
@@ -476,12 +476,15 @@ func serve(ctx context.Context, o *Options, logOut io.Writer) error {
 	mux.HandleFunc("GET /readyz", readyHandler(ready))
 	// The API key sources are not part of /readyz: an outage of their key servers must not stop the agent traffic.
 	if apiCfg.Analytics != nil || apiCfg.Data != nil {
-		mux.Handle("/api/", api.NewHandler(apiCfg))
+		h := api.NewHandler(apiCfg)
+		for _, prefix := range api.MountPrefixes(apiCfg.BasePath) {
+			mux.Handle(prefix, h)
+		}
 		if apiCfg.Analytics != nil {
-			log.Info("analytics API enabled", "basePath", api.AnalyticsBasePath)
+			log.Info("analytics API enabled", "basePath", apiCfg.BasePath+"/analytics")
 		}
 		if apiCfg.Data != nil {
-			log.Info("data API enabled", "basePath", api.DataBasePath)
+			log.Info("data API enabled", "basePath", apiCfg.BasePath+"/data")
 		}
 	}
 

@@ -15,7 +15,7 @@ The cost model is in the [README](../../README.md#how-it-works).
 
 1. Install the plugin: `grafana cli plugins install yesoreyeram-infinity-datasource`, or install it in the Grafana UI.
 2. Add a data source of type Infinity.
-3. Set **Base URL** to the HTTP address of the collector, for example `https://cost.example.com`. When Grafana runs in the same cluster, use the Service: `http://<release>-collector.<namespace>.svc.cluster.local:8080`. Then the collector needs no Ingress. The dashboard queries use paths that start with `/api/v1/analytics/`. Infinity adds the base URL.
+3. Set **Base URL** to the HTTP address of the collector, for example `https://cost.example.com`. When Grafana runs in the same cluster, use the Service: `http://<release>-collector.<namespace>.svc.cluster.local:8080`. Then the collector needs no Ingress. The dashboard queries use paths that start with `/api/v1/analytics/`. Infinity adds the base URL. If the collector runs with another `collector.http.apiBasePath`, replace `/api/v1` in the queries of the dashboard JSON before you import it.
 4. Under **Network**, set **Allowed hosts** to the same address. Infinity blocks all other hosts.
 5. Under **Headers**, add a secure header with the name `Authorization` and the value `Bearer <token>`. Replace `<token>` with the token. Grafana stores the value encrypted.
 6. Select **Save & test**.
@@ -111,7 +111,7 @@ The time series panels align the buckets to UTC multiples of the interval. The f
 
 ## Filter variables
 
-The API parameter `filter` takes the OpenCost filter syntax (see the Swagger UI at `/api/docs/`). Use it to limit panels and the lists of other variables by a label.
+The API parameter `filter` takes the OpenCost filter syntax (see the Swagger UI at `/api/docs`). Use it to limit panels and the lists of other variables by a label.
 
 Example: a variable `environment` (pod label `example.com/environment`) limits the panels and the `team` list.
 
