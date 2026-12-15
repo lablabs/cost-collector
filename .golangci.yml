@@ -1,7 +1,8 @@
 version: "2"
 
 run:
-  timeout: 5m
+  # A cold CI run downloads the modules and builds the cache inside this limit.
+  timeout: 15m
   build-tags:
     - e2e
     - clickhouse
